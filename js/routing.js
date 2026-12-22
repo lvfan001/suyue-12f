@@ -1,5 +1,5 @@
-/* suyue-shell-v14 */
-import { navGraph, rooms } from "./floorplan-data.js?v=14";
+/* suyue-shell-v18 */
+import { navGraph, rooms } from "./floorplan-data.js?v=18";
 
 const roomById = new Map(rooms.map((r) => [r.id, r]));
 
