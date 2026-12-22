@@ -1,0 +1,114 @@
+const SHELL_RELEASE = "suyue-12f-shell-v14";
+const SHELL_VERSION = SHELL_RELEASE.split("-v").at(-1);
+// Older workers delete any unrecognized cache starting with "suyue-12f-".
+const SHELL_CACHE = `pwa-${SHELL_RELEASE}`;
+const DATA_CACHE = "suyue-12f-data-v1";
+
+function scopedUrl(path) {
+  return new URL(path, self.registration.scope).href;
+}
+
+const VERSIONED_PATHS = [
+  "./index.html",
+  "./manifest.webmanifest",
+  "./css/tokens.css",
+  "./css/app.css",
+  "./js/floorplan-data.js",
+  "./js/crypto.js",
+  "./js/routing.js",
+  "./js/ics.js",
+  "./js/app.js",
+];
+const RELEASE_STAMPED_PATHS = new Set([
+  "./index.html", "./css/tokens.css", "./css/app.css", "./js/routing.js", "./js/app.js",
+]);
+const ICON_PATHS = [
+  "./icons/icon.svg",
+  "./icons/icon-192.png",
+  "./icons/icon-512.png",
+  "./icons/apple-touch-icon.png",
+];
+
+const versionedUrl = (path) => scopedUrl(`${path}?v=${SHELL_VERSION}`);
+const INDEX = versionedUrl("./index.html");
+const SHELL_URLS = new Set([...VERSIONED_PATHS.map(versionedUrl), ...ICON_PATHS.map(scopedUrl)]);
+const DATA_URL = scopedUrl("./data/schedule.enc.json");
+
+async function installShell() {
+  // Validate all responses before exposing the new shell to any client.
+  const assets = await Promise.all([
+    ...VERSIONED_PATHS.map(path => [versionedUrl(path), RELEASE_STAMPED_PATHS.has(path)]),
+    ...ICON_PATHS.map(path => [scopedUrl(path), false]),
+  ].map(async ([url, stamped]) => {
+    const response = await fetch(url, { cache: "reload" });
+    if (!response.ok) throw new Error(`shell_fetch_${response.status}`);
+    if (stamped && !(await response.clone().text()).includes(`suyue-shell-v${SHELL_VERSION}`)) {
+      throw new Error("shell_release_mismatch");
+    }
+    return [url, response];
+  }));
+  const cache = await caches.open(SHELL_CACHE);
+  try {
+    for (const [url, response] of assets) await cache.put(url, response);
+  } catch (error) {
+    await caches.delete(SHELL_CACHE);
+    throw error;
+  }
+  await self.skipWaiting();
+}
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(installShell());
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(key => {
+      const match = /^(?:pwa-)?suyue-12f-shell-v(\d+)$/.exec(key);
+      return match && Number(match[1]) < Number(SHELL_VERSION);
+    }).map(key => caches.delete(key)));
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "SKIP_WAITING") self.skipWaiting();
+  if (event.data?.type === "GET_SHELL_RELEASE") event.ports[0]?.postMessage(SHELL_VERSION);
+});
+
+async function readPublishedData(request) {
+  // Only the decrypting client can authenticate and store a usable copy.
+  let response;
+  try {
+    response = await fetch(new Request(request, { cache: "no-store" }));
+    if (response.ok) return response;
+  } catch {
+    // Serve the last authenticated envelope while offline.
+  }
+  const cache = await caches.open(DATA_CACHE);
+  return (await cache.match(DATA_URL)) || response || new Response(
+    JSON.stringify({ error: "offline" }),
+    { status: 503, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+async function readInstalledShell(key, request) {
+  const cache = await caches.open(SHELL_CACHE);
+  return (await cache.match(key)) || fetch(request);
+}
+
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  if (request.method !== "GET") return;
+
+  const url = new URL(request.url);
+  if (url.origin + url.pathname === DATA_URL) {
+    event.respondWith(readPublishedData(request));
+  } else if (request.mode === "navigate" && [scopedUrl("./"), scopedUrl("./index.html")].includes(url.origin + url.pathname)) {
+    // Keep serving this complete release until the next worker has installed.
+    event.respondWith(readInstalledShell(INDEX, request));
+  } else if (SHELL_URLS.has(url.href)) {
+    event.respondWith(readInstalledShell(url.href, request));
+  }
+});

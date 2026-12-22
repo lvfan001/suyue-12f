@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- suyue-shell-v14 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F4F3EF">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="苏悦 12F">
+  <title>苏悦 12F</title>
+  <link rel="manifest" href="./manifest.webmanifest?v=14">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./css/tokens.css?v=14">
+  <link rel="stylesheet" href="./css/app.css?v=14">
+  <script>
+    (() => {
+      if (!("serviceWorker" in navigator)) return;
+      const workers = navigator.serviceWorker;
+      let controller = workers.controller;
+      let registration;
+      let checking = false;
+      let reloadPending = false;
+      let reloading = false;
+
+      async function checkShell() {
+        if (document.visibilityState === "hidden" || reloading) return;
+        if (reloadPending) {
+          reloading = true;
+          location.reload();
+          return;
+        }
+        if (checking || !navigator.onLine) return;
+        checking = true;
+        try {
+          registration ??= await workers.register("./sw.js", { scope: "./", updateViaCache: "none" });
+          await registration.update();
+        } catch {
+          // Keep running the installed shell when an update is unavailable.
+        } finally {
+          checking = false;
+        }
+      }
+
+      workers.addEventListener("controllerchange", () => {
+        const next = workers.controller;
+        if (!next || next === controller) return;
+        reloadPending = Boolean(controller);
+        controller = next;
+        if (reloadPending) checkShell();
+      });
+      document.addEventListener("visibilitychange", checkShell);
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted) checkShell();
+      });
+      window.addEventListener("online", checkShell);
+      checkShell();
+    })();
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="./js/app.js?v=14"></script>
+</body>
+</html>
