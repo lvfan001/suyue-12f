@@ -1,4 +1,4 @@
-/* suyue-shell-v2.1.0 */
+/* suyue-shell-v2.1.1 */
 import {
   viewBox,
   shell,
@@ -8,7 +8,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=2.1.0";
+} from "./floorplan-data.js?v=2.1.1";
 import {
   validateEnvelope,
   deriveAesKey,
@@ -17,7 +17,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=2.1.0";
+} from "./crypto.js?v=2.1.1";
 import {
   getRoomById,
   findShortestPath,
@@ -26,11 +26,12 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=2.1.0";
-import { exportScheduleIcs, revokeAllExportUrls } from "./ics.js?v=2.1.0";
+} from "./routing.js?v=2.1.1";
+import { exportScheduleIcs, revokeAllExportUrls } from "./ics.js?v=2.1.1";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
+const DATA_CACHE = "suyue-12f-data-v1";
 const BJT_OFFSET_MS = 8 * 3600_000;
 const MIN_SCALE = 1;
 const MAX_SCALE = 3.2;
@@ -111,7 +112,6 @@ let dom = {};
 let tickTimer = null;
 let toastTimer = null;
 let refreshFeedbackTimer = null;
-let lastManualRefreshAt = 0;
 let scheduleRefresh = null;
 let stayPollTimer = null;
 let stayPlansSchedule = null;
@@ -388,13 +388,29 @@ function bindPress(el) {
 
 // ===== Core Schedule & Occupancy Business Logic =====
 
-async function fetchEnvelope(fresh = false) {
-  const url = fresh ? `${DATA_URL}?fresh=${Date.now()}` : DATA_URL;
-  const res = await fetch(url, { cache: "no-store", signal: fresh ? AbortSignal.timeout(10000) : undefined });
+async function fetchEnvelope() {
+  const url = `${DATA_URL}?fresh=${crypto.randomUUID()}`;
+  const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(`fetch_${res.status}`);
   const obj = await res.json();
   validateEnvelope(obj);
   return obj;
+}
+
+async function loadStartupEnvelope() {
+  try {
+    if (!navigator.onLine) throw new Error("offline");
+    const envelope = await fetchEnvelope();
+    state.usedCacheFallback = false;
+    return envelope;
+  } catch (err) {
+    const cached = await window.caches?.match(DATA_URL, { cacheName: DATA_CACHE });
+    if (!cached) throw err;
+    const envelope = await cached.json();
+    validateEnvelope(envelope);
+    state.usedCacheFallback = true;
+    return envelope;
+  }
 }
 
 function lessonTitle(lesson) {
@@ -1002,9 +1018,6 @@ async function manualRefresh() {
     return;
   }
   if (state.refreshing) return;
-  const now = Date.now();
-  if (now - lastManualRefreshAt < 1200) return;
-  lastManualRefreshAt = now;
   state.refreshing = true;
   showToast("正在刷新课表与闲忙…", false, 5000);
   try {
@@ -1029,7 +1042,7 @@ async function manualRefresh() {
       renderToastBar();
     } else if (result === "updated" && changes?.length) showToast(changes.join("；"), false, 6500);
     else if (result === "updated") showToast(`已更新 · ${formatUpdatedShort()}`, false, 2200);
-    else if (result === "unchanged") showToast(`已是最新 · ${formatUpdatedShort()}`, false, 1800);
+    else if (result === "unchanged") showToast(`已发布课表无变化 · ${formatUpdatedShort()}`, false, 1800);
     else if (result === "error") showToast(state.refreshError, true, 4200);
   }
 }
@@ -1047,7 +1060,7 @@ function refreshCiphertextInBackground() {
 
 async function checkPublishedSchedule(gen) {
   try {
-    const freshEnv = await fetchEnvelope(true);
+    const freshEnv = await fetchEnvelope();
     if (gen !== state.unlockGeneration || !state.unlocked) return "skipped";
     if (state.refreshError && state.toastMessage === state.refreshError) {
       state.toastMessage = null;
@@ -1141,7 +1154,7 @@ async function handleExportMonth() {
 function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = false) {
   const panelScroll = preserveSelection ? dom.panelStage?.scrollTop : 0;
   if ("caches" in window) {
-    caches.open("suyue-12f-data-v1")
+    caches.open(DATA_CACHE)
       .then((cache) => cache.put(
         new URL(DATA_URL, location.href),
         new Response(JSON.stringify(envelope), { headers: { "Content-Type": "application/json" } })
@@ -1413,7 +1426,7 @@ function renderUnlockScreen(initialError = "") {
           let envelope = state.envelope;
           if (!envelope) {
             try {
-              envelope = await fetchEnvelope();
+              envelope = await loadStartupEnvelope();
               state.envelope = envelope;
             } catch {
               if (gen !== state.unlockGeneration) return;
@@ -4939,9 +4952,12 @@ async function init() {
     if (state.unlocked) refreshCiphertextInBackground();
   });
 
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted && state.unlocked) refreshCiphertextInBackground();
+  });
+
   window.addEventListener("online", () => {
     state.isOffline = false;
-    state.usedCacheFallback = false;
     if (state.unlocked) refreshCiphertextInBackground();
   });
 
@@ -4957,7 +4973,7 @@ async function init() {
   const gen = ++state.unlockGeneration;
   let envelope = null;
   try {
-    envelope = await fetchEnvelope();
+    envelope = await loadStartupEnvelope();
     state.envelope = envelope;
   } catch {
     renderUnlockScreen("离线数据不可用");
