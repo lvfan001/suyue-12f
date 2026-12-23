@@ -1,4 +1,4 @@
-/* suyue-shell-v19 */
+/* suyue-shell-v2.1.0 */
 
 *,
 *::before,
@@ -1043,6 +1043,61 @@ select:focus-visible,
 }
 
 /* ===== Classroom route switching ===== */
+.route-alert-wrap {
+  flex: 0 0 auto;
+  padding: 0 16px;
+}
+
+.route-alert-wrap:empty {
+  display: none;
+}
+
+.route-alert {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid #c76d59;
+  border-inline-start-width: 4px;
+  border-radius: 10px;
+  background: #fff0ea;
+  color: #772e21;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.route-alert strong { font-size: 15px; }
+.route-alert p { margin: 4px 0 0; }
+.route-alert ul {
+  margin: 4px 0;
+  padding-inline-start: 1.25em;
+  max-height: min(24vh, 11rem);
+  overflow-y: auto;
+}
+.route-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.route-alert-actions button {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+@media (max-width: 1023.98px) {
+  .app-shell[data-mobile-map="true"] .route-alert-wrap {
+    position: fixed;
+    inset: calc(var(--safe-top) + 56px) 0 auto;
+    z-index: 35;
+  }
+}
+
 .stay-notice {
   margin: 8px 0 0;
   padding-inline-start: 1.25em;

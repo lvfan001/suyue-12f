@@ -1,5 +1,5 @@
-/* suyue-shell-v19 */
-import { navGraph, rooms } from "./floorplan-data.js?v=19";
+/* suyue-shell-v2.1.0 */
+import { navGraph, rooms } from "./floorplan-data.js?v=2.1.0";
 
 const roomById = new Map(rooms.map((r) => [r.id, r]));
 
@@ -519,6 +519,7 @@ export function computeRoomStayPlans(schedule, dateYmd, options = {}) {
     if (!isFree(rid, p.startMin, p.endMin)) return "已被占用";
     if (!activeRooms.includes(rid)) return "已停用";
     if (rid !== p.lesson.roomId && labNotes[rid] && !includeLabs) return "当前不可选";
+    if (p.needsLarge && roomById.get(rid)?.roomSize !== "large") return "不满足大教室要求";
     return "";
   };
 
@@ -729,16 +730,19 @@ export function computeRoomStayPlans(schedule, dateYmd, options = {}) {
 
   const rawPlans = [];
   const seenKeys = new Set();
-  const addPlan = (seq, meta) => {
-    if (!seq) return null;
-    if (seq.some((rid, idx) => roomIssue(rid, physLessons[idx]))) return null;
-    const key = seq.join("|");
-    if (seenKeys.has(key)) return null;
-    seenKeys.add(key);
+  const evaluatePlan = (seq, meta) => {
     const evaluated = evalSeq(seq, meta);
     evaluated.savingsPct = baseline.totalWalk > 0
       ? Math.round(((baseline.totalWalk - evaluated.totalWalk) / baseline.totalWalk) * 100)
       : 0;
+    return evaluated;
+  };
+  const addPlan = (seq, meta) => {
+    if (!seq || seq.some((rid, idx) => roomIssue(rid, physLessons[idx]))) return null;
+    const key = seq.join("|");
+    if (seenKeys.has(key)) return null;
+    seenKeys.add(key);
+    const evaluated = evaluatePlan(seq, meta);
     rawPlans.push(evaluated);
     return evaluated;
   };
@@ -861,6 +865,7 @@ export function computeRoomStayPlans(schedule, dateYmd, options = {}) {
     recommended,
     plans: rawPlans,
     roomIssue,
+    evaluatePlan,
     backupRooms,
   };
 }

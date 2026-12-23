@@ -1,4 +1,4 @@
-/* suyue-shell-v19 */
+/* suyue-shell-v2.1.0 */
 import {
   viewBox,
   shell,
@@ -8,7 +8,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=19";
+} from "./floorplan-data.js?v=2.1.0";
 import {
   validateEnvelope,
   deriveAesKey,
@@ -17,7 +17,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=19";
+} from "./crypto.js?v=2.1.0";
 import {
   getRoomById,
   findShortestPath,
@@ -26,8 +26,8 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=19";
-import { exportScheduleIcs, revokeAllExportUrls } from "./ics.js?v=19";
+} from "./routing.js?v=2.1.0";
+import { exportScheduleIcs, revokeAllExportUrls } from "./ics.js?v=2.1.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -69,6 +69,7 @@ const state = {
   selectedRoomId: null,
   stayExpanded: false,
   selectedStayPlan: null,
+  stayAlert: null,
   stayNotice: null,
   refreshError: "",
   mobileRhythmOpen: false,
@@ -112,6 +113,7 @@ let toastTimer = null;
 let refreshFeedbackTimer = null;
 let lastManualRefreshAt = 0;
 let scheduleRefresh = null;
+let stayPollTimer = null;
 let stayPlansSchedule = null;
 const stayPlansByDate = new Map();
 let mapResizeObserver = null;
@@ -842,7 +844,76 @@ function stayPlanKey(data, plan) {
 function getSelectedStayPlan(data) {
   const selected = state.selectedStayPlan;
   if (selected?.date !== data.date || state.filterStudentId) return null;
-  return data.plans.find((plan) => stayPlanKey(data, plan) === selected.key) || null;
+  return data.plans.find((plan) => stayPlanKey(data, plan) === selected.key) ||
+    data.evaluatePlan?.(selected.rooms, { tag: "当前方案" }) || null;
+}
+
+function clearStaySelection() {
+  state.selectedStayPlan = null;
+  state.stayAlert = null;
+  state.selectedRoomId = null;
+}
+
+function checkSelectedStayPlan(before, after) {
+  const selected = state.selectedStayPlan;
+  if (selected?.date !== before.date) return;
+  const reasons = [];
+  const roomsByLesson = new Map(JSON.parse(selected.key));
+  const nextLessons = new Map(after.physLessons.map((item) => [item.lesson.lessonUid, item]));
+  before.physLessons.forEach((previous) => {
+    const uid = previous.lesson.lessonUid;
+    const room = roomsByLesson.get(uid);
+    const next = nextLessons.get(uid);
+    const { seq, lesson } = next || previous;
+    const reason = !next ? "课节已取消、改为线上或移出当日"
+      : !after.ok ? "最新课表缺少闲忙，无法确认可用"
+      : after.roomIssue?.(room, next);
+    if (reason) reasons.push(`第 ${seq} 节 ${lesson.startTime}–${lesson.endTime} ${room}：${reason}`);
+  });
+  for (const { seq, lesson } of after.physLessons) {
+    if (!roomsByLesson.has(lesson.lessonUid)) {
+      reasons.push(`第 ${seq} 节 ${lesson.startTime}–${lesson.endTime} ${lesson.roomId}：课表新增或调整了线下课节`);
+    }
+  }
+  if (!reasons.length) {
+    const rooms = after.physLessons.map(({ lesson }) => roomsByLesson.get(lesson.lessonUid));
+    state.selectedStayPlan = { date: after.date, rooms, key: stayPlanKey(after, { seq: rooms }) };
+    return;
+  }
+  clearStaySelection();
+  state.stayAlert = { date: after.date, reasons };
+  void notifyStayConflict();
+}
+
+function canNotifyStayConflict() {
+  return typeof Notification !== "undefined" &&
+    typeof ServiceWorkerRegistration !== "undefined" &&
+    typeof ServiceWorkerRegistration.prototype.showNotification === "function";
+}
+
+async function notifyStayConflict() {
+  if (!canNotifyStayConflict() || Notification.permission !== "granted") return;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    await registration?.showNotification("所选路线不可用", {
+      body: "打开苏悦 12F 查看冲突详情并重新选择路线。",
+      tag: "suyue-route-unavailable",
+    });
+  } catch {
+    // The in-app alert remains available when system notifications are blocked.
+  }
+}
+
+async function requestStayNotifications() {
+  try {
+    const permission = await Notification.requestPermission();
+    if (!state.unlocked) return;
+    if (permission === "granted") showToast("已开启路线系统通知");
+    else if (permission === "denied") showToast("浏览器已阻止系统通知，仍可查看应用内预警", true);
+    updateUI();
+  } catch {
+    if (state.unlocked) showToast("无法开启系统通知，仍可查看应用内预警", true);
+  }
 }
 
 function getRouteItinerary(itinerary, data, plan, priorityUid) {
@@ -892,11 +963,7 @@ function getRouteChanges(schedule) {
   const keys = (data) => data.plans.map((p) => stayPlanKey(data, p)).sort().join("\n");
   if (keys(before) !== keys(after)) changes.add("可选教室方案已更新");
   if (before.ok && !after.ok && before.physLessons.length) changes.add("最新数据缺少教室闲忙");
-  if (state.selectedStayPlan?.date === date && !after.plans.some((p) => stayPlanKey(after, p) === state.selectedStayPlan.key)) {
-    state.selectedStayPlan = null;
-    state.selectedRoomId = null;
-    changes.add("所选方案已失效，已恢复原排课动线");
-  }
+  checkSelectedStayPlan(before, after);
   return [...changes];
 }
 
@@ -948,6 +1015,7 @@ async function manualRefresh() {
   }
   let result = "error";
   const previousNotice = state.stayNotice;
+  const previousAlert = state.stayAlert;
   try {
     result = await refreshCiphertextInBackground();
   } finally {
@@ -955,7 +1023,8 @@ async function manualRefresh() {
     if (!state.unlocked) return;
     const changes = state.stayNotice !== previousNotice &&
       state.stayNotice?.date === state.selectedDate && state.stayNotice.messages;
-    if (result === "updated" && changes?.length && appRoot.querySelector(".stay-notice")) {
+    if (result === "updated" && ((state.stayAlert && state.stayAlert !== previousAlert) ||
+        (changes?.length && appRoot.querySelector(".stay-notice")))) {
       state.toastMessage = null;
       renderToastBar();
     } else if (result === "updated" && changes?.length) showToast(changes.join("；"), false, 6500);
@@ -980,6 +1049,10 @@ async function checkPublishedSchedule(gen) {
   try {
     const freshEnv = await fetchEnvelope(true);
     if (gen !== state.unlockGeneration || !state.unlocked) return "skipped";
+    if (state.refreshError && state.toastMessage === state.refreshError) {
+      state.toastMessage = null;
+      renderToastBar();
+    }
     state.refreshError = "";
     if (state.envelope && freshEnv.updated_at === state.envelope.updated_at && freshEnv.ct_b64 === state.envelope.ct_b64) {
       state.usedCacheFallback = false;
@@ -997,7 +1070,11 @@ async function checkPublishedSchedule(gen) {
     state.usedCacheFallback = false;
     state.updateAvailable = false;
     state.isOffline = typeof navigator !== "undefined" ? !navigator.onLine : false;
-    const messages = getRouteChanges(schedule);
+    const previousAlert = state.stayAlert;
+    const routeChanges = getRouteChanges(schedule);
+    const conflictDetected = state.stayAlert && state.stayAlert !== previousAlert;
+    const messages = conflictDetected ? [] : routeChanges;
+    if (conflictDetected) state.stayNotice = null;
     if (messages.length) state.stayNotice = { date: state.selectedDate, messages };
     applyUnlockedSchedule(schedule, freshEnv, state.aesKey, true);
     if (messages.length && !appRoot.querySelector(".stay-notice")) {
@@ -1024,7 +1101,11 @@ async function checkPublishedSchedule(gen) {
       : err?.name === "TimeoutError" ? "连接超时"
       : /^fetch_\d+$/.test(msg) ? `服务器返回 ${msg.slice(6)}`
       : err instanceof TypeError ? "无法连接服务器" : "无法读取最新数据";
-    state.refreshError = `刷新失败（${reason}），已保留当前课表与动线`;
+    const message = `刷新失败（${reason}），已保留当前课表与动线`;
+    if (state.selectedStayPlan?.date === state.selectedDate && state.refreshError !== message && !state.refreshing) {
+      showToast(message, true, 4200);
+    }
+    state.refreshError = message;
     return "error";
   }
 }
@@ -1032,10 +1113,12 @@ async function checkPublishedSchedule(gen) {
 async function checkStayRoute() {
   const date = state.selectedDate;
   const notice = state.stayNotice;
+  const alert = state.stayAlert;
   const result = await refreshCiphertextInBackground();
   if (!state.unlocked || state.selectedDate !== date) return;
   if (result === "error") showToast(state.refreshError, true, 4200);
-  if (result === "unchanged" || (result === "updated" && state.stayNotice === notice)) {
+  if (result === "unchanged" ||
+      (result === "updated" && state.stayNotice === notice && state.stayAlert === alert)) {
     showToast("课表与教室闲忙无变化", false, 1800);
   }
 }
@@ -1098,6 +1181,7 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
 
 function stopTimers() {
   if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+  if (stayPollTimer) { clearInterval(stayPollTimer); stayPollTimer = null; }
   if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
   if (refreshFeedbackTimer) { clearTimeout(refreshFeedbackTimer); refreshFeedbackTimer = null; }
   if (mapResizeObserver) { mapResizeObserver.disconnect(); mapResizeObserver = null; }
@@ -1106,6 +1190,11 @@ function stopTimers() {
 
 function startTimers() {
   stopTimers();
+  stayPollTimer = setInterval(() => {
+    if (document.visibilityState === "visible" && state.selectedStayPlan?.date === state.selectedDate) {
+      void refreshCiphertextInBackground();
+    }
+  }, 5 * 60_000);
   // Targeted minute/30s updates — NEVER redraws SVG unless class state boundary changed!
   tickTimer = setInterval(() => {
     if (!state.unlocked || document.visibilityState !== "visible") return;
@@ -1113,8 +1202,7 @@ function startTimers() {
     const nowBjt = getBjtParts(nowMs).ymd;
     if (nowBjt !== state.lastKnownBjtDate) {
       if (!state.userSelectedDate && state.schedule.windowDays.some((d) => d.date === nowBjt)) {
-        state.selectedDate = nowBjt;
-        state.calendarMonth = nowBjt.slice(0, 7);
+        selectDate(nowBjt, { userSelected: false, closeMonth: false });
       }
       state.lastKnownBjtDate = nowBjt;
       refreshCiphertextInBackground();
@@ -1228,6 +1316,7 @@ async function lockApp(broadcast = true, errorMessage = "") {
   state.selectedRoomId = null;
   state.stayExpanded = false;
   state.selectedStayPlan = null;
+  state.stayAlert = null;
   state.stayNotice = null;
   state.refreshError = "";
   state.findExpanded = false;
@@ -1860,6 +1949,7 @@ function renderApp() {
 
   // 5. Toast / Active Student Filter Bar
   const panelToastWrap = htmlEl("div", { class: "panel-toast-wrap" });
+  const routeAlertWrap = htmlEl("div", { class: "route-alert-wrap" });
 
   // 6. Scrollable Content Stage
   const panelStage = htmlEl("div", { class: "panel-stage" });
@@ -1869,6 +1959,7 @@ function renderApp() {
     monthPopover,
     weekStripWrap,
     modeRailWrap,
+    routeAlertWrap,
     panelToastWrap,
     panelStage,
   ]);
@@ -2003,6 +2094,7 @@ function renderApp() {
     weekStrip,
     modeSegment,
     panelToastWrap,
+    routeAlertWrap,
     panelStage,
     mobileMapFab,
     workspaceStage,
@@ -2158,6 +2250,11 @@ function setMode(nextMode) {
 }
 
 function selectDate(ymd, { userSelected = true, closeMonth = true } = {}) {
+  if (state.selectedDate !== ymd) {
+    clearStaySelection();
+    state.stayNotice = null;
+    state.stayExpanded = false;
+  }
   state.selectedDate = ymd;
   state.calendarMonth = ymd.slice(0, 7);
   state.userSelectedDate = userSelected;
@@ -2165,9 +2262,6 @@ function selectDate(ymd, { userSelected = true, closeMonth = true } = {}) {
   state.selectedLessonUid = null;
   state.previewRouteUid = null;
   state.detailGroupUids = [];
-  state.selectedStayPlan = null;
-  state.stayNotice = null;
-  state.stayExpanded = false;
   state.findTimeMin = null;
   if (state.subView === "lesson") state.subView = null;
   updateUI();
@@ -2287,8 +2381,8 @@ function selectStudentFilter(studentId) {
   if (currentMatches.length === 0) {
     const firstMatchDay = state.schedule.windowDays.find((d) => getDayLessons(d.date, true).length > 0);
     if (firstMatchDay) {
-      state.selectedDate = firstMatchDay.date;
-      state.calendarMonth = firstMatchDay.date.slice(0, 7);
+      selectDate(firstMatchDay.date);
+      return;
     }
   }
   updateUI();
@@ -2328,6 +2422,7 @@ function updateUI() {
   renderTopbarStudentSlot();
   renderModeSegment();
   renderToastBar();
+  renderStayAlert();
   renderPanelStage(fullItinerary, visibleDayLessons, focusInfo, nowMs);
   renderMapDynamicLayers(fullItinerary, focusInfo, nowMs);
   renderOnlineIsland(fullItinerary, focusInfo);
@@ -2475,6 +2570,37 @@ function renderToastBar() {
     }));
   }
   dom.panelToastWrap.replaceChildren(...children);
+}
+
+function renderStayAlert() {
+  const alert = state.stayAlert?.date === state.selectedDate ? state.stayAlert : null;
+  if (dom.renderedStayAlert === alert) return;
+  dom.renderedStayAlert = alert;
+  dom.routeAlertWrap.replaceChildren();
+  if (!alert) return;
+  dom.routeAlertWrap.appendChild(htmlEl("section", { class: "route-alert", "aria-label": "所选路线不可用" }, [
+    htmlEl("div", { role: "alert" }, [
+      htmlEl("strong", { text: "所选路线不可用" }),
+      htmlEl("ul", {}, alert.reasons.map((text) => htmlEl("li", { text }))),
+      htmlEl("p", { text: "已恢复原排课动线" }),
+    ]),
+    htmlEl("div", { class: "route-alert-actions" }, [
+      htmlEl("button", { type: "button", text: "重新选路线", onClick: () => {
+        state.mode = "schedule";
+        state.subView = null;
+        state.filterStudentId = null;
+        state.stayExpanded = true;
+        if (state.mobileMapOpen) closeMobileMap();
+        updateUI();
+        void checkStayRoute();
+      } }),
+      htmlEl("button", { type: "button", text: "确认", onClick: () => {
+        state.stayAlert = null;
+        state.stayNotice = null;
+        updateUI();
+      } }),
+    ]),
+  ]));
 }
 
 // ===== Panel Content Views =====
@@ -2860,8 +2986,9 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
         class: active ? "stay-plan-option is-active" : "stay-plan-option",
         "aria-pressed": String(active),
         onClick: () => {
-          state.selectedStayPlan = { date: state.selectedDate, key: stayPlanKey(stayPlan, opt) };
-          state.selectedRoomId = null;
+          clearStaySelection();
+          state.stayNotice = null;
+          state.selectedStayPlan = { date: state.selectedDate, key: stayPlanKey(stayPlan, opt), rooms: opt.seq };
           updateUI();
           void checkStayRoute();
         },
@@ -2874,14 +3001,16 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
       ]));
     }
 
-    if (selected) body.appendChild(htmlEl("div", { class: "stay-plan-foot" }, [
-      htmlEl("button", {
-          type: "button",
-          class: "stay-reset-btn",
-          text: "还原原路线",
-          onClick: restoreStayRoute,
-        }),
-    ]));
+    const actions = [];
+    if (selected) actions.push(htmlEl("button", {
+      type: "button", class: "stay-reset-btn", text: "还原原路线", onClick: restoreStayRoute,
+    }));
+    if (canNotifyStayConflict() && Notification.permission === "default") {
+      actions.push(htmlEl("button", {
+        type: "button", class: "stay-reset-btn", text: "开启系统通知", onClick: requestStayNotifications,
+      }));
+    }
+    if (actions.length) body.appendChild(htmlEl("div", { class: "stay-plan-foot" }, actions));
 
     cardChildren.push(body);
   }
@@ -2890,8 +3019,7 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
 }
 
 function restoreStayRoute() {
-  state.selectedStayPlan = null;
-  state.selectedRoomId = null;
+  clearStaySelection();
   updateUI();
   void checkStayRoute();
 }
@@ -4798,9 +4926,8 @@ async function init() {
     }
     if (document.visibilityState === "visible" && state.unlocked) {
       const nowBjt = getBjtParts().ymd;
-      if (!state.userSelectedDate && state.schedule.windowDays.some((d) => d.date === nowBjt)) {
-        state.selectedDate = nowBjt;
-        state.calendarMonth = nowBjt.slice(0, 7);
+      if (state.selectedDate !== nowBjt && !state.userSelectedDate && state.schedule.windowDays.some((d) => d.date === nowBjt)) {
+        selectDate(nowBjt, { userSelected: false, closeMonth: false });
       }
       state.lastKnownBjtDate = nowBjt;
       updateUI();
@@ -4820,6 +4947,10 @@ async function init() {
 
   window.addEventListener("offline", () => {
     state.isOffline = true;
+    if (state.selectedStayPlan?.date === state.selectedDate) {
+      state.refreshError = "刷新失败（设备离线），已保留当前课表与动线";
+      showToast(state.refreshError, true, 4200);
+    }
   });
 
   // Attempt auto-unlock with remembered CryptoKey

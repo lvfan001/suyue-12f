@@ -1,4 +1,4 @@
-const SHELL_RELEASE = "suyue-12f-shell-v19";
+const SHELL_RELEASE = "suyue-12f-shell-v2.1.0";
 const SHELL_VERSION = SHELL_RELEASE.split("-v").at(-1);
 // Older workers delete any unrecognized cache starting with "suyue-12f-".
 const SHELL_CACHE = `pwa-${SHELL_RELEASE}`;
@@ -65,10 +65,27 @@ self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
     await Promise.all(keys.filter(key => {
-      const match = /^(?:pwa-)?suyue-12f-shell-v(\d+)$/.exec(key);
-      return match && Number(match[1]) < Number(SHELL_VERSION);
+      const match = /^(?:pwa-)?suyue-12f-shell-v(\d+(?:\.\d+\.\d+)?)$/.exec(key);
+      if (!match || key === SHELL_CACHE) return false;
+      // Single-number releases predate the semver series.
+      if (!match[1].includes(".")) return true;
+      const installed = match[1].split(".").map(Number);
+      const current = SHELL_VERSION.split(".").map(Number);
+      const firstDifference = installed.findIndex((part, index) => part !== current[index]);
+      return firstDifference !== -1 && installed[firstDifference] < current[firstDifference];
     }).map(key => caches.delete(key)));
     await self.clients.claim();
+  })());
+});
+
+self.addEventListener("notificationclick", (event) => {
+  if (event.notification.tag !== "suyue-route-unavailable") return;
+  event.notification.close();
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const target = windows.find(({ url }) => url.startsWith(self.registration.scope));
+    if (target) await target.focus();
+    else await self.clients.openWindow(self.registration.scope);
   })());
 });
 
