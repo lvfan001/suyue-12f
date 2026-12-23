@@ -1,4 +1,4 @@
-/* suyue-shell-v18 */
+/* suyue-shell-v19 */
 import {
   viewBox,
   shell,
@@ -8,7 +8,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=18";
+} from "./floorplan-data.js?v=19";
 import {
   validateEnvelope,
   deriveAesKey,
@@ -17,7 +17,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=18";
+} from "./crypto.js?v=19";
 import {
   getRoomById,
   findShortestPath,
@@ -26,8 +26,8 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=18";
-import { exportScheduleIcs, revokeAllExportUrls } from "./ics.js?v=18";
+} from "./routing.js?v=19";
+import { exportScheduleIcs, revokeAllExportUrls } from "./ics.js?v=19";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -68,7 +68,9 @@ const state = {
 
   selectedRoomId: null,
   stayExpanded: false,
-  previewStayPlanId: null,
+  selectedStayPlan: null,
+  stayNotice: null,
+  refreshError: "",
   mobileRhythmOpen: false,
 
   // Find Room morphing filter capsule
@@ -109,6 +111,9 @@ let tickTimer = null;
 let toastTimer = null;
 let refreshFeedbackTimer = null;
 let lastManualRefreshAt = 0;
+let scheduleRefresh = null;
+let stayPlansSchedule = null;
+const stayPlansByDate = new Map();
 let mapResizeObserver = null;
 let lockSync = null;
 let reducedMotionMql = null;
@@ -381,10 +386,10 @@ function bindPress(el) {
 
 // ===== Core Schedule & Occupancy Business Logic =====
 
-async function fetchEnvelope(cacheBust = false) {
-  const url = cacheBust ? `${DATA_URL}?_t=${Date.now()}` : DATA_URL;
-  const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) throw new Error("fetch_failed");
+async function fetchEnvelope(fresh = false) {
+  const url = fresh ? `${DATA_URL}?fresh=${Date.now()}` : DATA_URL;
+  const res = await fetch(url, { cache: "no-store", signal: fresh ? AbortSignal.timeout(10000) : undefined });
+  if (!res.ok) throw new Error(`fetch_${res.status}`);
   const obj = await res.json();
   validateEnvelope(obj);
   return obj;
@@ -821,6 +826,80 @@ function getFindCapsuleText(nowMs = Date.now()) {
 
 // ===== Toast & Refresh =====
 
+function getStayPlans(schedule = state.schedule, date = state.selectedDate) {
+  if (stayPlansSchedule !== schedule) {
+    stayPlansSchedule = schedule;
+    stayPlansByDate.clear();
+  }
+  if (!stayPlansByDate.has(date)) stayPlansByDate.set(date, computeRoomStayPlans(schedule, date));
+  return stayPlansByDate.get(date);
+}
+
+function stayPlanKey(data, plan) {
+  return JSON.stringify(data.physLessons.map(({ lesson }, i) => [lesson.lessonUid, plan.seq[i]]));
+}
+
+function getSelectedStayPlan(data) {
+  const selected = state.selectedStayPlan;
+  if (selected?.date !== data.date || state.filterStudentId) return null;
+  return data.plans.find((plan) => stayPlanKey(data, plan) === selected.key) || null;
+}
+
+function getRouteItinerary(itinerary, data, plan, priorityUid) {
+  if (!plan) return itinerary;
+  const roomsByLesson = new Map(data.physLessons.map(({ lesson }, i) => [lesson.lessonUid, plan.seq[i]]));
+  return buildDayItinerary(itinerary.lessons.map(({ lesson }) =>
+    roomsByLesson.has(lesson.lessonUid) ? { ...lesson, roomId: roomsByLesson.get(lesson.lessonUid) } : lesson
+  ), priorityUid);
+}
+
+function getRouteChanges(schedule) {
+  const date = state.selectedDate;
+  const before = getStayPlans();
+  const after = getStayPlans(schedule, date);
+  const changes = new Set();
+  const oldLessons = new Map(before.dayLessons.map((lesson, i) => [lesson.lessonUid, { lesson, i }]));
+  const describe = (lesson) => `${lesson.startTime}–${lesson.endTime} ${lesson.roomId || "线上"}`;
+  after.dayLessons.forEach((lesson, i) => {
+    const previous = oldLessons.get(lesson.lessonUid);
+    oldLessons.delete(lesson.lessonUid);
+    if (!previous) changes.add(`第 ${i + 1} 节新增 ${describe(lesson)}`);
+    else if (describe(previous.lesson) !== describe(lesson)) {
+      changes.add(`第 ${i + 1} 节课表有变（${describe(previous.lesson)} → ${describe(lesson)}）`);
+    } else if (lessonTitle(previous.lesson) !== lessonTitle(lesson) || previous.lesson.mode !== lesson.mode) {
+      changes.add(`第 ${i + 1} 节 ${describe(lesson)} 课程信息有变`);
+    }
+  });
+  for (const { lesson, i } of oldLessons.values()) changes.add(`原第 ${i + 1} 节 ${describe(lesson)} 已移出当日课表`);
+
+  const oldPhysical = new Map(before.physLessons.map((item) => [item.lesson.lessonUid, item]));
+  const newPhysical = new Map(after.physLessons.map((item) => [item.lesson.lessonUid, item]));
+  for (const data of [before, after]) {
+    for (const plan of [...data.plans, data.baseline].filter(Boolean)) {
+      data.physLessons.forEach(({ lesson }, i) => {
+        const oldItem = oldPhysical.get(lesson.lessonUid);
+        const item = newPhysical.get(lesson.lessonUid);
+        if (!oldItem || !item) return;
+        const room = plan.seq[i];
+        const was = before.roomIssue?.(room, oldItem);
+        const now = after.roomIssue?.(room, item);
+        if (was === now || (!now && was !== "已被占用")) return;
+        if (now === undefined) return;
+        changes.add(`第 ${item.seq} 节 ${item.lesson.startTime}–${item.lesson.endTime} ${room} ${now || "已空出"}`);
+      });
+    }
+  }
+  const keys = (data) => data.plans.map((p) => stayPlanKey(data, p)).sort().join("\n");
+  if (keys(before) !== keys(after)) changes.add("可选教室方案已更新");
+  if (before.ok && !after.ok && before.physLessons.length) changes.add("最新数据缺少教室闲忙");
+  if (state.selectedStayPlan?.date === date && !after.plans.some((p) => stayPlanKey(after, p) === state.selectedStayPlan.key)) {
+    state.selectedStayPlan = null;
+    state.selectedRoomId = null;
+    changes.add("所选方案已失效，已恢复原排课动线");
+  }
+  return [...changes];
+}
+
 function showToast(msg, isError = false, ms = 2800) {
   state.toastMessage = msg;
   state.toastIsError = isError;
@@ -868,23 +947,40 @@ async function manualRefresh() {
     // ignore
   }
   let result = "error";
+  const previousNotice = state.stayNotice;
   try {
-    result = await refreshCiphertextInBackground({ cacheBust: true });
+    result = await refreshCiphertextInBackground();
   } finally {
     state.refreshing = false;
     if (!state.unlocked) return;
-    if (result === "updated") showToast(`已更新 · ${formatUpdatedShort()}`, false, 2200);
+    const changes = state.stayNotice !== previousNotice &&
+      state.stayNotice?.date === state.selectedDate && state.stayNotice.messages;
+    if (result === "updated" && changes?.length && appRoot.querySelector(".stay-notice")) {
+      state.toastMessage = null;
+      renderToastBar();
+    } else if (result === "updated" && changes?.length) showToast(changes.join("；"), false, 6500);
+    else if (result === "updated") showToast(`已更新 · ${formatUpdatedShort()}`, false, 2200);
     else if (result === "unchanged") showToast(`已是最新 · ${formatUpdatedShort()}`, false, 1800);
-    else if (result === "error") showToast("刷新失败，已保留离线缓存", true, 2600);
+    else if (result === "error") showToast(state.refreshError, true, 4200);
   }
 }
 
-async function refreshCiphertextInBackground({ cacheBust = false } = {}) {
-  if (!state.unlocked || !state.aesKey) return "skipped";
+function refreshCiphertextInBackground() {
+  if (!state.unlocked || !state.aesKey) return Promise.resolve("skipped");
   const gen = state.unlockGeneration;
+  if (scheduleRefresh?.gen === gen) return scheduleRefresh.promise;
+  const promise = checkPublishedSchedule(gen).finally(() => {
+    if (scheduleRefresh?.gen === gen) scheduleRefresh = null;
+  });
+  scheduleRefresh = { gen, promise };
+  return promise;
+}
+
+async function checkPublishedSchedule(gen) {
   try {
-    const freshEnv = await fetchEnvelope(cacheBust);
+    const freshEnv = await fetchEnvelope(true);
     if (gen !== state.unlockGeneration || !state.unlocked) return "skipped";
+    state.refreshError = "";
     if (state.envelope && freshEnv.updated_at === state.envelope.updated_at && freshEnv.ct_b64 === state.envelope.ct_b64) {
       state.usedCacheFallback = false;
       state.updateAvailable = false;
@@ -901,9 +997,15 @@ async function refreshCiphertextInBackground({ cacheBust = false } = {}) {
     state.usedCacheFallback = false;
     state.updateAvailable = false;
     state.isOffline = typeof navigator !== "undefined" ? !navigator.onLine : false;
+    const messages = getRouteChanges(schedule);
+    if (messages.length) state.stayNotice = { date: state.selectedDate, messages };
     applyUnlockedSchedule(schedule, freshEnv, state.aesKey, true);
+    if (messages.length && !appRoot.querySelector(".stay-notice")) {
+      showToast(messages.join("；"), false, 6500);
+    }
     return "updated";
   } catch (err) {
+    if (gen !== state.unlockGeneration || !state.unlocked) return "skipped";
     const msg = String(err && err.message ? err.message : "");
     if (msg.startsWith("invalid_")) {
       state.usedCacheFallback = false;
@@ -918,7 +1020,23 @@ async function refreshCiphertextInBackground({ cacheBust = false } = {}) {
       return "update_available";
     }
     state.usedCacheFallback = true;
+    const reason = !navigator.onLine ? "设备离线"
+      : err?.name === "TimeoutError" ? "连接超时"
+      : /^fetch_\d+$/.test(msg) ? `服务器返回 ${msg.slice(6)}`
+      : err instanceof TypeError ? "无法连接服务器" : "无法读取最新数据";
+    state.refreshError = `刷新失败（${reason}），已保留当前课表与动线`;
     return "error";
+  }
+}
+
+async function checkStayRoute() {
+  const date = state.selectedDate;
+  const notice = state.stayNotice;
+  const result = await refreshCiphertextInBackground();
+  if (!state.unlocked || state.selectedDate !== date) return;
+  if (result === "error") showToast(state.refreshError, true, 4200);
+  if (result === "unchanged" || (result === "updated" && state.stayNotice === notice)) {
+    showToast("课表与教室闲忙无变化", false, 1800);
   }
 }
 
@@ -938,6 +1056,7 @@ async function handleExportMonth() {
 // ===== Auth Lifecycle =====
 
 function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = false) {
+  const panelScroll = preserveSelection ? dom.panelStage?.scrollTop : 0;
   if ("caches" in window) {
     caches.open("suyue-12f-data-v1")
       .then((cache) => cache.put(
@@ -974,6 +1093,7 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
 
   startTimers();
   renderApp();
+  if (panelScroll && dom.panelStage) dom.panelStage.scrollTop = panelScroll;
 }
 
 function stopTimers() {
@@ -1107,7 +1227,9 @@ async function lockApp(broadcast = true, errorMessage = "") {
   state.expandedSignals = new Set();
   state.selectedRoomId = null;
   state.stayExpanded = false;
-  state.previewStayPlanId = null;
+  state.selectedStayPlan = null;
+  state.stayNotice = null;
+  state.refreshError = "";
   state.findExpanded = false;
   state.findTimeMin = null;
   state.findDuration = 0;
@@ -2026,7 +2148,6 @@ function setMode(nextMode) {
   state.mode = nextMode;
   state.subView = null;
   state.subViewReturn = null;
-  state.previewStayPlanId = null;
   if (nextMode === "find") {
     state.selectedLessonUid = null;
     state.previewRouteUid = null;
@@ -2044,7 +2165,8 @@ function selectDate(ymd, { userSelected = true, closeMonth = true } = {}) {
   state.selectedLessonUid = null;
   state.previewRouteUid = null;
   state.detailGroupUids = [];
-  state.previewStayPlanId = null;
+  state.selectedStayPlan = null;
+  state.stayNotice = null;
   state.stayExpanded = false;
   state.findTimeMin = null;
   if (state.subView === "lesson") state.subView = null;
@@ -2064,7 +2186,6 @@ function openLessonDetail(lessonUid, { openMapOnMobile = false } = {}) {
   state.selectedLessonUid = lessonUid;
   state.previewRouteUid = lessonUid;
   state.selectedRoomId = lesson.roomId || null;
-  state.previewStayPlanId = null;
   state.expandedSignals = new Set();
 
   const dayLessons = getDayLessons(state.selectedDate, true);
@@ -2389,7 +2510,7 @@ function buildScheduleView(itinerary, visibleDayLessons, focusInfo, nowMs) {
   // 1. Matte Graphite Focal Hero Card (Desktop: 180° SVG Gauge / Mobile: Compact Dark Card + 34px Ring)
   wrap.appendChild(buildScheduleHeroCard(itinerary, focusInfo, nowMs));
 
-  // 2. Clickable Day Route Chain Card (with contextual Stay Plan comparison embedded when switches > 0)
+  // 2. Day route and classroom alternatives
   const routeChainCard = buildRouteChainCard(itinerary, visibleDayLessons, focusInfo);
   if (routeChainCard) wrap.appendChild(routeChainCard);
 
@@ -2476,14 +2597,16 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
     ev.stopPropagation();
     state.selectedLessonUid = lesson.lessonUid;
     state.previewRouteUid = lesson.lessonUid;
-    state.selectedRoomId = lesson.roomId || null;
-    state.previewStayPlanId = null;
+    const stay = getStayPlans();
+    const plan = getSelectedStayPlan(stay);
+    const roomId = plan?.seq[stay.physLessons.findIndex((p) => p.lesson.lessonUid === lesson.lessonUid)] || lesson.roomId;
+    state.selectedRoomId = roomId || null;
     if (!desktopLayout.matches) {
       state.mobileMapOpen = true;
       state.mobileSheetState = "peek";
     }
     updateUI();
-    if (lesson.roomId) focusRoomGentlyOnMap(lesson.roomId);
+    if (roomId) focusRoomGentlyOnMap(roomId);
     if (!desktopLayout.matches) {
       requestAnimationFrame(() => {
         updateSvgBaseScale();
@@ -2608,8 +2731,11 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
 
 function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
   if (!visibleDayLessons.length) return null;
+  const stayPlan = getStayPlans();
+  const selected = getSelectedStayPlan(stayPlan);
   const visibleSet = new Set(visibleDayLessons.map((l) => l.lessonUid));
-  const items = itinerary.lessons.filter((it) => visibleSet.has(it.lesson.lessonUid));
+  const route = getRouteItinerary(itinerary, stayPlan, selected, state.selectedLessonUid);
+  const items = route.lessons.filter((it) => visibleSet.has(it.lesson.lessonUid));
   if (!items.length) return null;
 
   let tightCount = 0;
@@ -2626,34 +2752,27 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
       : `共 ${items.length} 节`;
   const summaryClass = tightCount > 0 ? "route-chain-badge is-tight" : "route-chain-badge";
 
-  // Contextual Stay Plan Comparison: ONLY when full day actually has classroom switches!
-  const stayPlan = state.schedule && state.selectedDate
-    ? computeRoomStayPlans(state.schedule, state.selectedDate)
-    : null;
-  const hasStayCompare = Boolean(
-    !state.filterStudentId &&
-    stayPlan?.ok &&
-    stayPlan.physLessons?.length >= 2 &&
-    stayPlan.baseline &&
-    stayPlan.baseline.switches > 0 &&
-    stayPlan.recommended
-  );
+  const options = stayPlan.baseline?.switches > 0
+    ? stayPlan.plans.filter((plan) => plan.seq.join("|") !== stayPlan.baseline.seq.join("|")).slice(0, 3)
+    : [];
+  if (selected && !options.includes(selected)) options.push(selected);
+  const canSwitch = !state.filterStudentId && (stayPlan.baseline?.switches > 0 || selected || state.stayExpanded);
 
   const headRight = [];
   headRight.push(htmlEl("span", { class: summaryClass, text: summaryText }));
 
-  if (hasStayCompare) {
+  if (canSwitch) {
     headRight.push(htmlEl("button", {
       type: "button",
-      class: state.stayExpanded || state.previewStayPlanId ? "route-action-chip is-active" : "route-action-chip",
+      class: state.stayExpanded || selected ? "route-action-chip is-active" : "route-action-chip",
       "aria-expanded": String(state.stayExpanded),
       "data-action": "stay-compare-toggle",
       onClick: () => {
         state.stayExpanded = !state.stayExpanded;
-        if (!state.stayExpanded) state.previewStayPlanId = null;
         updateUI();
+        if (state.stayExpanded) void checkStayRoute();
       },
-    }, [htmlEl("span", { text: state.stayExpanded ? "收起对比" : "比较教室安排" })]));
+    }, ["切换"]));
   }
 
   if (!desktopLayout.matches) {
@@ -2697,7 +2816,6 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
         state.selectedLessonUid = it.lesson.lessonUid;
         state.previewRouteUid = it.lesson.lessonUid;
         state.selectedRoomId = it.lesson.roomId || null;
-        state.previewStayPlanId = null;
         if (!desktopLayout.matches) {
           state.mobileMapOpen = true;
           state.mobileSheetState = "peek";
@@ -2722,20 +2840,17 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
     htmlEl("div", { class: "route-chain-row" }, nodes),
   ];
 
-  // Expandable multi-plan comparison drawer inside route-chain-card
-  if (hasStayCompare && state.stayExpanded) {
-    const rec = stayPlan.recommended;
-    const isPreviewing = Boolean(state.previewStayPlanId);
-    const body = htmlEl("div", { class: "stay-body" });
-    body.appendChild(htmlEl("div", {
-      class: "stay-summary-line tabular",
-      text: `原排课换 ${stayPlan.baseline.switches} 次 · 建议 ${rec.chain}（换 ${rec.switches} 次${rec.savingsPct > 0 ? `，省 ${rec.savingsPct}%` : ""}）`,
-    }));
+  if (state.stayNotice?.date === state.selectedDate) {
+    cardChildren.push(htmlEl("ul", { class: "stay-notice", role: "status" },
+      state.stayNotice.messages.map((text) => htmlEl("li", { text }))));
+  }
 
-    const list = stayPlan.plans.length ? stayPlan.plans.slice(0, 3) : [stayPlan.baseline];
-    for (const opt of list) {
-      const isRec = opt.seq.join("|") === rec.seq.join("|");
-      const active = state.previewStayPlanId === opt.id;
+  if (canSwitch && state.stayExpanded) {
+    const body = htmlEl("div", { class: "stay-body" });
+    if (!options.length) body.appendChild(htmlEl("div", { class: "stay-summary-line", text: "暂无其他可用方案" }));
+    for (const opt of options) {
+      const isRec = opt === stayPlan.recommended;
+      const active = selected === opt;
       const metrics = [`换${opt.switches}次`];
       if (opt.savingsPct > 0) metrics.push(`路程省${opt.savingsPct}%`);
       if (opt.unverifiedOmoRooms.length) metrics.push(`核OMO:${opt.unverifiedOmoRooms.join("/")}`);
@@ -2745,12 +2860,10 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
         class: active ? "stay-plan-option is-active" : "stay-plan-option",
         "aria-pressed": String(active),
         onClick: () => {
-          state.previewStayPlanId = active ? null : opt.id;
-          if (!desktopLayout.matches && state.previewStayPlanId) {
-            state.mobileMapOpen = true;
-            state.mobileSheetState = "peek";
-          }
+          state.selectedStayPlan = { date: state.selectedDate, key: stayPlanKey(stayPlan, opt) };
+          state.selectedRoomId = null;
           updateUI();
+          void checkStayRoute();
         },
       }, [
         htmlEl("div", { class: "stay-plan-top" }, [
@@ -2761,22 +2874,26 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
       ]));
     }
 
-    body.appendChild(htmlEl("div", { class: "stay-plan-foot" }, [
-      htmlEl("span", { text: rec.releaseRooms.length ? `可释放原房：${rec.releaseRooms.join("、")}` : "点击方案可在地图预览对比路线" }),
-      isPreviewing
-        ? htmlEl("button", {
+    if (selected) body.appendChild(htmlEl("div", { class: "stay-plan-foot" }, [
+      htmlEl("button", {
           type: "button",
           class: "stay-reset-btn",
           text: "还原原路线",
-          onClick: () => { state.previewStayPlanId = null; updateUI(); },
-        })
-        : null,
+          onClick: restoreStayRoute,
+        }),
     ]));
 
     cardChildren.push(body);
   }
 
   return htmlEl("section", { class: "route-chain-card", "aria-label": "当日动线" }, cardChildren);
+}
+
+function restoreStayRoute() {
+  state.selectedStayPlan = null;
+  state.selectedRoomId = null;
+  updateUI();
+  void checkStayRoute();
 }
 
 function buildRhythmHistogramCard(itinerary, visibleDayLessons, nowMs) {
@@ -3705,6 +3822,9 @@ function renderFindModeMap(gStates, gRoutes, gLabels, gHits, itinerary, nowMs) {
 }
 
 function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focusInfo, nowMs) {
+  const stayData = getStayPlans();
+  const comparePlan = getSelectedStayPlan(stayData);
+  itinerary = getRouteItinerary(itinerary, stayData, comparePlan, state.selectedLessonUid || focusInfo.lesson?.lessonUid);
   const filterActive = Boolean(state.filterStudentId);
   const matchingUids = new Set(getDayLessons(state.selectedDate, true).map((l) => l.lessonUid));
   const fullDayLessons = itinerary.lessons.map((it) => it.lesson);
@@ -3712,16 +3832,9 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
   const isToday = state.selectedDate === todayYmd;
 
   const liveLesson = isToday && focusInfo.kind === "current" && focusInfo.lesson ? focusInfo.lesson : null;
-  const liveRoomId = liveLesson?.roomId || null;
+  const liveRoomId = itinerary.byUid.get(liveLesson?.lessonUid)?.lesson.roomId || null;
   const selectedLesson = state.selectedLessonUid ? itinerary.byUid.get(state.selectedLessonUid)?.lesson || null : null;
   const selectedRoomId = state.selectedRoomId || selectedLesson?.roomId || null;
-
-  // Check if user is previewing a Stay Plan Comparison route!
-  let comparePlan = null;
-  if (state.previewStayPlanId) {
-    const stayData = computeRoomStayPlans(state.schedule, state.selectedDate);
-    comparePlan = stayData?.plans?.find((p) => p.id === state.previewStayPlanId) || null;
-  }
 
   // If occupancy data is available on this day, show subtle busy protagonist for non-scheduled occupied rooms?
   // Better yet: in Schedule mode, keep the teacher's schedule super clear & calm, while also showing occupied rooms in soft slate if desired — wait: let's check prompt!
@@ -3733,7 +3846,6 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
   // SHOWING REAL-TIME OCCUPANCY UNDERNEATH SCHEDULE MODE TOO (when occupancy data exists) makes BOTH Schedule and Find Room visually cohesive AND lets the teacher see occupied rooms at a glance on the home screen!
   const occAvailable = hasOccupancyData(state.selectedDate);
   const queryMin = getEffectiveFindMin(nowMs);
-  const compareRoomSet = comparePlan ? new Set(comparePlan.seq) : null;
 
   for (const room of rooms) {
     const [x, y, w, h] = room.rect;
@@ -3741,7 +3853,6 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
     const matchesFilter = !filterActive || Boolean(summary?.items.some((it) => matchingUids.has(it.lesson.lessonUid)));
     const isMyScheduled = Boolean(summary) && matchesFilter;
     const isLive = room.id === liveRoomId && isMyScheduled;
-    const isCompareTarget = Boolean(compareRoomSet?.has(room.id));
     const av = occAvailable ? getRoomAvailabilityAt(room.id, state.selectedDate, queryMin) : null;
 
     let stateCls = null;
@@ -3750,9 +3861,6 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
     if (isLive) {
       stateCls = "fp-room-live";
       labelCls = "fp-room-label is-live";
-    } else if (isCompareTarget) {
-      stateCls = "fp-room-today";
-      labelCls = "fp-room-label is-today";
     } else if (isMyScheduled) {
       stateCls = "fp-room-today";
       labelCls = "fp-room-label is-today";
@@ -3792,7 +3900,7 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
       "data-base-px": "10.5",
     }, room.id));
 
-    if (isMyScheduled && !comparePlan) {
+    if (isMyScheduled) {
       // OMO tiny indicator
       if (summary.items.some((it) => matchingUids.has(it.lesson.lessonUid) && it.lesson.mode === "omo")) {
         gLabels.appendChild(svgEl("rect", {
@@ -3891,12 +3999,12 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
     dom.routePill.className = "route-pill is-compare";
     dom.routePill.replaceChildren(
       htmlEl("span", { class: "route-pill-dot", "aria-hidden": "true" }),
-      htmlEl("span", { text: `方案对比：${comparePlan.chain}` }),
+      htmlEl("span", { text: `已切换 · ${comparePlan.chain}` }),
       htmlEl("button", {
         type: "button",
         class: "route-pill-btn",
-        text: "退出",
-        onClick: () => { state.previewStayPlanId = null; updateUI(); },
+        text: "还原",
+        onClick: restoreStayRoute,
       })
     );
     return;

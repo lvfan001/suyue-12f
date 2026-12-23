@@ -1,5 +1,5 @@
-/* suyue-shell-v18 */
-import { navGraph, rooms } from "./floorplan-data.js?v=18";
+/* suyue-shell-v19 */
+import { navGraph, rooms } from "./floorplan-data.js?v=19";
 
 const roomById = new Map(rooms.map((r) => [r.id, r]));
 
@@ -453,7 +453,8 @@ export function computeRoomStayPlans(schedule, dateYmd, options = {}) {
     needsOmo: dayLessons[idx].mode === "omo",
   }));
 
-  if (!occ || !Array.isArray(occ.activeRooms) || !occ.activeRooms.length) {
+  if (!occ || !Array.isArray(occ.activeRooms) || !occ.activeRooms.length ||
+      !schedule.windowDays?.some((day) => day.date === dateYmd)) {
     return { ok: false, reason: "no_occupancy", date: dateYmd, dayLessons, physLessons, plans: [] };
   }
   if (physLessons.length === 0) {
@@ -512,6 +513,13 @@ export function computeRoomStayPlans(schedule, dateYmd, options = {}) {
     const busy = otherBusy.get(rid);
     if (!busy) return true;
     return !busy.some(([bs, be]) => bs < eMin && sMin < be);
+  };
+
+  const roomIssue = (rid, p) => {
+    if (!isFree(rid, p.startMin, p.endMin)) return "已被占用";
+    if (!activeRooms.includes(rid)) return "已停用";
+    if (rid !== p.lesson.roomId && labNotes[rid] && !includeLabs) return "当前不可选";
+    return "";
   };
 
   const fits = (rid, p, { requireOmo = false, allowLabs = includeLabs } = {}) => {
@@ -636,6 +644,7 @@ export function computeRoomStayPlans(schedule, dateYmd, options = {}) {
       baseline,
       recommended: baseline,
       plans: [baseline],
+      roomIssue,
     };
   }
 
@@ -722,6 +731,7 @@ export function computeRoomStayPlans(schedule, dateYmd, options = {}) {
   const seenKeys = new Set();
   const addPlan = (seq, meta) => {
     if (!seq) return null;
+    if (seq.some((rid, idx) => roomIssue(rid, physLessons[idx]))) return null;
     const key = seq.join("|");
     if (seenKeys.has(key)) return null;
     seenKeys.add(key);
@@ -850,6 +860,7 @@ export function computeRoomStayPlans(schedule, dateYmd, options = {}) {
     baseline,
     recommended,
     plans: rawPlans,
+    roomIssue,
     backupRooms,
   };
 }

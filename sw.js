@@ -1,4 +1,4 @@
-const SHELL_RELEASE = "suyue-12f-shell-v18";
+const SHELL_RELEASE = "suyue-12f-shell-v19";
 const SHELL_VERSION = SHELL_RELEASE.split("-v").at(-1);
 // Older workers delete any unrecognized cache starting with "suyue-12f-".
 const SHELL_CACHE = `pwa-${SHELL_RELEASE}`;
@@ -104,7 +104,8 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
   if (url.origin + url.pathname === DATA_URL) {
-    event.respondWith(readPublishedData(request));
+    // Explicit checks must report a network failure even when offline unlock is possible.
+    if (!url.searchParams.has("fresh")) event.respondWith(readPublishedData(request));
   } else if (request.mode === "navigate" && [scopedUrl("./"), scopedUrl("./index.html")].includes(url.origin + url.pathname)) {
     // Keep serving this complete release until the next worker has installed.
     event.respondWith(readInstalledShell(INDEX, request));

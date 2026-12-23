@@ -1,4 +1,4 @@
-/* suyue-shell-v18 */
+/* suyue-shell-v19 */
 
 *,
 *::before,
@@ -1042,7 +1042,14 @@ select:focus-visible,
   border-color: rgba(194, 86, 45, 0.22);
 }
 
-/* ===== Contextual Stay Plan Comparison ("比较教室安排") ===== */
+/* ===== Classroom route switching ===== */
+.stay-notice {
+  margin: 8px 0 0;
+  padding-inline-start: 1.25em;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 
 .stay-card {
   border-radius: var(--r-md);
