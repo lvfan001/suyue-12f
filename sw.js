@@ -1,4 +1,4 @@
-const SHELL_RELEASE = "suyue-12f-shell-v2.1.1";
+const SHELL_RELEASE = "suyue-12f-shell-v2.2.0";
 const SHELL_VERSION = SHELL_RELEASE.split("-v").at(-1);
 // Older workers delete any unrecognized cache starting with "suyue-12f-".
 const SHELL_CACHE = `pwa-${SHELL_RELEASE}`;
