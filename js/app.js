@@ -1,4 +1,4 @@
-/* suyue-shell-v2.2.0 */
+/* suyue-shell-v2.3.0 */
 import {
   viewBox,
   shell,
@@ -8,7 +8,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=2.2.0";
+} from "./floorplan-data.js?v=2.3.0";
 import {
   validateEnvelope,
   deriveAesKey,
@@ -17,7 +17,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=2.2.0";
+} from "./crypto.js?v=2.3.0";
 import {
   getRoomById,
   findShortestPath,
@@ -26,8 +26,9 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=2.2.0";
-import { exportScheduleIcs, revokeAllExportUrls } from "./ics.js?v=2.2.0";
+} from "./routing.js?v=2.3.0";
+import { createPreferences } from "./preferences.js?v=2.3.0";
+import { exportScheduleIcs, revokeAllExportUrls } from "./ics.js?v=2.3.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -39,20 +40,19 @@ const AXIS_START_MIN = 8 * 60;  // 08:00
 const AXIS_END_MIN = 22 * 60;   // 22:00
 const AXIS_SPAN_MIN = AXIS_END_MIN - AXIS_START_MIN; // 840 min
 const AXIS_TICKS = ["08:00", "11:30", "15:00", "18:30", "22:00"];
-const FAVORITES_KEY = "suyue-12f-favorite-rooms";
+const largeRooms = rooms.filter(room => room.roomSize === "large");
+const layerOptions = [
+  ["favoritesOnly", "只看收藏教室"],
+  ["showZones", "显示楼区字母（A–E）"],
+  ["showAliases", "显示教室别名"],
+  ["showDesks", "显示工位标记"],
+  ["showRoutes", "显示走廊路线"],
+];
 const roomDirectory = [...rooms].sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
 const desktopLayout = window.matchMedia("(min-width: 1024px)");
 
 const appRoot = document.getElementById("app");
 const favorites = new Set();
-try {
-  const savedIds = JSON.parse(localStorage.getItem(FAVORITES_KEY) || "[]");
-  if (Array.isArray(savedIds)) {
-    for (const id of savedIds) if (typeof id === "string" && getRoomById(id)) favorites.add(id);
-  }
-} catch {
-  // Storage can be unavailable in private browsing.
-}
 
 const state = {
   unlocked: false,
@@ -85,6 +85,7 @@ const state = {
   refreshError: "",
   occupancyMinute: null,
   mapTab: "layers",
+  preferenceStatus: "仅本机",
   favoritesOnly: false,
   showZones: true,
   showAliases: true,
@@ -118,6 +119,24 @@ const state = {
 };
 
 let dom = {};
+const preferences = createPreferences(
+  rooms.map(room => room.id), layerOptions.map(([key]) => key),
+  values => {
+    favorites.clear();
+    for (const room of rooms) if (values[room.id]) favorites.add(room.id);
+    for (const [key] of layerOptions) state[key] = values[key] ?? (key !== "favoritesOnly");
+    if (state.unlocked && dom.shellEl) updateUI();
+  },
+  status => {
+    state.preferenceStatus = status;
+    for (const node of appRoot.querySelectorAll(".preference-status")) node.textContent = status;
+  },
+);
+
+function preferenceStatus() {
+  return htmlEl("span", { class: "preference-status", role: "status", text: state.preferenceStatus });
+}
+
 let tickTimer = null;
 let toastTimer = null;
 let refreshFeedbackTimer = null;
@@ -763,10 +782,11 @@ function formatRoomHeadlineStatus(av, queryMin) {
     const dur = av.nextStart - queryMin;
     return `空闲至 ${av.freeUntilStr}${dur > 0 ? ` · ${formatDurationLabel(dur)}` : ""}`;
   }
-  return "全天空闲";
+  return av.busy.length ? "后续空闲" : "全天空闲";
 }
 
 function formatRoomDetailStatus(av, queryMin) {
+  if (!desktopLayout.matches) return `${formatMinToHhmm(queryMin)} · ${formatRoomHeadlineStatus(av, queryMin)}`;
   if (av.status === "unknown") return "该日期暂无教室占用数据";
   if (av.status === "disabled") return "停用教室 · 未开放排课";
   if (av.status === "busy") {
@@ -959,6 +979,7 @@ async function manualRefresh() {
     location.reload();
     return;
   }
+  void preferences.sync();
   if (state.refreshing) return;
   state.refreshing = true;
   showToast("正在刷新课表与闲忙…", false, 5000);
@@ -1114,11 +1135,15 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   state.lastKnownBjtDate = todayYmd;
 
   const validDates = new Set(schedule.windowDays.map((d) => d.date));
-  if (!preserveSelection || !state.selectedDate) {
+  if (!preserveSelection || !validDates.has(state.selectedDate)) {
+    state.calendarMonth = null;
+    state.occupancyMinute = null;
     state.selectedDate = validDates.has(todayYmd) ? todayYmd : schedule.windowDays[0].date;
     state.userSelectedDate = false;
   }
-  if (!preserveSelection || !state.calendarMonth) {
+  if (!preserveSelection || !state.calendarMonth ||
+      state.calendarMonth < schedule.windowDays[0].date.slice(0, 7) ||
+      state.calendarMonth > schedule.windowDays.at(-1).date.slice(0, 7)) {
     state.calendarMonth = state.selectedDate.slice(0, 7);
   }
   if (state.filterStudentId && !state.studentsById.has(state.filterStudentId)) {
@@ -1131,6 +1156,7 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
 
   startTimers();
   renderApp();
+  preferences.connect(schedule.preferenceSync);
   if (panelScroll && dom.panelStage) dom.panelStage.scrollTop = panelScroll;
 }
 
@@ -1243,6 +1269,7 @@ function patchLiveClockNodes(focus, nowMs) {
 }
 
 async function lockApp(broadcast = true, errorMessage = "") {
+  preferences.disconnect();
   state.unlockGeneration += 1;
   state.unlocked = false;
   state.unlocking = false;
@@ -1719,8 +1746,8 @@ function updateNavigation() {
   const showStars = state.subView === "favorites";
   dom.workspaceStage.inert = !desktopLayout.matches && !showMap;
   dom.sidePanel.inert = showMap;
-  dom.mobileNav.inert = showMap;
-  dom.mobileNav.hidden = showMap;
+  dom.mobileMapBtn.setAttribute("aria-pressed", String(showMap));
+  dom.mapResetBtn.textContent = desktopLayout.matches ? "复位" : "全图";
   dom.mobileScheduleBtn.setAttribute("aria-pressed", String(!showMap && !showStars));
   dom.mobileFavoritesBtn.setAttribute("aria-pressed", String(!showMap && showStars));
   dom.mobileFavoritesBtn.dataset.count = String(favorites.size);
@@ -1839,7 +1866,7 @@ function renderApp() {
   }, [createIconSvg("schedule", 17), "课表"]);
   const mobileMapBtn = htmlEl("button", {
     type: "button", "aria-label": "打开 12F 平面图", onClick: openMobileMap,
-  }, [createIconSvg("map", 17), "平面图"]);
+  }, [createIconSvg("map", 17), "地图"]);
   const mobileFavoritesBtn = htmlEl("button", {
     type: "button", "aria-label": "收藏教室", onClick: showFavorites,
   }, [htmlEl("span", { class: "nav-star", "aria-hidden": "true", text: "☆" }), "收藏"]);
@@ -1876,7 +1903,8 @@ function renderApp() {
     text: "复位",
     "aria-label": "复位地图视图",
     onClick: () => {
-      setMapTransform(1, 0, 0, true);
+      if (desktopLayout.matches) setMapTransform(1, 0, 0, true);
+      else openMobileMap();
     },
   });
   const mapOptionsBtn = htmlEl("button", {
@@ -1944,21 +1972,14 @@ function renderApp() {
   // Popover Menu (⋯)
   const moreMenu = htmlEl("div", { class: "more-menu", role: "menu", hidden: true });
 
-  const safeProbe = htmlEl("div", {
-    class: "safe-probe",
-    "aria-hidden": "true",
-    style: "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-top:var(--safe-top);padding-bottom:var(--safe-bottom);",
-  });
-
   const shellEl = htmlEl("div", {
     class: "app-shell",
     "data-mobile-map": String(state.mobileMapOpen),
-  }, [safeProbe, sidePanel, mobileNav, workspaceStage, moreMenu]);
+  }, [sidePanel, mobileNav, workspaceStage, moreMenu]);
 
   appRoot.appendChild(shellEl);
 
   dom = {
-    safeProbe,
     shellEl,
     appRail: null,
     railButtons: null,
@@ -1970,6 +1991,8 @@ function renderApp() {
     moreBtn,
     monthPopover,
     monthPopoverLabel,
+    monthPrevBtn,
+    monthNextBtn,
     monthGrid,
     weekStripWrap,
     weekStrip,
@@ -1978,6 +2001,7 @@ function renderApp() {
     panelStage,
     mobileNav,
     mobileScheduleBtn,
+    mobileMapBtn,
     mobileFavoritesBtn,
     occupancy,
     workspaceStage,
@@ -2114,12 +2138,16 @@ function renderMoreMenuItems() {
 // ===== Navigation & State Transitions =====
 
 function showSchedule() {
+  state.mobileMapOpen = false;
+  state.mapOptionsOpen = false;
+  stopSheetSpring();
   state.monthOpen = false;
   state.subView = null;
   closeSubView();
 }
 
 function showFavorites() {
+  stopSheetSpring();
   state.monthOpen = false;
   state.subView = "favorites";
   state.mobileMapOpen = false;
@@ -2133,11 +2161,7 @@ function showFavorites() {
 function toggleFavorite(id) {
   if (favorites.has(id)) favorites.delete(id);
   else favorites.add(id);
-  try {
-    localStorage.setItem(FAVORITES_KEY, JSON.stringify([...favorites]));
-  } catch {
-    // Keep the selection for the current session.
-  }
+  preferences.set(id, favorites.has(id));
   updateUI();
   const scope = state.mobileMapOpen ? dom.mobileSheet : dom.panelStage;
   (state.mapOptionsOpen ? dom.mapOptionsPopover : scope)
@@ -2181,10 +2205,12 @@ function buildFavoritesView(nowMs) {
   const saved = roomDirectory.filter(room => favorites.has(room.id));
   const queryMin = getOccupancyMinute(nowMs);
   return htmlEl("section", { class: "stage-view favorites-view", "aria-label": "收藏教室" }, [
-    htmlEl("h1", { text: "收藏教室" }),
+    htmlEl("div", { class: "favorites-heading" }, [
+      htmlEl("h1", { text: "收藏教室" }), preferenceStatus(),
+    ]),
     saved.length
       ? htmlEl("div", { class: "directory-list" }, saved.map(room => roomDirectoryRow(room, queryMin)))
-      : htmlEl("p", { class: "empty-message", text: "在教室详情或平面图的教室列表中添加收藏。" }),
+      : htmlEl("p", { class: "empty-message", text: "在教室详情点 ☆ 收藏" }),
   ]);
 }
 
@@ -2203,6 +2229,7 @@ function selectDate(ymd, { userSelected = true, closeMonth = true } = {}) {
   state.detailGroupUids = [];
   state.occupancyMinute = null;
   if (state.subView === "lesson") state.subView = null;
+  if (state.subView !== "room") state.selectedRoomId = null;
   updateUI();
 }
 
@@ -2286,17 +2313,20 @@ function closeSubView() {
 
 function openMobileMap() {
   if (desktopLayout.matches) return;
+  stopSheetSpring();
   state.mobileMapOpen = true;
   state.mobileSheetState = "peek";
-  dom.shellEl.setAttribute("data-mobile-map", "true");
-  updateNavigation();
-  renderMobileSheet();
-  requestAnimationFrame(() => {
-    updateSvgBaseScale();
-    updateDynamicLabelSizes();
-    syncMobileSheetPosition(false);
-    positionOnlineIsland();
-  });
+  state.mapOptionsOpen = false;
+  state.monthOpen = false;
+  state.selectedRoomId = null;
+  state.selectedLessonUid = null;
+  state.previewRouteUid = null;
+  if (state.subView === "room") state.subView = state.roomOpenedFrom;
+  if (state.subView === "lesson") state.subView = null;
+  updateUI();
+  setMapTransform(1, 0, 0);
+  updateSvgBaseScale();
+  updateDynamicLabelSizes();
 }
 
 function closeMobileMap() {
@@ -2306,7 +2336,7 @@ function closeMobileMap() {
   renderMapOptionsPopover();
   updateNavigation();
   stopSheetSpring();
-  dom.mobileNav.querySelector('[aria-label="打开 12F 平面图"]')?.focus();
+  dom.mobileMapBtn.focus({ preventScroll: true });
 }
 
 function selectStudentFilter(studentId) {
@@ -2362,7 +2392,7 @@ function updateUI() {
   renderMapOptionsPopover();
   renderOccupancyChart(nowMs);
   if (!desktopLayout.matches) {
-    renderMobileSheet(fullItinerary, visibleDayLessons, focusInfo, nowMs);
+    renderMobileSheet(fullItinerary, nowMs);
   }
   updateDynamicLabelSizes();
 }
@@ -2382,7 +2412,12 @@ function renderCalendarChrome(nowMs = Date.now()) {
 
   const wdNames = ["日", "一", "二", "三", "四", "五", "六"];
 
+  const first = state.schedule.windowDays[0].date;
+  const last = state.schedule.windowDays.at(-1).date;
+  dom.monthPrevBtn.disabled = activeMonth <= first.slice(0, 7);
+  dom.monthNextBtn.disabled = activeMonth >= last.slice(0, 7);
   const makeDayBtn = (dateYmd, showWeekday, isOutside = false) => {
+    const unavailable = dateYmd < first || dateYmd > last;
     const counts = getDayModeCounts(dateYmd, true);
     const isSelected = dateYmd === state.selectedDate;
     const isToday = dateYmd === todayYmd;
@@ -2402,12 +2437,13 @@ function renderCalendarChrome(nowMs = Date.now()) {
       type: "button",
       class: "day-cell",
       "data-date": dateYmd,
+      disabled: unavailable,
       "data-today": String(isToday),
       "data-empty": String(counts.total === 0),
       "data-outside-month": String(isOutside),
       "aria-pressed": String(isSelected),
       "aria-current": isToday ? "date" : null,
-      "aria-label": `${mm}月${dd}日 周${wdNames[wdIdx]}，${counts.total}节课${isToday ? "，今天" : ""}`,
+      "aria-label": unavailable ? `${mm}月${dd}日，未同步` : `${mm}月${dd}日 周${wdNames[wdIdx]}，${counts.total}节课${isToday ? "，今天" : ""}`,
       onClick: () => selectDate(dateYmd),
     }, [
       showWeekday ? htmlEl("span", { class: "day-wd", text: wdNames[wdIdx] }) : null,
@@ -2690,7 +2726,7 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
             htmlEl("span", { class: "mobile-hero-room tabular", text: place }),
           ]),
           htmlEl("div", { class: "mobile-hero-foot" }, [
-            htmlEl("span", { class: glow === "terra" ? "hero-lesson-next is-terra tabular" : "hero-lesson-next tabular", text: heroSubtitle }),
+            htmlEl("span", { class: glow === "terra" ? "hero-lesson-next is-terra tabular" : "hero-lesson-next tabular", text: glow === "terra" ? heroSubtitle : names }),
             htmlEl("span", { class: "hero-locate-cue" }, [
               createIconSvg("pin", 11),
               htmlEl("span", { text: lesson.roomId ? "定位" : "详情" }),
@@ -2791,6 +2827,11 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
   const canSwitch = !state.filterStudentId && (stayPlan.baseline?.switches > 0 || selected || state.stayExpanded);
 
   const headRight = [];
+  if (!desktopLayout.matches) {
+    headRight.push(htmlEl("button", {
+      type: "button", class: "route-action-chip", text: "全图", onClick: openMobileMap,
+    }));
+  }
   headRight.push(htmlEl("span", { class: summaryClass, text: summaryText }));
 
   if (canSwitch) {
@@ -3211,7 +3252,6 @@ function buildRoomDetailView(roomId, fullItinerary, nowMs, { compact = false } =
         text: room.roomSize === "large" ? "大教室" : "小教室",
       }),
       av.labNote ? htmlEl("span", { class: "size-tag is-lab", text: av.labNote }) : null,
-      htmlEl("span", { class: "detail-seq-pill", text: formatDateShort(state.selectedDate) }),
     ]));
   } else {
     card.appendChild(htmlEl("div", { class: "detail-title-row" }, [
@@ -3432,7 +3472,7 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
       "data-max-label-landscape": h / (room.id.length * 0.74),
       x: room.labelPos[0],
       y: room.labelPos[1],
-      "data-base-px": "10.5",
+      "data-base-px": desktopLayout.matches ? "10.5" : "9.5",
     }, room.id));
 
     if (isMyScheduled) {
@@ -3453,7 +3493,7 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
         "data-favorite": String(favorites.has(room.id)),
         x: land ? lx - 15 : lx,
         y: land ? ly : ly + 15,
-        "data-base-px": "7.5",
+        "data-base-px": desktopLayout.matches ? "7.5" : "7",
       }, room.name));
     }
     if (favorites.has(room.id)) {
@@ -3485,7 +3525,7 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
       if (ev.key === "Enter" || ev.key === " ") {
         ev.preventDefault();
         openRoomDetail(room.id, { fromMap: true });
-      if (state.mobileMapOpen) setMobileSheetState("expanded");
+        if (state.mobileMapOpen) setMobileSheetState("expanded");
       }
     });
     gHits.appendChild(hit);
@@ -3603,18 +3643,14 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
 
 // ===== Map Options Popover (Bottom-Right Lightweight Island) =====
 
-function getOccupancyCounts(queryMin) {
-  const counts = { busy: 0, free: 0, freeLarge: 0, freeSmall: 0, disabled: 0 };
-  for (const room of rooms) {
+function getLargeRoomCounts(queryMin) {
+  const counts = { busy: 0, free: 0, disabled: 0 };
+  for (const room of largeRooms) {
     const info = getRoomOccupancyForDate(room.id, state.selectedDate);
     if (info.status === "disabled") counts.disabled++;
     if (info.status !== "free") continue;
     if (info.busy.some(([start, end]) => start <= queryMin && queryMin < end)) counts.busy++;
-    else {
-      counts.free++;
-      if (room.roomSize === "large") counts.freeLarge++;
-      else counts.freeSmall++;
-    }
+    else counts.free++;
   }
   return counts;
 }
@@ -3705,9 +3741,10 @@ function repaintOccupancy(nowMs) {
   renderMapDynamicLayers(itinerary, focus, nowMs);
   updateDynamicLabelSizes();
   renderOccupancyChart(nowMs);
+  if (state.mapOptionsOpen && state.mapTab === "rooms") renderMapOptionsPopover();
   if (state.subView === "room" || state.subView === "favorites") {
     renderPanelStage(itinerary, filtered, focus, nowMs);
-    if (state.mobileMapOpen) renderMobileSheet(itinerary, filtered, focus, nowMs);
+    if (state.mobileMapOpen) renderMobileSheet(itinerary, nowMs);
   }
 }
 
@@ -3717,15 +3754,16 @@ function renderOccupancyChart(nowMs) {
   const queryMin = getOccupancyMinute(nowMs);
   const chartMin = Math.max(AXIS_START_MIN, Math.min(AXIS_END_MIN, queryMin));
   lastMapMinute = queryMin;
-  const counts = getOccupancyCounts(queryMin);
+  const counts = getLargeRoomCounts(queryMin);
+  const activeRooms = counts.free + counts.busy;
   chart.card.dataset.date = state.selectedDate;
   chart.scrubber.disabled = !available;
   const today = state.selectedDate === getBjtParts(nowMs).ymd;
   const dateLabel = today ? "" : `${state.selectedDate.slice(5).replace("-", "/")} · `;
-  chart.stats.textContent = dateLabel + (available
-    ? `${counts.busy} 间占用 · ${counts.free} 间空闲`
-    : "暂无占用数据");
-  chart.stats.title = available ? `空大 ${counts.freeLarge} · 空小 ${counts.freeSmall} · 停用 ${counts.disabled}` : "";
+  chart.stats.textContent = dateLabel + (activeRooms
+    ? `大教室 · 占用 ${counts.busy}/${activeRooms} · 空 ${counts.free}`
+    : "大教室暂无数据");
+  chart.stats.title = available ? `启用大教室 ${activeRooms} 间，停用 ${counts.disabled} 间` : "";
   chart.nowBtn.setAttribute("aria-pressed", String(state.occupancyMinute === null && today));
   chart.scrubber.value = chartMin;
   chart.scrubber.setAttribute("aria-valuetext", `${formatDateShort(state.selectedDate)} ${formatMinToHhmm(queryMin)} · ${chart.stats.textContent}`);
@@ -3737,12 +3775,11 @@ function renderOccupancyChart(nowMs) {
   chart.clock.textContent = formatMinToHhmm(queryMin);
 
   const refreshTiles = chart.lastDate !== state.selectedDate;
-  const activeRooms = available ? state.schedule.classroomOccupancy.activeRooms.length : 0;
   const activeColumn = Math.floor((Math.min(chartMin, AXIS_END_MIN - 1) - AXIS_START_MIN) / 15);
   for (const [index, column] of chart.columns.entries()) {
     column.group.classList.toggle("is-active", available && index === activeColumn);
     if (refreshTiles) {
-      const busy = activeRooms ? getOccupancyCounts(column.minute).busy : 0;
+      const busy = activeRooms ? getLargeRoomCounts(column.minute).busy : 0;
       const lit = busy ? Math.max(1, Math.round(7 * busy / activeRooms)) : 0;
       column.tiles.forEach((tile, row) => tile.classList.toggle("is-lit", row < lit));
     }
@@ -3798,19 +3835,13 @@ function renderMapOptionsPopover() {
     return;
   }
 
-  const layerOptions = [
-    ["favoritesOnly", "只看收藏教室"],
-    ["showZones", "显示楼区字母（A–E）"],
-    ["showAliases", "显示教室别名"],
-    ["showDesks", "显示工位标记"],
-    ["showRoutes", "显示走廊路线"],
-  ];
   dom.mapOptionsPopover.replaceChildren(tabs, ...layerOptions.map(([key, label]) =>
     htmlEl("button", {
       type: "button", class: "map-layer-switch", role: "switch",
       "aria-checked": String(state[key]),
       onClick: event => {
         state[key] = !state[key];
+        preferences.set(key, state[key]);
         event.currentTarget.setAttribute("aria-checked", String(state[key]));
         applyMapDisplay();
       },
@@ -3827,7 +3858,7 @@ function renderMapOptionsPopover() {
         onClick: () => setMapOrientation("portrait"),
       }),
     ]),
-  ]));
+  ]), preferenceStatus());
 }
 
 function setMapOrientation(orient) {
@@ -3969,8 +4000,9 @@ function focusRoomGentlyOnMap(roomId) {
   const vp = dom.mapViewport.getBoundingClientRect();
   const stage = dom.mapStage.getBoundingClientRect();
   if (!pt || vp.height <= 0) return;
+  const padding = getComputedStyle(dom.mapViewport);
   const cx = vp.left - stage.left + vp.width / 2;
-  const cy = vp.top - stage.top + vp.height / 2;
+  const cy = vp.top - stage.top + (vp.height + parseFloat(padding.paddingTop) - parseFloat(padding.paddingBottom)) / 2;
   const rendered = new DOMMatrixReadOnly(getComputedStyle(dom.mapTransform).transform);
   const fromX = (pt.x - cx - rendered.m41) / (rendered.a || 1);
   const fromY = (pt.y - cy - rendered.m42) / (rendered.d || 1);
@@ -4112,15 +4144,9 @@ function bindMapGestures() {
 
 // ===== Mobile Full-Screen Map Bottom Sheet (High-Damping Spring: m=1, k=420, c=34, overshoot <= 2px) =====
 
-function getSafeBottom() {
-  if (!dom.safeProbe) return 0;
-  return parseFloat(getComputedStyle(dom.safeProbe).paddingBottom) || 0;
-}
-
 function computeMobileSheetMetrics() {
-  const vh = window.innerHeight || 844;
-  const safeBottom = getSafeBottom();
-  const peekH = 92 + safeBottom; // Compact slim bar leaving ~80%+ map unobstructed!
+  const vh = dom.mapStage.clientHeight;
+  const peekH = dom.sheetHeader.offsetHeight + dom.sheetPeekBar.offsetHeight;
   const expandedH = Math.min(Math.round(vh * 0.62), vh - 96);
   const shellH = Math.max(expandedH, peekH);
   return {
@@ -4155,9 +4181,9 @@ function setMobileSheetState(nextState, velocity = 0) {
 }
 
 function syncMobileSheetPosition(animate = false, initialVelocity = 0) {
-  if (!dom.mobileSheet || desktopLayout.matches) return;
+  if (!dom.mobileSheet || dom.mobileSheet.hidden || desktopLayout.matches) return;
   const m = computeMobileSheetMetrics();
-  dom.mobileSheet.style.height = `${m.shellH + 10}px`;
+  dom.mobileSheet.style.height = `${m.shellH}px`;
   const target = m.targetY[state.mobileSheetState] ?? m.targetY.peek;
 
   if (!sheetSpring.initialized || !animate || prefersReducedMotion()) {
@@ -4298,42 +4324,36 @@ function bindMobileSheetGestures() {
   }
 }
 
-function renderMobileSheet(fullItinerary = null, visibleDayLessons = null, focusInfo = null, nowMs = Date.now()) {
+function renderMobileSheet(fullItinerary = null, nowMs = Date.now()) {
   if (!dom.mobileSheet || !state.schedule) return;
+  // Full floor view needs no drawer until a room or lesson is chosen.
+  dom.mobileSheet.hidden = !state.selectedLessonUid && !state.selectedRoomId;
   dom.mobileSheet.dataset.state = state.mobileSheetState;
-  const fullDay = getDayLessons(state.selectedDate, false);
-  const visDay = visibleDayLessons || getDayLessons(state.selectedDate, true);
-  const focus = focusInfo || getFocusLessonInfo(state.selectedDate, visDay, nowMs);
-  const itin = fullItinerary || buildDayItinerary(fullDay, state.selectedLessonUid || focus.lesson?.lessonUid || null);
+  dom.workspaceStage.dataset.sheet = dom.mobileSheet.hidden ? "none" : state.mobileSheetState;
+  dom.sheetBody.inert = state.mobileSheetState !== "expanded";
+  if (dom.mobileSheet.hidden) {
+    dom.sheetBody.replaceChildren();
+    dom.sheetPeekBar.replaceChildren();
+    return;
+  }
+  const itin = fullItinerary || buildDayItinerary(getDayLessons(state.selectedDate, false), state.selectedLessonUid);
   const queryMin = getOccupancyMinute(nowMs);
 
   let title = "苏悦 12F 平面图";
-  let sub = `${formatDateShort(state.selectedDate)} · 点击任意教室查看详情`;
+  let sub = formatDateShort(state.selectedDate);
   let bodyContent = null;
 
   if (state.selectedRoomId && state.subView === "room") {
     const room = getRoomById(state.selectedRoomId);
     const av = getRoomAvailabilityAt(state.selectedRoomId, state.selectedDate, queryMin);
     title = room?.name ? `${room.id} · ${room.name}` : state.selectedRoomId;
-    sub = formatRoomHeadlineStatus(av, queryMin);
+    sub = state.mobileSheetState === "expanded" ? formatDateShort(state.selectedDate) : formatRoomHeadlineStatus(av, queryMin);
     bodyContent = buildRoomDetailView(state.selectedRoomId, itin, nowMs, { compact: true });
   } else if (state.selectedLessonUid && itin.byUid.has(state.selectedLessonUid)) {
     const it = itin.byUid.get(state.selectedLessonUid);
     title = `${it.lesson.roomId || "线上课"} · ${it.lesson.startTime}–${it.lesson.endTime}`;
     sub = lessonTitle(it.lesson);
     bodyContent = buildLessonDetailView(itin, { compact: true });
-  } else if (focus.lesson) {
-    title = `${focus.kind === "current" ? "正在上课" : "下一节"} · ${focus.lesson.roomId || "线上课"}`;
-    sub = `${focus.lesson.startTime}–${focus.lesson.endTime} · ${lessonTitle(focus.lesson)}`;
-    const prevSel = state.selectedLessonUid;
-    state.selectedLessonUid = focus.lesson.lessonUid;
-    bodyContent = buildLessonDetailView(itin, { compact: true });
-    state.selectedLessonUid = prevSel;
-  } else if (hasOccupancyData()) {
-    const counts = getOccupancyCounts(queryMin);
-    title = `${formatMinToHhmm(queryMin)} · ${counts.free} 间空教室`;
-    sub = `空大 ${counts.freeLarge} · 空小 ${counts.freeSmall} · 占用 ${counts.busy}`;
-    bodyContent = htmlEl("div", { class: "empty-message", text: "点击上方地图任意教室查看 08:00–22:00 占用详情" });
   }
 
   dom.sheetPeekBar.replaceChildren(

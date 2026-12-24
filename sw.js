@@ -1,4 +1,4 @@
-const SHELL_RELEASE = "suyue-12f-shell-v2.2.0";
+const SHELL_RELEASE = "suyue-12f-shell-v2.3.0";
 const SHELL_VERSION = SHELL_RELEASE.split("-v").at(-1);
 // Older workers delete any unrecognized cache starting with "suyue-12f-".
 const SHELL_CACHE = `pwa-${SHELL_RELEASE}`;
@@ -15,12 +15,14 @@ const VERSIONED_PATHS = [
   "./css/app.css",
   "./js/floorplan-data.js",
   "./js/crypto.js",
+  "./js/preferences.js",
   "./js/routing.js",
   "./js/ics.js",
   "./js/app.js",
 ];
 const RELEASE_STAMPED_PATHS = new Set([
   "./index.html", "./css/tokens.css", "./css/app.css", "./js/routing.js", "./js/app.js",
+  "./js/crypto.js", "./js/preferences.js",
 ]);
 const ICON_PATHS = [
   "./icons/icon.svg",

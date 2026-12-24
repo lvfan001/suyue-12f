@@ -1,3 +1,4 @@
+/* suyue-shell-v2.3.0 */
 const DB_NAME = "suyue-12f-auth";
 const DB_VERSION = 1;
 const STORE_NAME = "keys";
@@ -25,7 +26,7 @@ const SCHEDULE_REQUIRED_KEYS = [
   "windowDays",
 ];
 
-const SCHEDULE_OPTIONAL_KEYS = ["classroomOccupancy"];
+const SCHEDULE_OPTIONAL_KEYS = ["classroomOccupancy", "preferenceSync"];
 
 function hasAllowedKeys(obj, requiredKeys, optionalKeys = []) {
   const allowed = new Set([...requiredKeys, ...optionalKeys]);
@@ -184,7 +185,7 @@ export function validateSchedule(data, expectedGeneratedAt) {
   ) {
     throw new Error("generated_at_mismatch");
   }
-  if (!Array.isArray(data.windowDays) || data.windowDays.length < 7 || data.windowDays.length > 62) {
+  if (!Array.isArray(data.windowDays) || data.windowDays.length < 7 || data.windowDays.length > 92) {
     throw new Error("invalid_window_days");
   }
   const baseDate = data.generatedAt.slice(0, 10);
@@ -335,6 +336,14 @@ export function validateSchedule(data, expectedGeneratedAt) {
     }
   }
 
+  if (Object.prototype.hasOwnProperty.call(data, "preferenceSync")) {
+    const config = data.preferenceSync;
+    if (!isPlainObject(config) || !hasExactKeys(config, ["key", "token"]) ||
+        config.key === config.token || decodeStrictBase64(config.key).length !== 32 ||
+        decodeStrictBase64(config.token).length !== 32) {
+      throw new Error("invalid_preference_config");
+    }
+  }
   if (Object.prototype.hasOwnProperty.call(data, "classroomOccupancy")) {
     validateClassroomOccupancy(data.classroomOccupancy, dateSet);
   }
