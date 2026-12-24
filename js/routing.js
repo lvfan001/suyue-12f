@@ -1,5 +1,5 @@
-/* suyue-shell-v2.4.0 */
-import { navGraph, rooms } from "./floorplan-data.js?v=2.4.0";
+/* suyue-shell-v2.5.0 */
+import { navGraph, rooms } from "./floorplan-data.js?v=2.5.0";
 
 const roomById = new Map(rooms.map((r) => [r.id, r]));
 
@@ -764,7 +764,7 @@ export function computeRoomStayPlans(schedule, dateYmd, options = {}) {
   const planSteady = addPlan(steadyPicked, {
     id: "steady",
     tag: "最稳少换",
-    subtitle: "不改第 1 节 · OMO/大室已验证",
+    subtitle: "不改第 1 节 · 设备与容量已验证",
   });
 
   // 2. Keep-first shortest walk (OMO-verified, e.g. D9 -> E3×4)
@@ -772,7 +772,7 @@ export function computeRoomStayPlans(schedule, dateYmd, options = {}) {
   addPlan(shortKeepFirstSeq, {
     id: "short_keep_first",
     tag: "不改首节最短",
-    subtitle: "不改第 1 节 · 离工位最近且有 OMO 记录",
+    subtitle: "不改第 1 节 · 离工位最近且设备已验证",
   });
 
   // 3. Strict greedy stay-in-place
@@ -787,7 +787,7 @@ export function computeRoomStayPlans(schedule, dateYmd, options = {}) {
   const planZeroSafe = addPlan(zeroSafeSeq, {
     id: "zero_safe",
     tag: zeroSafeSeq && new Set(zeroSafeSeq).size === 1 ? "零换房最稳" : "全局最稳",
-    subtitle: "可调第 1 节 · OMO/大室已验证",
+    subtitle: "可调第 1 节 · 设备与容量已验证",
   });
 
   // 5. Zero-switch shortest walk (unrestricted OMO, e.g. E5×5)
@@ -810,7 +810,7 @@ export function computeRoomStayPlans(schedule, dateYmd, options = {}) {
     addPlan(conservativeSeq, {
       id: "own_safe",
       tag: "仅用原订教室",
-      subtitle: "不新借教室 · 规避未验证 OMO 教室",
+      subtitle: "不新借教室 · 规避设备未验证的教室",
     });
   }
 

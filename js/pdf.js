@@ -1,6 +1,7 @@
-/* suyue-shell-v2.4.0 */
+/* suyue-shell-v2.5.0 */
 // Use the device's CJK fonts offline. No third-party fonts, services or student
 // records enter the export. Each A4 landscape page holds complete calendar weeks.
+// OMO is unified with offline ("线下") in both color and legend.
 const width = 1273;
 const height = 900;
 const scale = 2;
@@ -10,13 +11,20 @@ const tableTop = 119;
 const available = height - tableTop - 45;
 const rowHeight = 19;
 const urls = new Set();
-const colors = { offline: "#20634e", online: "#366787", omo: "#75518f" };
+const colors = { offline: "#20634e", online: "#366787" };
+
+export const visualMode = mode => (mode === "online" ? "online" : "offline");
 
 export function monthPages(lessons, month, days) {
   const slots = days.map(date => ({
     date, rows: lessons.filter(l => date.startsWith(month + "-") && date === l.date)
       .sort((a, b) => a.startMs - b.startMs)
-      .map(l => ({ time: l.startTime + "–" + l.endTime, room: l.roomId || "线上", mode: l.mode, course: l.courseShort })),
+      .map(l => ({
+        time: l.startTime + "–" + l.endTime,
+        room: l.roomId || "线上",
+        mode: visualMode(l.mode),
+        course: l.courseShort,
+      })),
   }));
   const pages = [[]];
   let used = 0;
@@ -59,8 +67,8 @@ function paintPage(canvas, page, month, count, pageNumber, pageCount) {
   const [year, m] = month.split("-");
   text(`${year}年${Number(m)}月课表`, margin, 56, 30, pine, 700);
   text(`共 ${count} 节`, margin + 255, 54, 16, muted);
-  Object.entries({ offline: "线下", online: "线上", omo: "OMO" }).forEach(([key, label], i) => {
-    const x = width - margin - 251 + 88 * i;
+  Object.entries({ offline: "线下", online: "线上" }).forEach(([key, label], i) => {
+    const x = width - margin - 165 + 88 * i;
     rect(x, 42, 8, 12, colors[key]);
     text(label, x + 15, 54, 15, colors[key], 600);
   });
@@ -78,9 +86,10 @@ function paintPage(canvas, page, month, count, pageNumber, pageCount) {
         text(String(Number(date.slice(8))), x + 9, y + 23, 17, i >= 5 ? pine : ink, 700);
         rows.forEach(({ time, room, mode, course }, k) => {
           const baseline = y + 44 + k * rowHeight;
-          rect(x + 8, baseline - 10, 3, 11, colors[mode]);
+          const tone = colors[visualMode(mode)];
+          rect(x + 8, baseline - 10, 3, 11, tone);
           text(time, x + 15, baseline, 12, ink, 500, 73);
-          text(room, x + 92, baseline, 12, colors[mode], 700, 25);
+          text(room, x + 92, baseline, 12, tone, 700, 25);
           text(course, x + 121, baseline, 12, muted, 500, cell - 127);
         });
       }

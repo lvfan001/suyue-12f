@@ -1,4 +1,4 @@
-/* suyue-shell-v2.4.0 */
+/* suyue-shell-v2.5.0 */
 :root {
   color-scheme: light;
 
@@ -49,10 +49,10 @@
   --terra-ink: #8C3B1C;
   --terra-border: rgba(194, 86, 45, 0.2);
 
-  /* Mode tags (low-saturation editorial palette) */
-  --omo-bg: #EFEAF4;
-  --omo-ink: #5A4670;
-  --omo-border: #DFD5EA;
+  /* Mode tags (low-saturation editorial palette; OMO unified with offline pine) */
+  --omo-bg: #E9F2ED;
+  --omo-ink: #245244;
+  --omo-border: #D2E3DA;
 
   --offline-bg: #E9F2ED;
   --offline-ink: #245244;

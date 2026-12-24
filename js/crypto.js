@@ -1,4 +1,4 @@
-/* suyue-shell-v2.4.0 */
+/* suyue-shell-v2.5.0 */
 const DB_NAME = "suyue-12f-auth";
 const DB_VERSION = 1;
 const STORE_NAME = "keys";
@@ -26,7 +26,7 @@ const SCHEDULE_REQUIRED_KEYS = [
   "windowDays",
 ];
 
-const SCHEDULE_OPTIONAL_KEYS = ["classroomOccupancy", "preferenceSync"];
+const SCHEDULE_OPTIONAL_KEYS = ["classroomOccupancy", "preferenceSync", "workbench", "analytics", "localBridge"];
 
 function hasAllowedKeys(obj, requiredKeys, optionalKeys = []) {
   const allowed = new Set([...requiredKeys, ...optionalKeys]);
@@ -346,6 +346,25 @@ export function validateSchedule(data, expectedGeneratedAt) {
   }
   if (Object.prototype.hasOwnProperty.call(data, "classroomOccupancy")) {
     validateClassroomOccupancy(data.classroomOccupancy, dateSet);
+  }
+  if (Object.prototype.hasOwnProperty.call(data, "workbench") && !isPlainObject(data.workbench)) {
+    throw new Error("invalid_workbench");
+  }
+  if (Object.prototype.hasOwnProperty.call(data, "analytics") && !isPlainObject(data.analytics)) {
+    throw new Error("invalid_analytics");
+  }
+  if (Object.prototype.hasOwnProperty.call(data, "localBridge")) {
+    const lb = data.localBridge;
+    if (
+      !isPlainObject(lb) ||
+      !Number.isInteger(lb.port) ||
+      lb.port < 1024 ||
+      lb.port > 65535 ||
+      typeof lb.token !== "string" ||
+      lb.token.length < 16
+    ) {
+      throw new Error("invalid_local_bridge");
+    }
   }
 
   return data;

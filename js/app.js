@@ -1,4 +1,4 @@
-/* suyue-shell-v2.4.0 */
+/* suyue-shell-v2.5.0 */
 import {
   viewBox,
   shell,
@@ -8,16 +8,17 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=2.4.0";
+} from "./floorplan-data.js?v=2.5.0";
 import {
   validateEnvelope,
+  validateSchedule,
   deriveAesKey,
   decryptSchedule,
   loadRememberedKey,
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=2.4.0";
+} from "./crypto.js?v=2.5.0";
 import {
   getRoomById,
   findShortestPath,
@@ -26,11 +27,29 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=2.4.0";
-import { createPreferences } from "./preferences.js?v=2.4.0";
-import { exportMonthPdf, revokeAllExportUrls } from "./pdf.js?v=2.4.0";
-import { buildMilestones } from "./milestones.js?v=2.4.0";
-import { renderTimeline, updateTimelineClock } from "./timeline.js?v=2.4.0";
+} from "./routing.js?v=2.5.0";
+import { createPreferences } from "./preferences.js?v=2.5.0";
+import { exportMonthPdf, revokeAllExportUrls } from "./pdf.js?v=2.5.0";
+import { buildMilestones } from "./milestones.js?v=2.5.0";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=2.5.0";
+import {
+  normalizeAnalyticsDataset,
+  buildScheduleFallbackAnalytics,
+  createDemoAnalyticsDataset,
+  renderAnalyticsView,
+} from "./analytics.js?v=2.5.0";
+import {
+  DEFAULT_BRIDGE_PORT,
+  defaultBridgeConfig,
+  probeLocalBridge,
+  fetchBridgeState,
+  triggerBridgeOrcaRun,
+  buildWorkbenchFromSources,
+  createDemoWorkbenchDataset,
+  buildOrcaRunPrompt,
+  renderWorkbenchView,
+  openTeacherSetupDialog,
+} from "./workbench.js?v=2.5.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -59,6 +78,7 @@ const favorites = new Set();
 const state = {
   unlocked: false,
   unlocking: false,
+  guestMode: false,
   unlockGeneration: 0,
   envelope: null,
   aesKey: null,
@@ -67,6 +87,16 @@ const state = {
   milestones: new Map(),
   timelineOpen: false,
   timelineMode: "week",
+  timelineZoom: 1,
+  activeStage: null, // null | "workbench" | "analytics"
+
+  analyticsData: null,
+  workbenchData: null,
+  localFolderScan: null,
+  bridgeConfig: defaultBridgeConfig(),
+  bridgeInfo: { reachable: false, authenticated: false, orcaAgents: [] },
+  analyticsUi: { selectedStudent: "__ALL__", classFilter: "ALL", activeTab: "roster", searchText: "" },
+  workbenchUi: { preset: "daily_all", sectionTab: "all", selectedKeys: new Set(), teacherNote: "", running: false, refreshing: false, lastRunReceipt: "" },
 
   selectedDate: null,
   calendarMonth: null,
@@ -147,6 +177,40 @@ let toastTimer = null;
 let refreshFeedbackTimer = null;
 let scheduleRefresh = null;
 let stayPollTimer = null;
+let orcaPollTimer = null;
+
+const RAIL_ORDER_KEY = "suyue-12f-rail-order-v1";
+const MOBILE_ORDER_KEY = "suyue-12f-mobile-order-v1";
+const GUEST_STARS_KEY = "suyue-12f-guest-stars-v1";
+const DEFAULT_RAIL_ORDER = ["schedule", "timeline", "workbench", "analytics", "favorites", "search"];
+const DEFAULT_MOBILE_ORDER = ["schedule", "timeline", "map", "workbench", "analytics", "favorites"];
+
+function loadNavOrder(storageKey, defaults) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    if (Array.isArray(saved)) {
+      const valid = saved.filter(id => defaults.includes(id));
+      const missing = defaults.filter(id => !valid.includes(id));
+      const merged = [...valid, ...missing];
+      if (merged.length === defaults.length) return merged;
+    }
+  } catch { /* ignore */ }
+  return [...defaults];
+}
+
+function saveNavOrder(storageKey, order) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(order));
+  } catch { /* ignore */ }
+}
+
+function displayModeLabel(mode) {
+  return mode === "online" ? "线上" : "线下";
+}
+
+function displayModeClass(mode) {
+  return mode === "online" ? "online" : "offline";
+}
 let stayPlansSchedule = null;
 const stayPlansByDate = new Map();
 let mapResizeObserver = null;
@@ -370,6 +434,19 @@ function createIconSvg(name, size = 18) {
   } else if (name === "timeline") {
     svg.appendChild(svgEl("rect", { x: 3, y: 5, width: 18, height: 16, rx: 3 }));
     svg.appendChild(svgEl("path", { d: "M7.5 3v4m9-4v4M3 10h18M9 14v3m6-3v3" }));
+  } else if (name === "workbench") {
+    svg.appendChild(svgEl("rect", { x: 3.5, y: 4.5, width: 17, height: 15, rx: 3 }));
+    svg.appendChild(svgEl("path", { d: "m8 12 2.4 2.4L16 8.8" }));
+  } else if (name === "analytics") {
+    svg.appendChild(svgEl("path", { d: "M4 18.5h16" }));
+    svg.appendChild(svgEl("path", { d: "m5.5 14.5 4-4 3.2 2.6 5.3-5.6" }));
+    svg.appendChild(svgEl("circle", { cx: 18, cy: 7.5, r: 1.5, fill: "currentColor", stroke: "none" }));
+  } else if (name === "play") {
+    svg.appendChild(svgEl("polygon", { points: "7,5 19,12 7,19", fill: "currentColor", stroke: "none" }));
+  } else if (name === "upload") {
+    svg.appendChild(svgEl("path", { d: "M12 16V5" }));
+    svg.appendChild(svgEl("path", { d: "m7.5 9.5 4.5-4.5 4.5 4.5" }));
+    svg.appendChild(svgEl("path", { d: "M4 19h16" }));
   } else if (name === "user") {
     svg.appendChild(svgEl("circle", { cx: 12, cy: 8.5, r: 3.5 }));
     svg.appendChild(svgEl("path", { d: "M5.5 19.5a6.5 6.5 0 0 1 13 0" }));
@@ -973,7 +1050,12 @@ async function manualRefresh() {
     location.reload();
     return;
   }
+  if (state.guestMode) {
+    await handleRefreshBridge();
+    return;
+  }
   void preferences.sync();
+  if (desktopLayout.matches && navigator.onLine) void probeAndSyncLocalBridge(false);
   if (state.refreshing) return;
   state.refreshing = true;
   updateNavigation();
@@ -1112,7 +1194,7 @@ async function handleExportMonth() {
 
 function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = false) {
   const panelScroll = preserveSelection ? dom.panelStage?.scrollTop : 0;
-  if ("caches" in window) {
+  if (envelope && "caches" in window) {
     caches.open(DATA_CACHE)
       .then((cache) => cache.put(
         new URL(DATA_URL, location.href),
@@ -1122,11 +1204,28 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   }
   state.unlocking = false;
   state.unlocked = true;
+  state.guestMode = !envelope && !aesKey;
   state.envelope = envelope;
   state.aesKey = aesKey;
   state.schedule = schedule;
   state.milestones = buildMilestones(schedule.lessons);
   state.studentsById = new Map(schedule.students.map((s) => [s.id, s]));
+
+  if (schedule.localBridge?.token) {
+    state.bridgeConfig = {
+      port: schedule.localBridge.port || DEFAULT_BRIDGE_PORT,
+      token: schedule.localBridge.token,
+      botName: state.bridgeConfig?.botName || "白费劲",
+    };
+  }
+  if (schedule.analytics) {
+    state.analyticsData = normalizeAnalyticsDataset(schedule.analytics);
+  } else if (!state.guestMode && (!state.analyticsData || state.analyticsData.isFallback)) {
+    state.analyticsData = buildScheduleFallbackAnalytics(schedule, getBjtParts().ymd);
+  }
+  if (schedule.workbench) {
+    state.workbenchData = schedule.workbench;
+  }
 
   const todayYmd = getBjtParts().ymd;
   state.lastKnownBjtDate = todayYmd;
@@ -1153,13 +1252,27 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
 
   startTimers();
   renderApp();
-  preferences.connect(schedule.preferenceSync);
+  if (state.guestMode) {
+    preferences.disconnect();
+    state.preferenceStatus = "仅本机（教师模式）";
+    try {
+      const savedGuest = JSON.parse(localStorage.getItem(GUEST_STARS_KEY));
+      favorites.clear();
+      if (Array.isArray(savedGuest)) {
+        for (const rid of savedGuest) if (getRoomById(rid)) favorites.add(rid);
+      }
+    } catch { /* ignore */ }
+  } else {
+    preferences.connect(schedule.preferenceSync);
+  }
+  if (desktopLayout.matches && navigator.onLine) void probeAndSyncLocalBridge(false);
   if (panelScroll && dom.panelStage) dom.panelStage.scrollTop = panelScroll;
 }
 
 function stopTimers() {
   if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
   if (stayPollTimer) { clearInterval(stayPollTimer); stayPollTimer = null; }
+  if (orcaPollTimer) { clearInterval(orcaPollTimer); orcaPollTimer = null; }
   if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
   if (refreshFeedbackTimer) { clearTimeout(refreshFeedbackTimer); refreshFeedbackTimer = null; }
   if (mapResizeObserver) { mapResizeObserver.disconnect(); mapResizeObserver = null; }
@@ -1201,6 +1314,7 @@ function startTimers() {
 }
 
 function patchLiveClockNodes(focus, nowMs) {
+  if (state.activeStage) return;
   if (state.timelineOpen) {
     updateTimelineClock(dom.timeline, getBjtParts(nowMs));
     return;
@@ -1270,16 +1384,28 @@ function patchLiveClockNodes(focus, nowMs) {
 }
 
 async function lockApp(broadcast = true, errorMessage = "") {
+  const wasGuest = state.guestMode;
   preferences.disconnect();
   state.unlockGeneration += 1;
   state.unlocked = false;
   state.unlocking = false;
+  state.guestMode = false;
   state.aesKey = null;
   state.schedule = null;
   state.studentsById = new Map();
   state.milestones.clear();
   state.timelineOpen = false;
   state.timelineMode = "week";
+  state.timelineZoom = 1;
+  state.activeStage = null;
+  state.analyticsData = null;
+  state.workbenchData = null;
+  state.localFolderScan = null;
+  state.bridgeConfig = defaultBridgeConfig();
+  bridgeRequest = null;
+  state.bridgeInfo = { reachable: false, authenticated: false, orcaAgents: [] };
+  state.workbenchUi = { preset: "daily_all", sectionTab: "all", selectedKeys: new Set(), teacherNote: "", running: false, refreshing: false, lastRunReceipt: "" };
+  state.analyticsUi = { selectedStudent: "__ALL__", classFilter: "ALL", activeTab: "roster", searchText: "" };
   state.selectedDate = null;
   state.calendarMonth = null;
   state.monthOpen = false;
@@ -1321,10 +1447,64 @@ async function lockApp(broadcast = true, errorMessage = "") {
   document.removeEventListener("pointerdown", handleGlobalPointerDown);
   dom = {};
   appRoot.replaceChildren();
-  await clearRememberedKey();
-
-  if (broadcast && lockSync) lockSync.broadcastLock();
+  if (!wasGuest) {
+    await clearRememberedKey();
+    if (broadcast && lockSync) lockSync.broadcastLock();
+  }
   renderUnlockScreen(errorMessage);
+}
+
+function buildEmptyGuestSchedule() {
+  const nowParts = getBjtParts();
+  const [y, m] = [nowParts.year, nowParts.month];
+  const prevMonthDate = new Date(Date.UTC(y, m - 2, 1));
+  const nextMonthEnd = new Date(Date.UTC(y, m + 1, 0));
+  const windowDays = [];
+  const wLabels = ["一", "二", "三", "四", "五", "六", "日"];
+  for (let ms = prevMonthDate.getTime(); ms <= nextMonthEnd.getTime(); ms += 86400_000) {
+    const dt = new Date(ms);
+    const yy = String(dt.getUTCFullYear()).padStart(4, "0");
+    const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+    const dd = String(dt.getUTCDate()).padStart(2, "0");
+    const isoDay = dt.getUTCDay() === 0 ? 7 : dt.getUTCDay();
+    windowDays.push({ date: `${yy}-${mm}-${dd}`, weekday: isoDay, label: wLabels[isoDay - 1] });
+  }
+  return {
+    version: 1,
+    generatedAt: `${nowParts.ymd}T${nowParts.hhmm}:00+08:00`,
+    timezone: "Asia/Shanghai",
+    windowDays,
+    students: [],
+    lessons: [],
+  };
+}
+
+function importGuestSchedule(raw) {
+  if (!state.guestMode || !raw) return;
+  const { localBridge, preferenceSync, ...schedule } = raw;
+  validateSchedule(schedule, schedule.generatedAt);
+  state.schedule = schedule;
+  state.milestones = buildMilestones(schedule.lessons);
+  state.studentsById = new Map(schedule.students.map(s => [s.id, s]));
+  if (!schedule.windowDays.some(day => day.date === state.selectedDate)) {
+    state.selectedDate = schedule.windowDays[0].date;
+  }
+  state.calendarMonth = state.selectedDate.slice(0, 7);
+  state.filterStudentId = null;
+  state.workbenchData = schedule.workbench || null;
+  state.analyticsData = normalizeAnalyticsDataset(schedule.analytics) || (state.analyticsData?.isDemo ? null : state.analyticsData);
+  dom.timelineKey = "";
+}
+
+function enterGuestTeacherMode() {
+  if (state.unlocking || state.unlocked) return;
+  state.unlockGeneration++;
+  state.bridgeConfig = defaultBridgeConfig();
+  favorites.clear();
+  for (const [key] of layerOptions) state[key] = key !== "favoritesOnly";
+  const emptySchedule = buildEmptyGuestSchedule();
+  state.activeStage = "workbench";
+  applyUnlockedSchedule(emptySchedule, null, null, false);
 }
 
 // ===== Unlock Screen =====
@@ -1439,6 +1619,14 @@ function renderUnlockScreen(initialError = "") {
       htmlEl("div", { class: "unlock-field" }, [input, toggleBtn]),
       submitBtn,
       errorEl,
+      htmlEl("div", { class: "unlock-teacher-sep", "aria-hidden": "true" }, [
+        htmlEl("span", { text: "多教师本地工作台" }),
+      ]),
+      htmlEl("button", {
+        type: "button",
+        class: "unlock-teacher-btn",
+        onClick: () => enterGuestTeacherMode(),
+      }, [createIconSvg("workbench", 16), htmlEl("span", { text: "其他教师接入自己的工作台" })]),
     ]
   );
 
@@ -1662,116 +1850,329 @@ function applyMapOrientation() {
 
 // ===== Main Unlocked Shell =====
 
+function bindNavLongPressReorder(container, storageKey, axis = "y", onOrderChanged = null) {
+  let holdTimer = null;
+  let dragging = null;
+  let startX = 0;
+  let startY = 0;
+  let initialOrder = "";
+  let suppressClick = false;
+
+  const clearHold = () => {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+  };
+
+  container.addEventListener("click", (ev) => {
+    if (suppressClick) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      suppressClick = false;
+    }
+  }, true);
+
+  container.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0) return;
+    const btn = ev.target.closest("[data-nav-id]");
+    if (!btn || !container.contains(btn)) return;
+    startX = ev.clientX;
+    startY = ev.clientY;
+    const pointerId = ev.pointerId;
+    clearHold();
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      dragging = btn;
+      suppressClick = true;
+      initialOrder = [...container.querySelectorAll("[data-nav-id]")].map(n => n.dataset.navId).join("|");
+      btn.classList.add("is-dragging");
+      container.closest(".app-rail, .mobile-nav")?.classList.add("is-reordering");
+      try { container.setPointerCapture(pointerId); } catch { /* ignore */ }
+      try { navigator.vibrate?.(12); } catch { /* ignore */ }
+    }, 340);
+  });
+
+  container.addEventListener("pointermove", (ev) => {
+    if (!dragging) {
+      if (holdTimer && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 7) {
+        clearHold();
+      }
+      return;
+    }
+    ev.preventDefault();
+    const siblings = [...container.querySelectorAll("[data-nav-id]")].filter(n => n !== dragging);
+    const coord = axis === "y" ? ev.clientY : ev.clientX;
+    let insertBeforeNode = null;
+    for (const sib of siblings) {
+      const r = sib.getBoundingClientRect();
+      const mid = axis === "y" ? r.top + r.height / 2 : r.left + r.width / 2;
+      if (coord < mid) {
+        insertBeforeNode = sib;
+        break;
+      }
+    }
+    if (insertBeforeNode) container.insertBefore(dragging, insertBeforeNode);
+    else container.appendChild(dragging);
+    onOrderChanged?.(false);
+  });
+
+  const finishDrag = () => {
+    clearHold();
+    if (!dragging) return;
+    const btn = dragging;
+    dragging = null;
+    setTimeout(() => { suppressClick = false; }, 100);
+    btn.classList.remove("is-dragging");
+    container.closest(".app-rail, .mobile-nav")?.classList.remove("is-reordering");
+    const nextOrder = [...container.querySelectorAll("[data-nav-id]")].map(n => n.dataset.navId);
+    saveNavOrder(storageKey, nextOrder);
+    onOrderChanged?.(nextOrder.join("|") !== initialOrder);
+  };
+
+  container.addEventListener("pointerup", finishDrag);
+  container.addEventListener("pointercancel", finishDrag);
+
+  container.addEventListener("keydown", (ev) => {
+    if (!ev.altKey) return;
+    const prevKeys = axis === "y" ? ["ArrowUp"] : ["ArrowLeft"];
+    const nextKeys = axis === "y" ? ["ArrowDown"] : ["ArrowRight"];
+    if (!prevKeys.includes(ev.key) && !nextKeys.includes(ev.key)) return;
+    const btn = ev.target.closest("[data-nav-id]");
+    if (!btn || !container.contains(btn)) return;
+    ev.preventDefault();
+    const items = [...container.querySelectorAll("[data-nav-id]")];
+    const idx = items.indexOf(btn);
+    if (prevKeys.includes(ev.key) && idx > 0) {
+      container.insertBefore(btn, items[idx - 1]);
+    } else if (nextKeys.includes(ev.key) && idx < items.length - 1) {
+      container.insertBefore(items[idx + 1], btn);
+    } else {
+      return;
+    }
+    btn.focus();
+    const nextOrder = [...container.querySelectorAll("[data-nav-id]")].map(n => n.dataset.navId);
+    saveNavOrder(storageKey, nextOrder);
+    onOrderChanged?.(true);
+  });
+}
+
+function wrapRailIcon(node) {
+  return htmlEl("span", { class: "rail-icon-core", "aria-hidden": "true" }, [node]);
+}
+
 function createDesktopRail() {
   const scheduleBtn = htmlEl("button", {
     type: "button",
     class: "rail-btn",
     "data-rail-id": "schedule",
+    "data-nav-id": "schedule",
+    "data-tooltip": "当日课表（长按可调顺序）",
     "aria-label": "课表",
-    title: "课表",
-    onClick: () => {
-      showSchedule();
-    },
-  }, [createIconSvg("schedule", 19)]);
+    title: "课表（长按拖动可调整顺序）",
+    onClick: () => showSchedule(),
+  }, [wrapRailIcon(createIconSvg("schedule", 18))]);
 
   const timelineBtn = htmlEl("button", {
-    type: "button", class: "rail-btn", "data-rail-id": "timeline",
-    "aria-label": "课表时间轴", title: "课表时间轴", onClick: showTimeline,
-  }, [createIconSvg("timeline", 19)]);
+    type: "button",
+    class: "rail-btn",
+    "data-rail-id": "timeline",
+    "data-nav-id": "timeline",
+    "data-tooltip": "课表时间轴",
+    "aria-label": "课表时间轴",
+    title: "课表时间轴（日/周/月）",
+    onClick: showTimeline,
+  }, [wrapRailIcon(createIconSvg("timeline", 18))]);
+
+  const workbenchBtn = htmlEl("button", {
+    type: "button",
+    class: "rail-btn",
+    "data-rail-id": "workbench",
+    "data-nav-id": "workbench",
+    "data-tooltip": "工作台任务",
+    "aria-label": "工作台任务",
+    title: "工作台任务与一键 Run",
+    onClick: () => showWorkbench(),
+  }, [wrapRailIcon(createIconSvg("workbench", 18))]);
+
+  const analyticsBtn = htmlEl("button", {
+    type: "button",
+    class: "rail-btn",
+    "data-rail-id": "analytics",
+    "data-nav-id": "analytics",
+    "data-tooltip": "学生学情统计",
+    "aria-label": "学生学情",
+    title: "学生学情可视化统计",
+    onClick: () => showAnalytics(),
+  }, [wrapRailIcon(createIconSvg("analytics", 18))]);
 
   const favoritesBtn = htmlEl("button", {
     type: "button",
     class: "rail-btn",
     "data-rail-id": "favorites",
+    "data-nav-id": "favorites",
+    "data-tooltip": "收藏教室",
     "aria-label": "收藏教室",
     title: "收藏教室",
     onClick: showFavorites,
-  }, ["☆"]);
+  }, [wrapRailIcon(htmlEl("span", { class: "rail-star-glyph", text: "☆" }))]);
 
   const searchBtn = htmlEl("button", {
     type: "button",
     class: "rail-btn",
     "data-rail-id": "search",
+    "data-nav-id": "search",
+    "data-tooltip": "全局搜索",
     "aria-label": "全局搜索",
     title: "搜索学生、课程或房号",
     onClick: () => openSearch(),
-  }, [createIconSvg("search", 19)]);
+  }, [wrapRailIcon(createIconSvg("search", 18))]);
 
   const refreshBtn = htmlEl("button", {
     type: "button",
     class: "rail-btn",
     "data-rail-id": "refresh",
+    "data-tooltip": "刷新同步",
     "aria-label": "刷新课表与闲忙",
     title: "刷新课表与教室闲忙",
     onClick: () => manualRefresh(),
-  }, [createIconSvg("refresh", 18)]);
+  }, [createIconSvg("refresh", 17)]);
 
   const exportBtn = htmlEl("button", {
     type: "button",
     class: "rail-btn",
     "data-rail-id": "export",
+    "data-tooltip": "下载月课表 PDF",
     "aria-label": "下载本月课表 PDF",
     title: "下载本月课表 PDF",
     onClick: () => handleExportMonth(),
-  }, [createIconSvg("download", 18)]);
+  }, [createIconSvg("download", 17)]);
 
+  const lockLabel = state.guestMode ? "退出教师模式" : "锁定";
   const lockBtn = htmlEl("button", {
     type: "button",
     class: "rail-btn is-lock",
     "data-rail-id": "lock",
+    "data-tooltip": lockLabel,
     "aria-label": "锁定应用",
-    title: "锁定",
+    title: lockLabel,
     onClick: () => lockApp(true),
-  }, [createIconSvg("lock", 18)]);
+  }, [createIconSvg("lock", 17)]);
+
+  const navMap = {
+    schedule: scheduleBtn,
+    timeline: timelineBtn,
+    workbench: workbenchBtn,
+    analytics: analyticsBtn,
+    favorites: favoritesBtn,
+    search: searchBtn,
+  };
+  const activePill = htmlEl("div", { class: "rail-active-pill", "aria-hidden": "true" });
+  const orderedBtns = loadNavOrder(RAIL_ORDER_KEY, DEFAULT_RAIL_ORDER).map(id => navMap[id]).filter(Boolean);
+  const navGroup = htmlEl("div", { class: "rail-group rail-nav-group" }, [activePill, ...orderedBtns]);
+
+  bindNavLongPressReorder(navGroup, RAIL_ORDER_KEY, "y", (committed) => {
+    syncRailActivePill();
+    if (committed) showToast("已保存侧边栏顺序", false, 1600);
+  });
 
   const rail = htmlEl("nav", { class: "app-rail", "aria-label": "主导航栏" }, [
     htmlEl("div", { class: "rail-brand", title: "苏悦 12F", "aria-hidden": "true" }, [
       createIconSvg("compass", 20),
     ]),
-    htmlEl("div", { class: "rail-group" }, [scheduleBtn, timelineBtn, favoritesBtn, searchBtn]),
+    htmlEl("div", { class: "rail-divider", "aria-hidden": "true" }),
+    navGroup,
     htmlEl("div", { class: "rail-spacer", "aria-hidden": "true" }),
-    htmlEl("div", { class: "rail-group" }, [refreshBtn, exportBtn, lockBtn]),
+    htmlEl("div", { class: "rail-divider", "aria-hidden": "true" }),
+    htmlEl("div", { class: "rail-group rail-util-group" }, [refreshBtn, exportBtn, lockBtn]),
   ]);
 
   return {
     rail,
-    buttons: { schedule: scheduleBtn, timeline: timelineBtn, favorites: favoritesBtn, refresh: refreshBtn },
+    navGroup,
+    activePill,
+    buttons: {
+      schedule: scheduleBtn,
+      timeline: timelineBtn,
+      workbench: workbenchBtn,
+      analytics: analyticsBtn,
+      favorites: favoritesBtn,
+      search: searchBtn,
+      refresh: refreshBtn,
+    },
   };
+}
+
+function syncRailActivePill() {
+  if (!dom.railNavGroup || !dom.railActivePill) return;
+  const activeBtn = dom.railNavGroup.querySelector(".rail-btn.is-active");
+  if (!activeBtn) {
+    dom.railActivePill.style.setProperty("--pill-opacity", "0");
+    return;
+  }
+  const items = [...dom.railNavGroup.querySelectorAll(".rail-btn")];
+  const idx = items.indexOf(activeBtn);
+  const offset = activeBtn.offsetTop > 0 ? activeBtn.offsetTop - 2 : Math.max(0, idx) * 50;
+  dom.railActivePill.style.setProperty("--pill-opacity", "1");
+  dom.railActivePill.style.setProperty("--pill-y", `${offset}px`);
 }
 
 function syncDesktopOnlyDom() {
   if (desktopLayout.matches && !dom.appRail) {
     const created = createDesktopRail();
     dom.appRail = created.rail;
+    dom.railNavGroup = created.navGroup;
+    dom.railActivePill = created.activePill;
     dom.railButtons = created.buttons;
     dom.shellEl.insertBefore(dom.appRail, dom.sidePanel);
   } else if (!desktopLayout.matches && dom.appRail) {
     dom.appRail.remove();
     dom.appRail = null;
+    dom.railNavGroup = null;
+    dom.railActivePill = null;
     dom.railButtons = null;
   }
 }
 
 function updateNavigation() {
-  const showMap = !desktopLayout.matches && state.mobileMapOpen;
-  const showStars = state.subView === "favorites";
-  const timeline = state.timelineOpen;
-  const scheduleActive = !timeline && !showMap && !showStars;
+  const stage = state.activeStage;
+  const timeline = !stage && state.timelineOpen;
+  const showMap = !stage && !timeline && !desktopLayout.matches && state.mobileMapOpen;
+  const showStars = !stage && !timeline && state.subView === "favorites";
+  const workbenchActive = stage === "workbench";
+  const analyticsActive = stage === "analytics";
+  const scheduleActive = !stage && !timeline && !showMap && !showStars;
+
   dom.shellEl.dataset.timeline = String(timeline);
+  dom.shellEl.dataset.stage = stage || "";
   dom.timeline.hidden = !timeline;
-  dom.workspaceStage.inert = timeline || (!desktopLayout.matches && !showMap);
-  dom.sidePanel.inert = timeline || showMap;
-  dom.mobileMapBtn.setAttribute("aria-pressed", String(showMap));
+  dom.workbenchStage.hidden = !workbenchActive;
+  dom.analyticsStage.hidden = !analyticsActive;
+  dom.workspaceStage.inert = Boolean(stage) || timeline || (!desktopLayout.matches && !showMap);
+  dom.sidePanel.inert = Boolean(stage) || timeline || showMap;
   dom.mapResetBtn.textContent = desktopLayout.matches ? "复位" : "全图";
+
+  dom.mobileMapBtn.setAttribute("aria-pressed", String(showMap));
   dom.mobileScheduleBtn.setAttribute("aria-pressed", String(scheduleActive));
   dom.mobileTimelineBtn.setAttribute("aria-pressed", String(timeline));
+  dom.mobileWorkbenchBtn.setAttribute("aria-pressed", String(workbenchActive));
+  dom.mobileAnalyticsBtn.setAttribute("aria-pressed", String(analyticsActive));
   dom.mobileFavoritesBtn.setAttribute("aria-pressed", String(!showMap && showStars));
+
   if (!dom.railButtons) return;
   const { refresh } = dom.railButtons;
-  for (const [name, active] of Object.entries({ schedule: scheduleActive, favorites: showStars, timeline })) {
+  const activeStates = {
+    schedule: scheduleActive,
+    timeline,
+    workbench: workbenchActive,
+    analytics: analyticsActive,
+    favorites: showStars,
+  };
+  for (const [name, active] of Object.entries(activeStates)) {
     dom.railButtons[name].classList.toggle("is-active", active);
     dom.railButtons[name].setAttribute("aria-pressed", String(active));
   }
+  syncRailActivePill();
   refresh.classList.toggle("is-spinning", Boolean(state.refreshing));
   refresh.title = state.updateAvailable
     ? "发现新版本，点击刷新"
@@ -1876,20 +2277,36 @@ function renderApp() {
   ]);
 
   const mobileScheduleBtn = htmlEl("button", {
-    type: "button", onClick: showSchedule,
-  }, [createIconSvg("schedule", 17), "课表"]);
+    type: "button", "data-nav-id": "schedule", onClick: showSchedule,
+  }, [createIconSvg("schedule", 16), "课表"]);
   const mobileTimelineBtn = htmlEl("button", {
-    type: "button", "aria-label": "时间轴", onClick: showTimeline,
-  }, [createIconSvg("timeline", 17), "时间轴"]);
+    type: "button", "data-nav-id": "timeline", "aria-label": "时间轴", onClick: showTimeline,
+  }, [createIconSvg("timeline", 16), "时间轴"]);
   const mobileMapBtn = htmlEl("button", {
-    type: "button", "aria-label": "打开 12F 平面图", onClick: openMobileMap,
-  }, [createIconSvg("map", 17), "地图"]);
+    type: "button", "data-nav-id": "map", "aria-label": "打开 12F 平面图", onClick: openMobileMap,
+  }, [createIconSvg("map", 16), "地图"]);
+  const mobileWorkbenchBtn = htmlEl("button", {
+    type: "button", "data-nav-id": "workbench", "aria-label": "工作台任务", onClick: () => showWorkbench(),
+  }, [createIconSvg("workbench", 16), "工作台"]);
+  const mobileAnalyticsBtn = htmlEl("button", {
+    type: "button", "data-nav-id": "analytics", "aria-label": "学生学情", onClick: () => showAnalytics(),
+  }, [createIconSvg("analytics", 16), "学情"]);
   const mobileFavoritesBtn = htmlEl("button", {
-    type: "button", "aria-label": "收藏教室", onClick: showFavorites,
+    type: "button", "data-nav-id": "favorites", "aria-label": "收藏教室", onClick: showFavorites,
   }, [htmlEl("span", { class: "nav-star", "aria-hidden": "true", text: "☆" }), "收藏"]);
-  const mobileNav = htmlEl("nav", { class: "mobile-nav", "aria-label": "主导航栏" }, [
-    mobileScheduleBtn, mobileTimelineBtn, mobileMapBtn, mobileFavoritesBtn,
-  ]);
+  const mobileBtnMap = {
+    schedule: mobileScheduleBtn,
+    timeline: mobileTimelineBtn,
+    map: mobileMapBtn,
+    workbench: mobileWorkbenchBtn,
+    analytics: mobileAnalyticsBtn,
+    favorites: mobileFavoritesBtn,
+  };
+  const orderedMobileBtns = loadNavOrder(MOBILE_ORDER_KEY, DEFAULT_MOBILE_ORDER).map(id => mobileBtnMap[id]).filter(Boolean);
+  const mobileNav = htmlEl("nav", { class: "mobile-nav", "aria-label": "主导航栏" }, orderedMobileBtns);
+  bindNavLongPressReorder(mobileNav, MOBILE_ORDER_KEY, "x", (committed) => {
+    if (committed) showToast("已保存底部导航顺序", false, 1600);
+  });
 
   // ===== Map Stage =====
   const svg = createStaticFloorplanSvg();
@@ -1990,17 +2407,21 @@ function renderApp() {
   const moreMenu = htmlEl("div", { class: "more-menu", role: "menu", hidden: true });
 
   const timeline = htmlEl("main", { class: "timeline", hidden: true, "aria-label": "课表时间轴" });
+  const workbenchStage = htmlEl("main", { class: "workbench-stage", hidden: true, "aria-label": "工作台任务" });
+  const analyticsStage = htmlEl("main", { class: "analytics-stage", hidden: true, "aria-label": "学生学情统计" });
   const timelineToast = htmlEl("div", { class: "timeline-toast", role: "status" });
   const shellEl = htmlEl("div", {
     class: "app-shell",
     "data-mobile-map": String(state.mobileMapOpen),
-  }, [sidePanel, mobileNav, workspaceStage, timeline, timelineToast, moreMenu]);
+  }, [sidePanel, mobileNav, workspaceStage, timeline, workbenchStage, analyticsStage, timelineToast, moreMenu]);
 
   appRoot.appendChild(shellEl);
 
   dom = {
     shellEl,
     appRail: null,
+    railNavGroup: null,
+    railActivePill: null,
     railButtons: null,
     sidePanel,
     monthTrigger,
@@ -2021,7 +2442,11 @@ function renderApp() {
     mobileNav,
     mobileScheduleBtn,
     mobileTimelineBtn,
+    mobileWorkbenchBtn,
+    mobileAnalyticsBtn,
     timeline,
+    workbenchStage,
+    analyticsStage,
     timelineToast,
     mobileMapBtn,
     mobileFavoritesBtn,
@@ -2146,13 +2571,19 @@ function renderMoreMenuItems() {
       role: "menuitem",
       onClick: () => { closeMoreMenu(); handleExportMonth(); },
     }, [htmlEl("span", { text: "下载本月课表" }), htmlEl("span", { class: "more-menu-meta", text: "PDF" })]),
+    htmlEl("button", {
+      type: "button",
+      class: "more-menu-item",
+      role: "menuitem",
+      onClick: () => { closeMoreMenu(); openSetupModal(); },
+    }, [htmlEl("span", { text: "工作台与数据源" }), htmlEl("span", { class: "more-menu-meta", text: "本地" })]),
     htmlEl("div", { class: "more-menu-sep" }),
     htmlEl("button", {
       type: "button",
       class: "more-menu-item is-danger",
       role: "menuitem",
       onClick: () => { closeMoreMenu(); lockApp(true); },
-    }, [htmlEl("span", { text: "锁定" })]),
+    }, [htmlEl("span", { text: state.guestMode ? "退出教师模式" : "锁定" })]),
   ];
   dom.moreMenu.replaceChildren(...menuItems.filter(Boolean));
 }
@@ -2161,6 +2592,7 @@ function renderMoreMenuItems() {
 
 function showTimeline() {
   stopSheetSpring();
+  state.activeStage = null;
   state.timelineOpen = true;
   state.mobileMapOpen = state.mapOptionsOpen = state.monthOpen = false;
   state.subView = state.roomOpenedFrom = null;
@@ -2168,10 +2600,327 @@ function showTimeline() {
   updateUI();
 }
 
+function showWorkbench(focusStudent = null) {
+  stopSheetSpring();
+  state.activeStage = "workbench";
+  state.timelineOpen = false;
+  state.mobileMapOpen = state.mapOptionsOpen = state.monthOpen = false;
+  state.subView = state.roomOpenedFrom = null;
+  if (desktopLayout.matches && !state.bridgeInfo.authenticated && state.bridgeConfig.token && navigator.onLine) void probeAndSyncLocalBridge(false);
+  if (focusStudent) {
+    state.workbenchUi.sectionTab = "students";
+  }
+  dom.workbenchKey = "";
+  updateUI();
+}
+
+function showAnalytics(focusStudent = null) {
+  stopSheetSpring();
+  state.activeStage = "analytics";
+  state.timelineOpen = false;
+  state.mobileMapOpen = state.mapOptionsOpen = state.monthOpen = false;
+  state.subView = state.roomOpenedFrom = null;
+  if (focusStudent) {
+    state.analyticsUi.classFilter = "ALL";
+    state.analyticsUi.searchText = "";
+    state.analyticsUi.selectedStudent = focusStudent;
+  }
+  dom.analyticsKey = "";
+  updateUI();
+}
+
+let bridgeRequest;
+function probeAndSyncLocalBridge(forceRefresh = false) {
+  const cfg = state.bridgeConfig;
+  if (bridgeRequest?.cfg === cfg && (!forceRefresh || bridgeRequest.forceRefresh)) return bridgeRequest.promise;
+  const request = { cfg, forceRefresh };
+  bridgeRequest = request;
+  request.promise = readBridge(request).finally(() => {
+    if (bridgeRequest === request) bridgeRequest = null;
+  });
+  return request.promise;
+}
+
+async function readBridge(request) {
+  const { forceRefresh } = request;
+  const cfg = state.bridgeConfig || defaultBridgeConfig();
+  if (!state.unlocked || !cfg.token || !Number.isInteger(cfg.port) || cfg.port < 1024 || cfg.port > 65535) return false;
+  const current = () => state.unlocked && state.bridgeConfig === cfg && bridgeRequest === request;
+  const health = await probeLocalBridge(cfg.port, cfg.token);
+  if (!current()) return false;
+  if (!health.reachable) {
+    state.bridgeInfo = { reachable: false, authenticated: false, botName: cfg.botName, orcaAgents: [] };
+    if (state.activeStage) updateUI();
+    return false;
+  }
+  if ((health.mode === "owner") === state.guestMode) return false;
+  const resp = await fetchBridgeState(cfg.port, cfg.token, forceRefresh);
+  if (!current()) return false;
+  if (!resp.ok) {
+    state.bridgeInfo = {
+      reachable: true,
+      authenticated: false,
+      orcaInstalled: health.orcaInstalled,
+      orcaBotReady: health.orcaBotReady,
+      studentRootExists: health.studentRootExists,
+      botName: cfg.botName,
+      orcaAgents: [],
+    };
+    if (state.activeStage) updateUI();
+    return false;
+  }
+  state.bridgeInfo = {
+    reachable: true,
+    authenticated: true,
+    orcaInstalled: health.orcaInstalled,
+    orcaBotReady: health.orcaBotReady,
+    studentRootExists: health.studentRootExists,
+    botName: cfg.botName || "白费劲",
+    orcaAgents: Array.isArray(resp.orcaAgents) ? resp.orcaAgents : [],
+  };
+  if (Array.isArray(resp.folderNames) || resp.whiteboardByStudent) {
+    state.localFolderScan = {
+      folderNames: resp.folderNames || [],
+      whiteboardByStudent: resp.whiteboardByStudent || {},
+    };
+  }
+  try { importGuestSchedule(resp.schedule); } catch { return false; }
+  if (resp.analytics) {
+    const norm = normalizeAnalyticsDataset(resp.analytics, health.mode === "owner" ? null : resp.folderNames);
+    if (norm) {
+      norm.sourceLabel = "本机学情台账";
+      if (state.guestMode) state.workbenchData = resp.schedule?.workbench || null;
+      state.analyticsData = norm;
+    }
+  }
+  if (resp.workbench) {
+    state.workbenchData = resp.workbench;
+  }
+  dom.workbenchKey = "";
+  dom.analyticsKey = "";
+  if (state.unlocked && dom.shellEl) updateUI();
+  return true;
+}
+
+async function handleRefreshBridge() {
+  const ui = state.workbenchUi;
+  state.workbenchUi.refreshing = true;
+  dom.workbenchKey = "";
+  if (state.activeStage === "workbench") updateUI();
+  const ok = await probeAndSyncLocalBridge(true);
+  if (ui !== state.workbenchUi) return;
+  state.workbenchUi.refreshing = false;
+  dom.workbenchKey = "";
+  if (state.unlocked && dom.shellEl) updateUI();
+  if (ok) showToast("已同步本机工作台与学情状态", false, 2200);
+  else showToast("扫描未完成，已保留上次数据。请检查本机服务和工作台登录状态。", true, 3800);
+}
+
+function startOrcaStatusPolling() {
+  if (orcaPollTimer) clearInterval(orcaPollTimer);
+  let rounds = 0;
+  orcaPollTimer = setInterval(async () => {
+    rounds += 1;
+    await probeAndSyncLocalBridge(false);
+    const working = (state.bridgeInfo.orcaAgents || []).some(a => a.state === "working");
+    if ((!working && rounds >= 3) || rounds >= 24) {
+      clearInterval(orcaPollTimer);
+      orcaPollTimer = null;
+    }
+  }, 5000);
+}
+
+async function handleRunOrca({ preset, teacherNote, copyOnly }) {
+  const nowYmd = getBjtParts().ymd;
+  const wb = getEffectiveWorkbench(nowYmd);
+  const prompt = buildOrcaRunPrompt({
+    preset,
+    wb,
+    selectedKeys: state.workbenchUi.selectedKeys,
+    teacherNote,
+    nowYmd,
+  });
+
+  if (!prompt) return showToast("请先勾选仍待处理的任务", true);
+  if (!copyOnly && (!wb || wb.isDemo || state.workbenchUi.running)) return;
+  if (copyOnly) {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      showToast("已复制发给白费劲的工作台指令", false, 2400);
+    } catch {
+      showToast("浏览器未授权剪贴板写入", true, 2400);
+    }
+    return;
+  }
+
+  if (!state.bridgeConfig?.token || !state.bridgeInfo.authenticated) {
+    openSetupModal();
+    return;
+  }
+  state.workbenchUi.running = true;
+  dom.workbenchKey = "";
+  updateUI();
+  const cfg = state.bridgeConfig || defaultBridgeConfig();
+  const res = await triggerBridgeOrcaRun({
+    port: cfg.port,
+    token: cfg.token,
+    botName: cfg.botName || "白费劲",
+    prompt,
+    preset,
+  });
+  if (!state.unlocked || cfg !== state.bridgeConfig) return;
+  state.workbenchUi.running = false;
+  dom.workbenchKey = "";
+
+  if (res.ok) {
+    state.workbenchUi.lastRunReceipt = res.message || `已打开 Orca「${cfg.botName || "白费劲"}」并投递任务`;
+    showToast(state.workbenchUi.lastRunReceipt, false, 3200);
+    startOrcaStatusPolling();
+    updateUI();
+    return;
+  }
+
+  state.workbenchUi.lastRunReceipt = res.message || "未收到投递确认，请在 Orca 核对任务状态后再试。";
+  showToast(state.workbenchUi.lastRunReceipt, false, 4200);
+  updateUI();
+}
+
+function getEffectiveAnalytics(nowYmd) {
+  if (state.analyticsData) return state.analyticsData;
+  if (state.schedule?.students?.length) {
+    return buildScheduleFallbackAnalytics(state.schedule, nowYmd);
+  }
+  return null;
+}
+
+function getEffectiveWorkbench(nowYmd) {
+  return buildWorkbenchFromSources({
+    workbench: state.workbenchData,
+    analytics: getEffectiveAnalytics(nowYmd),
+    schedule: state.schedule,
+    nowYmd,
+    localFolderScan: state.localFolderScan,
+  });
+}
+
+function loadDemoDatasets() {
+  const nowYmd = getBjtParts().ymd;
+  state.analyticsData = createDemoAnalyticsDataset();
+  state.workbenchData = createDemoWorkbenchDataset(nowYmd);
+  dom.workbenchKey = "";
+  dom.analyticsKey = "";
+  updateUI();
+  dom.workbenchStage.querySelector(".wb-scroll")?.scrollTo(0, 0);
+}
+
+function openSetupModal() {
+  const nowYmd = getBjtParts().ymd;
+  const generation = state.unlockGeneration;
+  openTeacherSetupDialog({
+    appRoot,
+    el: htmlEl,
+    icon: createIconSvg,
+    bridgeConfig: state.bridgeConfig || defaultBridgeConfig(),
+    bridgeInfo: state.bridgeInfo,
+    localFolderScan: state.localFolderScan,
+    guestMode: state.guestMode,
+    nowYmd,
+    onConnectBridge: async (nextCfg) => {
+      if (!state.unlocked || state.unlockGeneration !== generation) return;
+      if (!state.guestMode && state.schedule.localBridge) {
+        nextCfg = { ...state.schedule.localBridge, botName: "白费劲" };
+      }
+      state.bridgeInfo = { reachable: false, authenticated: false, orcaAgents: [] };
+      state.bridgeConfig = nextCfg;
+
+      const ok = await probeAndSyncLocalBridge(false);
+      if (ok) showToast("已连接本机工作台桥接服务", false, 2400);
+      return ok;
+    },
+    onDirectoryLoaded: (scan) => {
+      if (!state.unlocked || state.unlockGeneration !== generation) return;
+      state.localFolderScan = {
+        folderNames: scan.folderNames,
+        whiteboardByStudent: scan.whiteboardByStudent,
+      };
+      importGuestSchedule(scan.schedule);
+      if (scan.analytics) {
+        scan.analytics.sourceLabel = `本地目录 (${scan.folderNames.length} 个学生文件夹)`;
+        state.analyticsData = scan.analytics;
+        state.workbenchData = null;
+      } else if (scan.folderNames.length && state.analyticsData) {
+        state.analyticsData = normalizeAnalyticsDataset(state.analyticsData, scan.folderNames);
+        state.workbenchData = null;
+      }
+      dom.workbenchKey = "";
+      dom.analyticsKey = "";
+      showToast(`已读取本地目录（识别 ${scan.folderNames.length} 个学生子目录）`, false, 2600);
+      updateUI();
+    },
+    onFileLoaded: ({ analytics, schedule, fileName }) => {
+      if (!state.unlocked || state.unlockGeneration !== generation) return;
+      importGuestSchedule(schedule);
+      if (analytics) {
+        analytics.sourceLabel = `本地文件 (${fileName})`;
+        state.analyticsData = analytics;
+        state.workbenchData = schedule?.workbench || null;
+      }
+      dom.workbenchKey = "";
+      dom.analyticsKey = "";
+      showToast(`已导入 ${fileName}`, false, 2400);
+      updateUI();
+    },
+    onLoadDemo: loadDemoDatasets,
+  });
+}
+
+function displayWorkbench(now) {
+  const wb = getEffectiveWorkbench(now.ymd);
+  const top = dom.workbenchStage.querySelector(".wb-scroll")?.scrollTop || 0;
+  renderWorkbenchView(dom.workbenchStage, {
+    el: htmlEl,
+    icon: createIconSvg,
+    wb,
+    bridgeInfo: state.bridgeInfo,
+    viewState: state.workbenchUi,
+    nowYmd: now.ymd,
+    onUpdateState: (patch) => {
+      Object.assign(state.workbenchUi, patch);
+      updateUI();
+    },
+    onRunOrca: handleRunOrca,
+    onRefreshBridge: handleRefreshBridge,
+    onOpenSetup: openSetupModal,
+    onLoadDemo: loadDemoDatasets,
+    onOpenStudentAnalytics: (studentName) => showAnalytics(studentName),
+  });
+  dom.workbenchStage.querySelector(".wb-scroll").scrollTop = top;
+}
+
+function displayAnalytics(now) {
+  const dataset = getEffectiveAnalytics(now.ymd);
+  const top = dom.analyticsStage.querySelector(".wb-scroll")?.scrollTop || 0;
+  renderAnalyticsView(dom.analyticsStage, {
+    el: htmlEl,
+    icon: createIconSvg,
+    dataset,
+    viewState: state.analyticsUi,
+    onUpdateState: (patch) => {
+      Object.assign(state.analyticsUi, patch);
+      updateUI();
+    },
+    onOpenSetup: openSetupModal,
+    onLoadDemo: loadDemoDatasets,
+    onJumpWorkbench: (student) => showWorkbench(student),
+  });
+  dom.analyticsStage.querySelector(".wb-scroll").scrollTop = top;
+}
+
 function displayTimeline(now) {
   const selected = state.selectedDate;
   const mode = state.timelineMode;
-  const key = [selected, mode, state.filterStudentId, now.ymd].join("|");
+  const zoom = state.timelineZoom;
+  const key = [selected, mode, zoom, state.filterStudentId, now.ymd, state.schedule.generatedAt].join("|");
   if (dom.timelineKey === key) {
     updateTimelineClock(dom.timeline, now);
     return;
@@ -2182,7 +2931,12 @@ function displayTimeline(now) {
   const first = state.schedule.windowDays[0].date;
   const last = state.schedule.windowDays.at(-1).date;
   renderTimeline(dom.timeline, {
-    el: htmlEl, icon: createIconSvg, selected, mode, now, first, last, days,
+    el: htmlEl, icon: createIconSvg, selected, mode, zoom, now, first, last, days,
+    setZoom(nextZoom) {
+      state.timelineZoom = clampTimelineZoom(nextZoom);
+      dom.timelineKey = "";
+      updateUI();
+    },
     lessonsFor: date => getDayLessons(date, true),
     namesFor: lessonStudentNames, labelsFor: lessonMarks,
     filter: state.studentsById.get(state.filterStudentId)?.name,
@@ -2213,6 +2967,7 @@ function displayTimeline(now) {
 }
 
 function showSchedule() {
+  state.activeStage = null;
   state.timelineOpen = false;
   state.mobileMapOpen = false;
   state.mapOptionsOpen = false;
@@ -2223,6 +2978,7 @@ function showSchedule() {
 }
 
 function showFavorites() {
+  state.activeStage = null;
   state.timelineOpen = false;
   stopSheetSpring();
   state.monthOpen = false;
@@ -2238,7 +2994,11 @@ function showFavorites() {
 function toggleFavorite(id) {
   if (favorites.has(id)) favorites.delete(id);
   else favorites.add(id);
-  preferences.set(id, favorites.has(id));
+  if (state.guestMode) {
+    try { localStorage.setItem(GUEST_STARS_KEY, JSON.stringify([...favorites])); } catch { /* ignore */ }
+  } else {
+    preferences.set(id, favorites.has(id));
+  }
   updateUI();
   const scope = state.mobileMapOpen ? dom.mobileSheet : dom.panelStage;
   (state.mapOptionsOpen ? dom.mapOptionsPopover : scope)
@@ -2315,6 +3075,7 @@ function jumpToToday() {
 }
 
 function openLessonDetail(lessonUid, { openMapOnMobile = false } = {}) {
+  state.activeStage = null;
   state.timelineOpen = false;
   const lesson = state.schedule?.lessons.find((l) => l.lessonUid === lessonUid);
   if (!lesson) return;
@@ -2345,6 +3106,7 @@ function openLessonDetail(lessonUid, { openMapOnMobile = false } = {}) {
 }
 
 function openRoomDetail(roomId, { openMapOnMobile = false, fromMap = false } = {}) {
+  state.activeStage = null;
   state.timelineOpen = false;
   const room = getRoomById(roomId);
   if (!room) return;
@@ -2391,6 +3153,7 @@ function closeSubView() {
 }
 
 function openMobileMap() {
+  state.activeStage = null;
   state.timelineOpen = false;
   if (desktopLayout.matches) return;
   stopSheetSpring();
@@ -2420,6 +3183,7 @@ function closeMobileMap() {
 }
 
 function selectStudentFilter(studentId) {
+  state.activeStage = null;
   state.filterStudentId = studentId;
   state.subView = null;
   const currentMatches = getDayLessons(state.selectedDate, true);
@@ -2454,7 +3218,7 @@ function updateUI() {
       const picked = matches.find((it) => it.lesson.lessonUid === priorityUid) || matches[0];
       room.displaySeq = picked.seq;
       room.displayCount = 1;
-      room.hasOmo = matches.some((it) => it.lesson.mode === "omo");
+      room.hasOmo = false;
     }
   }
 
@@ -2462,6 +3226,16 @@ function updateUI() {
 
   syncDesktopOnlyDom();
   updateNavigation();
+  if (state.activeStage === "workbench") {
+    displayWorkbench(getBjtParts(nowMs));
+    renderToastBar();
+    return;
+  }
+  if (state.activeStage === "analytics") {
+    displayAnalytics(getBjtParts(nowMs));
+    renderToastBar();
+    return;
+  }
   if (state.timelineOpen) {
     displayTimeline(getBjtParts(nowMs));
     renderToastBar();
@@ -2601,7 +3375,7 @@ function renderTopbarStudentSlot() {
 
 function renderToastBar() {
   if (!dom.panelToastWrap) return;
-  dom.timelineToast.textContent = state.timelineOpen ? state.toastMessage || "" : "";
+  dom.timelineToast.textContent = (state.timelineOpen || state.activeStage) ? state.toastMessage || "" : "";
   const children = [];
   if (state.toastMessage) {
     children.push(htmlEl("div", {
@@ -2728,7 +3502,7 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
   const nextLesson = focusInfo.nextLesson;
   const progress = getLessonProgressRatio(focusInfo, nowMs);
   const place = lesson.roomId || "线上";
-  const modeLabel = lesson.mode === "omo" ? "OMO" : lesson.mode === "online" ? "线上" : "线下";
+  const modeLabel = displayModeLabel(lesson.mode);
 
   // Matte graphite Aman off-center glow: subtle deep pine normally, warm terra when approaching switch / tight transfer
   let glow = "pine";
@@ -3012,7 +3786,7 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
       const active = selected === opt;
       const metrics = [`换${opt.switches}次`];
       if (opt.savingsPct > 0) metrics.push(`路程省${opt.savingsPct}%`);
-      if (opt.unverifiedOmoRooms.length) metrics.push(`核OMO:${opt.unverifiedOmoRooms.join("/")}`);
+      if (opt.unverifiedOmoRooms.length) metrics.push(`核设备：${opt.unverifiedOmoRooms.join("/")}`);
 
       body.appendChild(htmlEl("button", {
         type: "button",
@@ -3093,7 +3867,8 @@ function buildLessonList(itinerary, visibleDayLessons, focusInfo) {
       }));
     }
 
-    const modeLabel = lesson.mode === "omo" ? "OMO" : lesson.mode === "online" ? "线上" : "线下";
+    const modeLabel = displayModeLabel(lesson.mode);
+    const modeClass = displayModeClass(lesson.mode);
     const row = htmlEl("button", {
       type: "button",
       class: "lesson-row",
@@ -3119,7 +3894,7 @@ function buildLessonList(itinerary, visibleDayLessons, focusInfo) {
         marks ? htmlEl("span", { class: "lesson-marks", text: marks }) : null,
       ]),
       htmlEl("div", { class: "lesson-right" }, [
-        htmlEl("span", { class: `mode-tag is-${lesson.mode}`, text: modeLabel }),
+        htmlEl("span", { class: `mode-tag is-${modeClass}`, text: modeLabel }),
       ]),
     ]);
 
@@ -3142,7 +3917,8 @@ function buildLessonDetailView(itinerary, { compact = false } = {}) {
   const placeText = lesson.roomId
     ? (roomObj?.name ? `${lesson.roomId} · ${roomObj.name}` : lesson.roomId)
     : "线上课";
-  const modeLabel = lesson.mode === "omo" ? "OMO" : lesson.mode === "online" ? "线上" : "线下";
+  const modeLabel = displayModeLabel(lesson.mode);
+  const modeClass = displayModeClass(lesson.mode);
 
   const pane = htmlEl("div", { class: "detail-pane" });
 
@@ -3197,7 +3973,7 @@ function buildLessonDetailView(itinerary, { compact = false } = {}) {
   // Time + place + tags
   card.appendChild(htmlEl("div", { class: "detail-meta-strip" }, [
     htmlEl("span", { class: "detail-time-big", text: `${lesson.startTime}–${lesson.endTime}` }),
-    htmlEl("span", { class: `mode-tag is-${lesson.mode}`, text: modeLabel }),
+    htmlEl("span", { class: `mode-tag is-${modeClass}`, text: modeLabel }),
     roomObj ? htmlEl("span", {
       class: roomObj.roomSize === "large" ? "size-tag is-large" : "size-tag",
       text: roomObj.roomSize === "large" ? "大教室" : "小教室",
@@ -3394,7 +4170,8 @@ function buildRoomDetailView(roomId, fullItinerary, nowMs, { compact = false } =
       for (const entry of entries) {
         if (entry.isMine) {
           const l = entry.lesson;
-          const modeLabel = l.mode === "omo" ? "OMO" : "线下";
+          const modeLabel = displayModeLabel(l.mode);
+          const modeClass = displayModeClass(l.mode);
           listEl.appendChild(htmlEl("button", {
             type: "button",
             class: "merged-slot-row is-mine",
@@ -3407,7 +4184,7 @@ function buildRoomDetailView(roomId, fullItinerary, nowMs, { compact = false } =
             ]),
             htmlEl("div", { class: "merged-slot-tags" }, [
               htmlEl("span", { class: "mode-tag is-mine", text: "我的课" }),
-              htmlEl("span", { class: `mode-tag is-${l.mode}`, text: modeLabel }),
+              htmlEl("span", { class: `mode-tag is-${modeClass}`, text: modeLabel }),
             ]),
           ]));
         } else {
@@ -3918,7 +4695,7 @@ function renderMapOptionsPopover() {
       "aria-checked": String(state[key]),
       onClick: event => {
         state[key] = !state[key];
-        preferences.set(key, state[key]);
+        if (!state.guestMode) preferences.set(key, state[key]);
         event.currentTarget.setAttribute("aria-checked", String(state[key]));
         applyMapDisplay();
       },

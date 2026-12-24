@@ -1,8 +1,32 @@
-/* suyue-shell-v2.4.0 */
+/* suyue-shell-v2.5.0 */
 const weekdays = "一二三四五六日";
-const modes = { offline: "线下", online: "线上", omo: "OMO" };
+const modes = { offline: "线下", online: "线上" };
 const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 const shortDate = date => `${Number(date.slice(5, 7))}月${Number(date.slice(8))}日`;
+
+export const ZOOM_STEPS = [0.65, 0.8, 1, 1.25, 1.5, 1.8];
+export const normalizeTimelineMode = mode => (mode === "online" ? "online" : "offline");
+
+export function clampTimelineZoom(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 1;
+  return Math.min(ZOOM_STEPS.at(-1), Math.max(ZOOM_STEPS[0], Math.round(num * 100) / 100));
+}
+
+export function stepTimelineZoom(current, delta) {
+  const clamped = clampTimelineZoom(current);
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  ZOOM_STEPS.forEach((step, idx) => {
+    const d = Math.abs(step - clamped);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = idx;
+    }
+  });
+  const nextIdx = Math.min(ZOOM_STEPS.length - 1, Math.max(0, bestIdx + delta));
+  return ZOOM_STEPS[nextIdx];
+}
 
 // Partition overlapping lessons into lanes. A gap starts a new full-width group.
 export function layoutLessons(lessons) {
@@ -30,20 +54,67 @@ export function layoutLessons(lessons) {
 export function updateTimelineClock(root, now) {
   const marker = root.querySelector(".time-now");
   if (!marker) return;
-  const { start, end, today } = marker.dataset;
+  const start = Number(marker.dataset.start);
+  const end = Number(marker.dataset.end);
+  const { today } = marker.dataset;
   const min = minute(now.hhmm);
   marker.hidden = now.ymd !== today || min < start || min >= end;
   marker.style.top = `${(min - start) * 100 / (end - start)}%`;
   const clock = root.querySelector(".time-clock");
+  if (!clock) return;
   clock.hidden = marker.hidden;
   clock.style.top = marker.style.top;
   clock.textContent = now.hhmm;
 }
 
+function bindZoomGestures(viewport, getZoom, setZoom) {
+  if (!setZoom) return;
+  let wheelAcc = 0;
+  let lastWheelTs = 0;
+  viewport.addEventListener("wheel", (ev) => {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    ev.preventDefault();
+    const nowTs = Date.now();
+    if (nowTs - lastWheelTs > 260) wheelAcc = 0;
+    lastWheelTs = nowTs;
+    wheelAcc += ev.deltaY;
+    if (Math.abs(wheelAcc) >= 28) {
+      const dir = wheelAcc < 0 ? 1 : -1;
+      wheelAcc = 0;
+      setZoom(stepTimelineZoom(getZoom(), dir));
+    }
+  }, { passive: false });
+
+  let pinchStartDist = 0;
+  let pinchStartZoom = 1;
+  viewport.addEventListener("touchstart", (ev) => {
+    if (ev.touches.length === 2) {
+      const dx = ev.touches[0].clientX - ev.touches[1].clientX;
+      const dy = ev.touches[0].clientY - ev.touches[1].clientY;
+      pinchStartDist = Math.hypot(dx, dy);
+      pinchStartZoom = getZoom();
+    }
+  }, { passive: true });
+  viewport.addEventListener("touchmove", (ev) => {
+    if (ev.touches.length === 2 && pinchStartDist > 20) {
+      const dx = ev.touches[0].clientX - ev.touches[1].clientX;
+      const dy = ev.touches[0].clientY - ev.touches[1].clientY;
+      const ratio = Math.hypot(dx, dy) / pinchStartDist;
+      const target = clampTimelineZoom(pinchStartZoom * ratio);
+      let snapped = ZOOM_STEPS[0];
+      for (const step of ZOOM_STEPS) {
+        if (Math.abs(step - target) < Math.abs(snapped - target)) snapped = step;
+      }
+      if (snapped !== getZoom()) setZoom(snapped);
+    }
+  }, { passive: true });
+}
+
 export function renderTimeline(root, {
-  el, icon, selected, now, mode, days, first, last, lessonsFor, namesFor, labelsFor,
+  el, icon, selected, now, mode, zoom = 1, setZoom, days, first, last, lessonsFor, namesFor, labelsFor,
   navigate, step, openLesson, download, filter, clearFilter,
 }) {
+  const safeZoom = clampTimelineZoom(zoom);
   const isMonth = mode === "month";
   const isWeek = mode === "week";
   const ym = selected.slice(0, 7);
@@ -70,6 +141,14 @@ export function renderTimeline(root, {
     button("time-next", "下一" + unit, () => step(1), [icon("chevron-left")],
       { disabled: isMonth ? ym >= last.slice(0, 7) : days.at(-1) >= last }),
   ]);
+  const zoomControls = el("div", { class: "time-zoom", role: "group", "aria-label": "缩放课表视图" }, [
+    button("time-zoom-btn time-zoom-out", "缩小课表视图", () => setZoom?.(stepTimelineZoom(safeZoom, -1)), ["−"],
+      { disabled: safeZoom <= ZOOM_STEPS[0] }),
+    button("time-zoom-reset", "重置课表缩放", () => setZoom?.(1), [`${Math.round(safeZoom * 100)}%`],
+      { "data-zoom": String(safeZoom), "aria-pressed": String(safeZoom !== 1) }),
+    button("time-zoom-btn time-zoom-in", "放大课表视图", () => setZoom?.(stepTimelineZoom(safeZoom, 1)), ["+"],
+      { disabled: safeZoom >= ZOOM_STEPS.at(-1) }),
+  ]);
   const switches = el("div", { class: "time-modes", role: "group", "aria-label": "时间轴视图" },
     Object.entries({ day: "日", week: "周", month: "月" }).map(([id, text]) =>
       button("time-mode", text + "视图", () => navigate(selected, id), [text],
@@ -77,12 +156,14 @@ export function renderTimeline(root, {
   const legend = el("div", { class: "time-legend" }, Object.entries(modes).map(([id, text]) =>
     el("span", { class: "time-color is-" + id, text })));
   const header = el("header", { class: "time-header" }, [
-    meta, controls, legend, switches,
+    meta, controls, zoomControls, legend, switches,
     button("time-download", "下载本月课表 PDF", download, [icon("download")]),
     filter ? button("time-filter", "清除时间轴学生筛选", clearFilter, [filter, icon("close", 14)]) : null,
   ]);
-  const viewport = el("div", { class: "time-scroll" });
+  const viewport = el("div", { class: "time-scroll", "data-zoom": String(safeZoom) });
+  bindZoomGestures(viewport, () => safeZoom, setZoom);
   root.replaceChildren(header, viewport);
+
   const dateAttrs = day => ({
     "data-day": day, disabled: !enabled(day),
     "aria-current": day === now.ymd ? "date" : null,
@@ -90,23 +171,65 @@ export function renderTimeline(root, {
   });
   const openDay = day => () => navigate(day, "day");
   const dateLabel = (day, lessons) => shortDate(day) + (enabled(day) ? `，${lessons.length} 节` : "，未同步");
+
   if (isMonth) {
-    const grid = el("div", { class: "time-month", style: `--weeks:${days.length / 7}` },
-      [...weekdays].map(w => el("span", { text: "周" + w })));
-    for (const { day, lessons } of columns) {
+    const monthEvents = columns.map(col => layoutLessons(col.lessons));
+    const flatMonth = monthEvents.flat();
+    const mStart = Math.floor(Math.min(480, ...flatMonth.map(e => e.start)) / 60) * 60;
+    const mEnd = Math.ceil(Math.max(1320, ...flatMonth.map(e => e.end)) / 60) * 60;
+    const mSpan = Math.max(60, mEnd - mStart);
+    const noonPct = Math.min(95, Math.max(5, (720 - mStart) / mSpan * 100));
+    const evePct = Math.min(95, Math.max(5, (1080 - mStart) / mSpan * 100));
+    const desktopRowH = Math.round(164 * safeZoom);
+    const mobileRowH = Math.round(106 * safeZoom);
+    const zoomTier = safeZoom >= 1.25 ? "detailed" : safeZoom <= 0.8 ? "compact" : "normal";
+
+    const grid = el("div", {
+      class: `time-month is-zoom-${zoomTier}`,
+      "data-zoom": String(safeZoom),
+      style: `--weeks:${days.length / 7};--month-scale:${safeZoom};--month-row:${desktopRowH}px;--month-row-sm:${mobileRowH}px;--noon:${noonPct.toFixed(1)}%;--eve:${evePct.toFixed(1)}%`,
+    }, [...weekdays].map(w => el("span", { text: "周" + w })));
+
+    columns.forEach(({ day, lessons }, idx) => {
       if (!day.startsWith(ym)) {
         grid.append(el("div", { class: "time-outside" }));
-        continue;
+        return;
       }
+      const events = monthEvents[idx];
+      const track = el("div", {
+        class: "time-month-track" + (events.length ? " has-lessons" : ""),
+        "aria-hidden": "true",
+      }, [
+        el("span", { class: "time-month-guide is-noon" }),
+        el("span", { class: "time-month-guide is-eve" }),
+        ...events.map(({ lesson: l, start: from, end: to, lane, columns: n }) => {
+          const vMode = normalizeTimelineMode(l.mode);
+          const roomCode = l.roomId || "线上";
+          const who = namesFor(l) || l.displayName || l.courseShort;
+          const topPct = Math.max(0, (from - mStart) / mSpan * 100);
+          const heightPct = Math.min(100 - topPct, (to - from) / mSpan * 100);
+          const tip = `${l.startTime}–${l.endTime} · ${roomCode} · ${modes[vMode]} · ${who} (${l.courseShort})`;
+          return el("span", {
+            class: `time-month-bar is-${vMode}`,
+            "data-lesson-uid": l.lessonUid,
+            title: tip,
+            style: `top:${topPct.toFixed(2)}%;height:${heightPct.toFixed(2)}%;left:${(lane / n * 100).toFixed(2)}%;width:${(100 / n).toFixed(2)}%`,
+          }, [
+            el("b", { class: "tmb-time", text: safeZoom >= 1.25 ? `${l.startTime}–${l.endTime}` : l.startTime }),
+            el("em", { class: "tmb-room", text: roomCode }),
+            el("i", { class: "tmb-meta", text: safeZoom >= 1.25 ? `${who} · ${l.courseShort}` : l.courseShort }),
+          ]);
+        }),
+      ]);
+
       grid.append(button("time-cell", dateLabel(day, lessons), openDay(day), [
-        el("span", { class: "time-date", text: String(Number(day.slice(8))) }),
-        lessons.length ? el("span", { class: "time-count", text: `${lessons.length}节` }) : null,
-        ...lessons.slice(0, 3).map(l => el("span", {
-          class: "time-mini time-color is-" + l.mode, text: `${l.startTime}  ${l.roomId || "线上"}  ${l.courseShort}`,
-        })),
-        lessons.length > 3 ? el("span", { class: "time-extra", text: `+${lessons.length - 3}` }) : null,
+        el("span", { class: "time-cell-head" }, [
+          el("span", { class: "time-date", text: String(Number(day.slice(8))) }),
+          lessons.length ? el("span", { class: "time-count", text: `${lessons.length}节` }) : null,
+        ]),
+        track,
       ], dateAttrs(day)));
-    }
+    });
     viewport.append(grid);
     return;
   }
@@ -116,13 +239,15 @@ export function renderTimeline(root, {
   const start = Math.floor(Math.min(480, ...all.map(e => e.start)) / 60) * 60;
   const end = Math.ceil(Math.max(1320, ...all.map(e => e.end)) / 60) * 60;
   const span = end - start;
-  const hourHeight = isWeek ? 74 : 88;
+  const hourHeight = Math.round((isWeek ? 74 : 88) * safeZoom);
+  const colMin = Math.round(106 * (safeZoom > 1 ? 1 + (safeZoom - 1) * 0.45 : 1));
   const lanes = events.map(column => Math.max(1, ...column.map(e => e.columns)));
   const units = lanes.reduce((a, b) => a + b);
   const tracks = lanes.map(n => n + "fr").join(" ");
   const grid = el("div", {
     class: "time-grid " + (isWeek ? "is-week" : "is-day"),
-    style: `--units:${units};--tracks:${tracks};--hour:${hourHeight}px;--hours:${span / 60}`,
+    "data-zoom": String(safeZoom),
+    style: `--units:${units};--tracks:${tracks};--hour:${hourHeight}px;--hours:${span / 60};--col-min:${colMin}px`,
   });
   const heads = el("div", { class: "time-heads" }, [el("span", { class: "time-corner", text: "时间" })]);
   const axis = el("div", { class: "time-axis" });
@@ -142,14 +267,15 @@ export function renderTimeline(root, {
     });
     if (!isWeek && !lessons.length) col.append(el("span", { class: "time-empty", text: "当天无课" }));
     for (const { lesson: l, start: from, end: to, lane, columns: n } of events[index]) {
+      const vMode = normalizeTimelineMode(l.mode);
       const time = `${l.startTime}–${l.endTime}`;
-      const place = [l.roomId, modes[l.mode]].filter(Boolean).join(" · ");
+      const place = [l.roomId, modes[vMode]].filter(Boolean).join(" · ");
       const names = namesFor(l) || l.displayName;
       const labels = labelsFor(l);
       const info = [time, place, names, l.courseShort, labels].filter(Boolean).join("  ");
       const pixels = (to - from) * hourHeight / 60;
       const size = pixels < 65 ? " is-brief" : pixels < 100 ? " is-short" : l.isGroup ? " is-group" : "";
-      col.append(button(`time-event is-${l.mode}${size}`, info, () => openLesson(l), [
+      col.append(button(`time-event is-${vMode}${size}`, info, () => openLesson(l), [
         el("strong", { text: time }),
         el("span", { class: "time-room", text: pixels < 65 ? l.roomId || "线上" : place }),
         el("span", { class: "time-names", text: names }),
@@ -174,7 +300,7 @@ export function renderTimeline(root, {
   // On phones keep the selected day in view beside the sticky hour column.
   const focus = heads.querySelector('[aria-pressed="true"]');
   if (focus && grid.offsetWidth > viewport.clientWidth) {
-    const count = Math.round((viewport.clientWidth - axis.offsetWidth) / ((grid.offsetWidth - axis.offsetWidth) / units));
+    const count = Math.max(1, Math.round((viewport.clientWidth - axis.offsetWidth) / ((grid.offsetWidth - axis.offsetWidth) / units)));
     viewport.scrollLeft = focus.offsetLeft - axis.offsetWidth - Math.floor((count - 1) / 2) * ((grid.offsetWidth - axis.offsetWidth) / units);
   }
   const firstLesson = Math.min(...all.map(e => e.start));
