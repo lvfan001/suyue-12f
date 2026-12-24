@@ -1,5 +1,5 @@
-/* suyue-shell-v2.3.0 */
-import { navGraph, rooms } from "./floorplan-data.js?v=2.3.0";
+/* suyue-shell-v2.4.0 */
+import { navGraph, rooms } from "./floorplan-data.js?v=2.4.0";
 
 const roomById = new Map(rooms.map((r) => [r.id, r]));
 
@@ -339,7 +339,7 @@ export function computeRouteArrows(points) {
  * - Online target -> { kind: "online", label: "线上课" }
  * - Same room as immediately preceding lesson -> { kind: "same-room", label: "原教室上课" }
  * - Preceding lesson is offline/OMO -> route from prev room door
- * - Otherwise (first lesson or preceding was online) -> route from liftLobbyNode ("电梯厅")
+ * - Otherwise (first lesson or preceding was online) -> route from homeDeskNode ("工位")
  */
 export function computeSingleRoute(fullDayLessons, targetLessonUid) {
   if (!fullDayLessons || !fullDayLessons.length || !targetLessonUid) {
@@ -366,8 +366,8 @@ export function computeSingleRoute(fullDayLessons, targetLessonUid) {
   const hasPrevRoom = Boolean(prev && prev.mode !== "online" && prev.roomId && navGraph.roomDoorNode[prev.roomId]);
   const originNode = hasPrevRoom
     ? navGraph.roomDoorNode[prev.roomId]
-    : navGraph.liftLobbyNode || navGraph.homeDeskNode;
-  const originKind = hasPrevRoom ? "room" : "lobby";
+    : navGraph.homeDeskNode;
+  const originKind = hasPrevRoom ? "room" : "desk";
   const originRoomId = hasPrevRoom ? prev.roomId : null;
   const targetNode = navGraph.roomDoorNode[target.roomId];
   const path = findShortestPath(originNode, targetNode);
@@ -394,7 +394,7 @@ export function computeSingleRoute(fullDayLessons, targetLessonUid) {
       distance: path.distance,
       arrows: computeRouteArrows(points),
     },
-    label: originKind === "lobby" ? `电梯厅 → ${target.roomId}` : `${originRoomId} → ${target.roomId}`,
+    label: originKind === "desk" ? `工位 → ${target.roomId}` : `${originRoomId} → ${target.roomId}`,
   };
 }
 
