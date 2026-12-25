@@ -1,4 +1,4 @@
-/* suyue-shell-v2.5.0 */
+/* suyue-shell-v2.6.0 */
 :root {
   color-scheme: light;
 
@@ -49,18 +49,21 @@
   --terra-ink: #8C3B1C;
   --terra-border: rgba(194, 86, 45, 0.2);
 
-  /* Mode tags (low-saturation editorial palette; OMO unified with offline pine) */
-  --omo-bg: #E9F2ED;
-  --omo-ink: #245244;
-  --omo-border: #D2E3DA;
+  /* Mode tags (editorial palette; OMO unified with offline pine; online distinct cool sky-slate + dashed) */
+  --omo-bg: #E5F0EA;
+  --omo-ink: #1D4B3D;
+  --omo-border: #BBD6C9;
 
-  --offline-bg: #E9F2ED;
-  --offline-ink: #245244;
-  --offline-border: #D2E3DA;
+  --offline-bg: #E5F0EA;
+  --offline-ink: #1D4B3D;
+  --offline-border: #BBD6C9;
+  --offline-bar: #125C4B;
 
-  --online-bg: #EAF0F3;
-  --online-ink: #35505E;
-  --online-border: #D3DFE5;
+  --online-bg: #F0F6FC;
+  --online-ink: #1E537D;
+  --online-border: #689BC4;
+  --online-bar: #3B7CB0;
+  --online-badge-bg: #E3F0FB;
 
   /* Alert & signal semantics */
   --final: #B03A33;

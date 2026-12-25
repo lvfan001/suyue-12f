@@ -1,4 +1,4 @@
-/* suyue-shell-v2.5.0 */
+/* suyue-shell-v2.6.0 */
 import {
   viewBox,
   shell,
@@ -8,7 +8,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=2.5.0";
+} from "./floorplan-data.js?v=2.6.0";
 import {
   validateEnvelope,
   validateSchedule,
@@ -18,7 +18,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=2.5.0";
+} from "./crypto.js?v=2.6.0";
 import {
   getRoomById,
   findShortestPath,
@@ -27,17 +27,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=2.5.0";
-import { createPreferences } from "./preferences.js?v=2.5.0";
-import { exportMonthPdf, revokeAllExportUrls } from "./pdf.js?v=2.5.0";
-import { buildMilestones } from "./milestones.js?v=2.5.0";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=2.5.0";
+} from "./routing.js?v=2.6.0";
+import { createPreferences } from "./preferences.js?v=2.6.0";
+import { exportMonthPdf, revokeAllExportUrls } from "./pdf.js?v=2.6.0";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=2.6.0";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=2.5.0";
+} from "./analytics.js?v=2.6.0";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -49,7 +48,7 @@ import {
   buildOrcaRunPrompt,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=2.5.0";
+} from "./workbench.js?v=2.6.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -75,6 +74,22 @@ const desktopLayout = window.matchMedia("(min-width: 1024px)");
 const appRoot = document.getElementById("app");
 const favorites = new Set();
 
+const TIMELINE_ZOOM_KEY = "suyue-12f-timeline-zoom-v1";
+
+function loadSavedTimelineZoom() {
+  try {
+    const raw = localStorage.getItem(TIMELINE_ZOOM_KEY);
+    if (raw !== null) return clampTimelineZoom(Number(raw));
+  } catch { /* ignore */ }
+  return 1;
+}
+
+function saveTimelineZoom(z) {
+  try {
+    localStorage.setItem(TIMELINE_ZOOM_KEY, String(clampTimelineZoom(z)));
+  } catch { /* ignore */ }
+}
+
 const state = {
   unlocked: false,
   unlocking: false,
@@ -84,11 +99,13 @@ const state = {
   aesKey: null,
   schedule: null,
   studentsById: new Map(),
-  milestones: new Map(),
   timelineOpen: false,
   timelineMode: "week",
-  timelineZoom: 1,
+  timelineZoom: loadSavedTimelineZoom(),
+  dayFocusLessonUid: null,
+  dayFocusStudentId: null,
   activeStage: null, // null | "workbench" | "analytics"
+  mobileWorkbenchTab: "tasks", // "tasks" | "analytics"
 
   analyticsData: null,
   workbenchData: null,
@@ -96,7 +113,7 @@ const state = {
   bridgeConfig: defaultBridgeConfig(),
   bridgeInfo: { reachable: false, authenticated: false, orcaAgents: [] },
   analyticsUi: { selectedStudent: "__ALL__", classFilter: "ALL", activeTab: "roster", searchText: "" },
-  workbenchUi: { preset: "daily_all", sectionTab: "all", selectedKeys: new Set(), teacherNote: "", running: false, refreshing: false, lastRunReceipt: "" },
+  workbenchUi: { preset: "daily_all", sectionTab: "all", selectedKeys: new Set(), teacherNote: "", noteOpen: false, running: false, refreshing: false, lastRunReceipt: "" },
 
   selectedDate: null,
   calendarMonth: null,
@@ -104,7 +121,7 @@ const state = {
   userSelectedDate: false,
   lastKnownBjtDate: null,
 
-  subView: null,    // null | "lesson" | "room" | "students" | "favorites"
+  subView: null,    // null | "lesson" | "room" | "students"
   roomOpenedFrom: null,
 
   selectedLessonUid: null,
@@ -138,6 +155,7 @@ const state = {
   usedCacheFallback: false,
   updateAvailable: false,
   refreshing: false,
+  refreshUiState: "idle", // "idle" | "loading" | "success" | "error"
   refreshFeedback: null,
 
   // Mobile full-screen map & high-damping sheet
@@ -182,8 +200,8 @@ let orcaPollTimer = null;
 const RAIL_ORDER_KEY = "suyue-12f-rail-order-v1";
 const MOBILE_ORDER_KEY = "suyue-12f-mobile-order-v1";
 const GUEST_STARS_KEY = "suyue-12f-guest-stars-v1";
-const DEFAULT_RAIL_ORDER = ["schedule", "timeline", "workbench", "analytics", "favorites", "search"];
-const DEFAULT_MOBILE_ORDER = ["schedule", "timeline", "map", "workbench", "analytics", "favorites"];
+const DEFAULT_RAIL_ORDER = ["schedule", "timeline", "workbench", "analytics"];
+const DEFAULT_MOBILE_ORDER = ["schedule", "timeline", "map", "workbench"];
 
 function loadNavOrder(storageKey, defaults) {
   try {
@@ -192,6 +210,10 @@ function loadNavOrder(storageKey, defaults) {
       const valid = saved.filter(id => defaults.includes(id));
       const missing = defaults.filter(id => !valid.includes(id));
       const merged = [...valid, ...missing];
+      // Clean legacy removed keys (e.g. favorites / search / mobile analytics) from storage
+      if (saved.length !== merged.length || saved.some((id, i) => merged[i] !== id)) {
+        saveNavOrder(storageKey, merged);
+      }
       if (merged.length === defaults.length) return merged;
     }
   } catch { /* ignore */ }
@@ -450,6 +472,15 @@ function createIconSvg(name, size = 18) {
   } else if (name === "user") {
     svg.appendChild(svgEl("circle", { cx: 12, cy: 8.5, r: 3.5 }));
     svg.appendChild(svgEl("path", { d: "M5.5 19.5a6.5 6.5 0 0 1 13 0" }));
+  } else if (name === "check") {
+    svg.appendChild(svgEl("path", { d: "M5.5 12.5 10 17l8.5-9.5", "stroke-width": 2.2 }));
+  } else if (name === "alert") {
+    svg.appendChild(svgEl("circle", { cx: 12, cy: 12, r: 8.5 }));
+    svg.appendChild(svgEl("line", { x1: 12, y1: 8, x2: 12, y2: 12.5, "stroke-width": 2 }));
+    svg.appendChild(svgEl("circle", { cx: 12, cy: 16, r: 1, fill: "currentColor", stroke: "none" }));
+  } else if (name === "online") {
+    svg.appendChild(svgEl("rect", { x: 2.5, y: 6, width: 13.5, height: 12, rx: 2.5, "stroke-width": 2 }));
+    svg.appendChild(svgEl("path", { d: "m16 10 5-2.8v9.6L16 14", "stroke-width": 2 }));
   }
   return svg;
 }
@@ -518,23 +549,259 @@ function lessonStudentNames(lesson) {
   return lesson.studentIds.map(id => state.studentsById.get(id)?.name).filter(Boolean).join("、");
 }
 
-function milestoneText(lesson, id, detail = false) {
-  const mark = state.milestones.get(lesson.lessonUid)?.get(id);
-  if (!mark) return "";
-  const labels = [...mark.labels];
-  if (detail && mark.remaining && !labels.some(label => label.startsWith("剩余"))) {
-    labels.push("剩余" + formatDurationLabel(mark.remaining));
+function lessonPrimaryName(lesson) {
+  if (!lesson.isGroup && lesson.studentIds.length === 1) {
+    return state.studentsById.get(lesson.studentIds[0])?.name || lesson.displayName;
   }
-  return labels.join(" · ");
+  return lesson.displayName || lessonStudentNames(lesson) || lesson.courseShort;
 }
 
-function lessonMarks(lesson) {
-  const ids = state.filterStudentId ? [state.filterStudentId] : lesson.studentIds;
-  return ids.map(id => {
-    const text = milestoneText(lesson, id);
-    if (text && ids.length > 1) return state.studentsById.get(id).name + " " + text;
-    return text;
-  }).filter(Boolean).join("　");
+function formatHoursNum(val) {
+  if (!Number.isFinite(val)) return "—";
+  const rounded = Math.round(val * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+function getStudentHoursRingInfo(student) {
+  if (!student) return null;
+  const rem = Number.isFinite(student.hoursRemaining) ? student.hoursRemaining : null;
+  const tot = Number.isFinite(student.hoursTotal) && student.hoursTotal > 0 ? student.hoursTotal : null;
+  const isFinal = Boolean(student.isFinalWarning || (rem !== null && rem <= 0));
+  if (rem === null && !isFinal) return null;
+  const ratio = tot ? Math.max(0, Math.min(1, (rem ?? 0) / tot)) : (isFinal ? 0 : 0.5);
+  const tone = isFinal || (rem !== null && rem <= 0) ? "final" : (rem !== null && rem <= 2) ? "low" : "normal";
+  const summary = tot
+    ? `剩余 ${formatHoursNum(rem ?? 0)}h / 共 ${formatHoursNum(tot)}h${isFinal ? " · 末次课" : ""}`
+    : isFinal
+      ? "末次课"
+      : `剩余 ${formatHoursNum(rem)}h`;
+  return {
+    rem,
+    tot,
+    ratio,
+    tone,
+    isFinal,
+    title: student.name,
+    shortText: tot ? `剩 ${formatHoursNum(rem ?? 0)}h / 共 ${formatHoursNum(tot)}h` : (isFinal ? "末次课" : `剩 ${formatHoursNum(rem)}h`),
+    lines: [{ name: student.name, text: summary, tone }],
+  };
+}
+
+function getLessonHoursRingInfo(lesson) {
+  if (!lesson) return null;
+  const alertsBySid = new Map((lesson.studentAlerts || []).map(a => [a.studentId, a]));
+
+  if (lesson.isGroup || lesson.studentIds.length > 1) {
+    const members = [];
+    for (const sid of lesson.studentIds) {
+      const st = state.studentsById.get(sid);
+      const alert = alertsBySid.get(sid);
+      const rem = Number.isFinite(alert?.hoursRemaining) ? alert.hoursRemaining
+        : Number.isFinite(st?.hoursRemaining) ? st.hoursRemaining : null;
+      const tot = Number.isFinite(st?.hoursTotal) && st.hoursTotal > 0 ? st.hoursTotal
+        : (Number.isFinite(lesson.hoursTotal) && lesson.hoursTotal > 0 ? lesson.hoursTotal : null);
+      const isFinal = Boolean(alert?.isFinalLesson || st?.isFinalWarning || (rem !== null && rem <= 0));
+      if (rem === null && !isFinal) continue;
+      const ratio = tot ? Math.max(0, Math.min(1, (rem ?? 0) / tot)) : (isFinal ? 0 : 0.5);
+      const tone = isFinal || (rem !== null && rem <= 0) ? "final" : (rem !== null && rem <= 2) ? "low" : "normal";
+      const label = tot
+        ? `剩余 ${formatHoursNum(rem ?? 0)}h / 共 ${formatHoursNum(tot)}h${isFinal ? "（末次课）" : ""}`
+        : isFinal ? "末次课" : `剩余 ${formatHoursNum(rem)}h`;
+      members.push({ name: st?.name || sid, rem: rem ?? 0, tot, ratio, tone, isFinal, text: label });
+    }
+    if (members.length) {
+      const sorted = [...members].sort((a, b) =>
+        (b.isFinal ? 1 : 0) - (a.isFinal ? 1 : 0) || a.rem - b.rem || a.ratio - b.ratio
+      );
+      const urgent = sorted[0];
+      return {
+        rem: urgent.rem,
+        tot: urgent.tot,
+        ratio: urgent.ratio,
+        tone: urgent.tone,
+        isFinal: urgent.isFinal,
+        title: `${lesson.displayName} · 成员课时`,
+        shortText: urgent.text,
+        lines: members.map(m => ({ name: m.name, text: m.text, tone: m.tone })),
+      };
+    }
+  }
+
+  const st = lesson.studentIds.length === 1 ? state.studentsById.get(lesson.studentIds[0]) : null;
+  const rem = Number.isFinite(lesson.hoursRemaining) ? lesson.hoursRemaining
+    : Number.isFinite(st?.hoursRemaining) ? st.hoursRemaining : null;
+  const tot = Number.isFinite(lesson.hoursTotal) && lesson.hoursTotal > 0 ? lesson.hoursTotal
+    : (Number.isFinite(st?.hoursTotal) && st.hoursTotal > 0 ? st.hoursTotal : null);
+  const isFinal = Boolean(lesson.isFinalLesson || st?.isFinalWarning || (rem !== null && rem <= 0));
+  if (rem === null && !isFinal) return null;
+  const ratio = tot ? Math.max(0, Math.min(1, (rem ?? 0) / tot)) : (isFinal ? 0 : 0.5);
+  const tone = isFinal || (rem !== null && rem <= 0) ? "final" : (rem !== null && rem <= 2) ? "low" : "normal";
+  const summary = tot
+    ? `剩余 ${formatHoursNum(rem ?? 0)}h / 共 ${formatHoursNum(tot)}h${isFinal ? " · 末次课" : ""}`
+    : isFinal ? "末次课" : `剩余 ${formatHoursNum(rem)}h`;
+  return {
+    rem,
+    tot,
+    ratio,
+    tone,
+    isFinal,
+    title: st?.name || lesson.displayName,
+    shortText: tot ? `剩 ${formatHoursNum(rem ?? 0)}h / 共 ${formatHoursNum(tot)}h` : (isFinal ? "末次课" : `剩 ${formatHoursNum(rem)}h`),
+    lines: [{ name: st?.name || "", text: summary, tone }],
+  };
+}
+
+let hoursPopoverEl = null;
+let hoursPopoverAnchor = null;
+let hoursPopoverShownAt = 0;
+
+function ensureHoursPopover() {
+  if (hoursPopoverEl && document.body.contains(hoursPopoverEl)) return hoursPopoverEl;
+  hoursPopoverEl = htmlEl("div", {
+    class: "hours-ring-popover",
+    role: "tooltip",
+    hidden: true,
+  });
+  document.body.appendChild(hoursPopoverEl);
+  return hoursPopoverEl;
+}
+
+function hideHoursPopover() {
+  if (hoursPopoverEl) hoursPopoverEl.hidden = true;
+  hoursPopoverAnchor = null;
+}
+
+function showHoursPopover(anchorEl, info) {
+  if (!anchorEl || !info) return;
+  const pop = ensureHoursPopover();
+  const rows = info.lines.map((line) => htmlEl("div", { class: `hrp-row is-${line.tone}` }, [
+    info.lines.length > 1 && line.name ? htmlEl("strong", { class: "hrp-name", text: line.name }) : null,
+    htmlEl("span", { class: "hrp-val tabular", text: line.text }),
+  ]));
+  pop.replaceChildren(...rows);
+  pop.hidden = false;
+  hoursPopoverAnchor = anchorEl;
+  hoursPopoverShownAt = performance.now();
+
+  const rect = anchorEl.getBoundingClientRect();
+  const popRect = pop.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  let left = rect.left + rect.width / 2 - popRect.width / 2;
+  left = Math.max(10, Math.min(vw - popRect.width - 10, left));
+  let top = rect.top - popRect.height - 8;
+  let placedBelow = false;
+  if (top < 10) {
+    top = rect.bottom + 8;
+    placedBelow = true;
+  }
+  if (top + popRect.height > vh - 10) {
+    top = Math.max(10, vh - popRect.height - 10);
+  }
+  pop.style.left = `${left.toFixed(1)}px`;
+  pop.style.top = `${top.toFixed(1)}px`;
+  pop.dataset.placement = placedBelow ? "bottom" : "top";
+}
+
+function createHoursRingSvg(info, size = 16, strokeWidth = 2.4) {
+  const half = size / 2;
+  const r = Math.max(3, half - strokeWidth / 2 - 0.5);
+  const circ = 2 * Math.PI * r;
+  const isEmptyFinal = info.isFinal && (info.rem === null || info.rem <= 0);
+  const visibleRatio = isEmptyFinal ? 0 : Math.max(0.08, Math.min(1, info.ratio));
+
+  const svg = svgEl("svg", {
+    class: `hours-ring-svg is-${info.tone}`,
+    width: size,
+    height: size,
+    viewBox: `0 0 ${size} ${size}`,
+    "aria-hidden": "true",
+  });
+  svg.appendChild(svgEl("circle", {
+    class: "hr-track",
+    cx: half,
+    cy: half,
+    r: r.toFixed(2),
+    fill: "none",
+    "stroke-width": strokeWidth,
+  }));
+  if (isEmptyFinal) {
+    svg.appendChild(svgEl("circle", {
+      class: "hr-final-ring",
+      cx: half,
+      cy: half,
+      r: r.toFixed(2),
+      fill: "none",
+      "stroke-width": strokeWidth,
+    }));
+    svg.appendChild(svgEl("circle", {
+      class: "hr-final-dot",
+      cx: half,
+      cy: half,
+      r: Math.max(1.8, size * 0.14).toFixed(2),
+    }));
+  } else {
+    svg.appendChild(svgEl("circle", {
+      class: "hr-arc",
+      cx: half,
+      cy: half,
+      r: r.toFixed(2),
+      fill: "none",
+      "stroke-width": strokeWidth,
+      "stroke-linecap": "round",
+      "stroke-dasharray": circ.toFixed(2),
+      "stroke-dashoffset": (circ * (1 - visibleRatio)).toFixed(2),
+      transform: `rotate(-90 ${half} ${half})`,
+    }));
+  }
+  return svg;
+}
+
+function createHoursRingElement(info, { size = 16, strokeWidth = null } = {}) {
+  if (!info) return null;
+  const sw = strokeWidth ?? (size <= 14 ? 2.1 : size >= 40 ? 4.2 : 2.4);
+  const aria = info.lines.map(l => (l.name ? `${l.name} ${l.text}` : l.text)).join("；");
+  const trigger = htmlEl("span", {
+    class: `hours-ring-trigger is-${info.tone}`,
+    role: "button",
+    tabIndex: 0,
+    "aria-label": aria,
+    "data-hours-tone": info.tone,
+  }, [createHoursRingSvg(info, size, sw)]);
+
+  trigger.addEventListener("pointerenter", (ev) => {
+    if (ev.pointerType !== "touch") showHoursPopover(trigger, info);
+  });
+  trigger.addEventListener("pointerleave", (ev) => {
+    if (ev.pointerType !== "touch" && hoursPopoverAnchor === trigger) hideHoursPopover();
+  });
+  trigger.addEventListener("focus", () => {
+    if (trigger.matches?.(":focus-visible")) showHoursPopover(trigger, info);
+  });
+  trigger.addEventListener("blur", () => {
+    if (hoursPopoverAnchor === trigger) hideHoursPopover();
+  });
+  trigger.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    ev.preventDefault();
+    const justOpened = hoursPopoverAnchor === trigger && performance.now() - hoursPopoverShownAt < 250;
+    if (hoursPopoverAnchor === trigger && hoursPopoverEl && !hoursPopoverEl.hidden && !justOpened) {
+      hideHoursPopover();
+    } else {
+      showHoursPopover(trigger, info);
+    }
+  });
+  trigger.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === " ") {
+      ev.stopPropagation();
+      ev.preventDefault();
+      if (hoursPopoverAnchor === trigger && hoursPopoverEl && !hoursPopoverEl.hidden) hideHoursPopover();
+      else showHoursPopover(trigger, info);
+    } else if (ev.key === "Escape") {
+      hideHoursPopover();
+    }
+  });
+  return trigger;
 }
 
 function getTriggeredSignals(lesson) {
@@ -1035,6 +1302,63 @@ function formatUpdatedShort() {
   return m ? `${m[2]}-${m[3]} ${m[4]}:${m[5]}` : "--";
 }
 
+function formatUpdatedClock() {
+  const ts = state.envelope?.updated_at || state.schedule?.generatedAt || "";
+  const m = ts.match(/T(\d{2}):(\d{2})/);
+  return m ? `${m[1]}:${m[2]}` : "--:--";
+}
+
+function createRefreshButtonInner(iconSize = 18) {
+  return htmlEl("span", { class: "refresh-morph", "aria-hidden": "true" }, [
+    htmlEl("span", { class: "refresh-layer is-idle" }, [createIconSvg("compass", iconSize)]),
+    htmlEl("span", { class: "refresh-layer is-loading" }, [createIconSvg("refresh", Math.max(15, iconSize - 2))]),
+    htmlEl("span", { class: "refresh-layer is-success" }, [createIconSvg("check", Math.max(15, iconSize - 1))]),
+    htmlEl("span", { class: "refresh-layer is-error" }, [createIconSvg("alert", Math.max(15, iconSize - 1))]),
+  ]);
+}
+
+function syncRefreshButtons() {
+  const uiState = state.refreshUiState || "idle";
+  const tip = uiState === "loading"
+    ? "正在刷新同步…"
+    : uiState === "success"
+      ? `已同步 · ${formatUpdatedClock()}`
+      : uiState === "error"
+        ? "刷新失败 · 点击重试"
+        : state.updateAvailable
+          ? "发现新版本 · 点击刷新更新"
+          : `点击刷新 · 上次同步 ${formatUpdatedClock()}`;
+
+  const buttons = [dom.railRefreshBtn, dom.mobileRefreshBtn].filter(Boolean);
+  for (const btn of buttons) {
+    btn.dataset.refreshState = uiState;
+    btn.setAttribute("aria-busy", String(uiState === "loading"));
+    btn.setAttribute("aria-label", tip);
+    btn.title = tip;
+    if (btn === dom.railRefreshBtn) {
+      btn.setAttribute("data-tooltip", tip);
+    }
+  }
+}
+
+function setRefreshUiState(nextState, autoResetMs = 0) {
+  if (refreshFeedbackTimer) {
+    clearTimeout(refreshFeedbackTimer);
+    refreshFeedbackTimer = null;
+  }
+  state.refreshUiState = nextState;
+  syncRefreshButtons();
+  if (autoResetMs > 0) {
+    refreshFeedbackTimer = setTimeout(() => {
+      refreshFeedbackTimer = null;
+      if (!state.refreshing) {
+        state.refreshUiState = "idle";
+        syncRefreshButtons();
+      }
+    }, autoResetMs);
+  }
+}
+
 async function manualRefresh() {
   if (!state.unlocked) return;
   if (state.updateAvailable) {
@@ -1050,16 +1374,23 @@ async function manualRefresh() {
     location.reload();
     return;
   }
-  if (state.guestMode) {
-    await handleRefreshBridge();
-    return;
-  }
-  void preferences.sync();
-  if (desktopLayout.matches && navigator.onLine) void probeAndSyncLocalBridge(false);
   if (state.refreshing) return;
   state.refreshing = true;
-  updateNavigation();
-  showToast("正在刷新课表与闲忙…", false, 5000);
+  setRefreshUiState("loading");
+
+  if (state.guestMode) {
+    try {
+      const ok = await handleRefreshBridge({ silentToast: true });
+      if (!state.unlocked) return;
+      setRefreshUiState(ok ? "success" : "error", ok ? 1250 : 2400);
+    } finally {
+      state.refreshing = false;
+    }
+    return;
+  }
+
+  void preferences.sync();
+  if (desktopLayout.matches && navigator.onLine) void probeAndSyncLocalBridge(false);
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     reg?.update?.().catch(() => {});
@@ -1074,17 +1405,24 @@ async function manualRefresh() {
   } finally {
     state.refreshing = false;
     if (!state.unlocked) return;
-    updateNavigation();
     const changes = state.stayNotice !== previousNotice &&
       state.stayNotice?.date === state.selectedDate && state.stayNotice.messages;
-    if (result === "updated" && ((state.stayAlert && state.stayAlert !== previousAlert) ||
-        (changes?.length && appRoot.querySelector(".stay-notice")))) {
-      state.toastMessage = null;
-      renderToastBar();
-    } else if (result === "updated" && changes?.length) showToast(changes.join("；"), false, 6500);
-    else if (result === "updated") showToast(`已更新 · ${formatUpdatedShort()}`, false, 2200);
-    else if (result === "unchanged") showToast(`已发布课表无变化 · ${formatUpdatedShort()}`, false, 1800);
-    else if (result === "error") showToast(state.refreshError, true, 4200);
+    if (result === "updated" || result === "unchanged") {
+      setRefreshUiState("success", 1250);
+      if (result === "updated" && ((state.stayAlert && state.stayAlert !== previousAlert) ||
+          (changes?.length && appRoot.querySelector(".stay-notice")))) {
+        state.toastMessage = null;
+        renderToastBar();
+      } else if (result === "updated" && changes?.length) {
+        showToast(changes.join("；"), false, 5200);
+      }
+    } else if (result === "update_available") {
+      setRefreshUiState("idle");
+    } else {
+      setRefreshUiState("error", 2600);
+      if (state.refreshError) showToast(state.refreshError, true, 3600);
+    }
+    updateNavigation();
   }
 }
 
@@ -1208,7 +1546,6 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   state.envelope = envelope;
   state.aesKey = aesKey;
   state.schedule = schedule;
-  state.milestones = buildMilestones(schedule.lessons);
   state.studentsById = new Map(schedule.students.map((s) => [s.id, s]));
 
   if (schedule.localBridge?.token) {
@@ -1393,19 +1730,22 @@ async function lockApp(broadcast = true, errorMessage = "") {
   state.aesKey = null;
   state.schedule = null;
   state.studentsById = new Map();
-  state.milestones.clear();
   state.timelineOpen = false;
   state.timelineMode = "week";
-  state.timelineZoom = 1;
+  state.dayFocusLessonUid = null;
+  state.dayFocusStudentId = null;
   state.activeStage = null;
+  state.mobileWorkbenchTab = "tasks";
+  state.refreshUiState = "idle";
   state.analyticsData = null;
   state.workbenchData = null;
   state.localFolderScan = null;
   state.bridgeConfig = defaultBridgeConfig();
   bridgeRequest = null;
   state.bridgeInfo = { reachable: false, authenticated: false, orcaAgents: [] };
-  state.workbenchUi = { preset: "daily_all", sectionTab: "all", selectedKeys: new Set(), teacherNote: "", running: false, refreshing: false, lastRunReceipt: "" };
+  state.workbenchUi = { preset: "daily_all", sectionTab: "all", selectedKeys: new Set(), teacherNote: "", noteOpen: false, running: false, refreshing: false, lastRunReceipt: "" };
   state.analyticsUi = { selectedStudent: "__ALL__", classFilter: "ALL", activeTab: "roster", searchText: "" };
+  hideHoursPopover();
   state.selectedDate = null;
   state.calendarMonth = null;
   state.monthOpen = false;
@@ -1484,7 +1824,6 @@ function importGuestSchedule(raw) {
   const { localBridge, preferenceSync, ...schedule } = raw;
   validateSchedule(schedule, schedule.generatedAt);
   state.schedule = schedule;
-  state.milestones = buildMilestones(schedule.lessons);
   state.studentsById = new Map(schedule.students.map(s => [s.id, s]));
   if (!schedule.windowDays.some(day => day.date === state.selectedDate)) {
     state.selectedDate = schedule.windowDays[0].date;
@@ -2006,37 +2345,15 @@ function createDesktopRail() {
     onClick: () => showAnalytics(),
   }, [wrapRailIcon(createIconSvg("analytics", 18))]);
 
-  const favoritesBtn = htmlEl("button", {
+  const railRefreshBtn = bindPress(htmlEl("button", {
     type: "button",
-    class: "rail-btn",
-    "data-rail-id": "favorites",
-    "data-nav-id": "favorites",
-    "data-tooltip": "收藏教室",
-    "aria-label": "收藏教室",
-    title: "收藏教室",
-    onClick: showFavorites,
-  }, [wrapRailIcon(htmlEl("span", { class: "rail-star-glyph", text: "☆" }))]);
-
-  const searchBtn = htmlEl("button", {
-    type: "button",
-    class: "rail-btn",
-    "data-rail-id": "search",
-    "data-nav-id": "search",
-    "data-tooltip": "全局搜索",
-    "aria-label": "全局搜索",
-    title: "搜索学生、课程或房号",
-    onClick: () => openSearch(),
-  }, [wrapRailIcon(createIconSvg("search", 18))]);
-
-  const refreshBtn = htmlEl("button", {
-    type: "button",
-    class: "rail-btn",
+    class: "rail-brand rail-refresh-btn",
     "data-rail-id": "refresh",
-    "data-tooltip": "刷新同步",
-    "aria-label": "刷新课表与闲忙",
-    title: "刷新课表与教室闲忙",
+    "data-refresh-state": state.refreshUiState || "idle",
+    "data-tooltip": `点击刷新 · 上次同步 ${formatUpdatedClock()}`,
+    "aria-label": `点击刷新 · 上次同步 ${formatUpdatedClock()}`,
     onClick: () => manualRefresh(),
-  }, [createIconSvg("refresh", 17)]);
+  }, [createRefreshButtonInner(20)]));
 
   const exportBtn = htmlEl("button", {
     type: "button",
@@ -2064,8 +2381,6 @@ function createDesktopRail() {
     timeline: timelineBtn,
     workbench: workbenchBtn,
     analytics: analyticsBtn,
-    favorites: favoritesBtn,
-    search: searchBtn,
   };
   const activePill = htmlEl("div", { class: "rail-active-pill", "aria-hidden": "true" });
   const orderedBtns = loadNavOrder(RAIL_ORDER_KEY, DEFAULT_RAIL_ORDER).map(id => navMap[id]).filter(Boolean);
@@ -2077,28 +2392,24 @@ function createDesktopRail() {
   });
 
   const rail = htmlEl("nav", { class: "app-rail", "aria-label": "主导航栏" }, [
-    htmlEl("div", { class: "rail-brand", title: "苏悦 12F", "aria-hidden": "true" }, [
-      createIconSvg("compass", 20),
-    ]),
+    railRefreshBtn,
     htmlEl("div", { class: "rail-divider", "aria-hidden": "true" }),
     navGroup,
     htmlEl("div", { class: "rail-spacer", "aria-hidden": "true" }),
     htmlEl("div", { class: "rail-divider", "aria-hidden": "true" }),
-    htmlEl("div", { class: "rail-group rail-util-group" }, [refreshBtn, exportBtn, lockBtn]),
+    htmlEl("div", { class: "rail-group rail-util-group" }, [exportBtn, lockBtn]),
   ]);
 
   return {
     rail,
     navGroup,
     activePill,
+    refreshBtn: railRefreshBtn,
     buttons: {
       schedule: scheduleBtn,
       timeline: timelineBtn,
       workbench: workbenchBtn,
       analytics: analyticsBtn,
-      favorites: favoritesBtn,
-      search: searchBtn,
-      refresh: refreshBtn,
     },
   };
 }
@@ -2123,6 +2434,7 @@ function syncDesktopOnlyDom() {
     dom.appRail = created.rail;
     dom.railNavGroup = created.navGroup;
     dom.railActivePill = created.activePill;
+    dom.railRefreshBtn = created.refreshBtn;
     dom.railButtons = created.buttons;
     dom.shellEl.insertBefore(dom.appRail, dom.sidePanel);
   } else if (!desktopLayout.matches && dom.appRail) {
@@ -2130,18 +2442,22 @@ function syncDesktopOnlyDom() {
     dom.appRail = null;
     dom.railNavGroup = null;
     dom.railActivePill = null;
+    dom.railRefreshBtn = null;
     dom.railButtons = null;
   }
 }
 
 function updateNavigation() {
+  if (!desktopLayout.matches && state.activeStage === "analytics") {
+    state.activeStage = "workbench";
+    state.mobileWorkbenchTab = "analytics";
+  }
   const stage = state.activeStage;
   const timeline = !stage && state.timelineOpen;
   const showMap = !stage && !timeline && !desktopLayout.matches && state.mobileMapOpen;
-  const showStars = !stage && !timeline && state.subView === "favorites";
   const workbenchActive = stage === "workbench";
   const analyticsActive = stage === "analytics";
-  const scheduleActive = !stage && !timeline && !showMap && !showStars;
+  const scheduleActive = !stage && !timeline && !showMap;
 
   dom.shellEl.dataset.timeline = String(timeline);
   dom.shellEl.dataset.stage = stage || "";
@@ -2156,33 +2472,35 @@ function updateNavigation() {
   dom.mobileScheduleBtn.setAttribute("aria-pressed", String(scheduleActive));
   dom.mobileTimelineBtn.setAttribute("aria-pressed", String(timeline));
   dom.mobileWorkbenchBtn.setAttribute("aria-pressed", String(workbenchActive));
-  dom.mobileAnalyticsBtn.setAttribute("aria-pressed", String(analyticsActive));
-  dom.mobileFavoritesBtn.setAttribute("aria-pressed", String(!showMap && showStars));
+
+  syncRefreshButtons();
 
   if (!dom.railButtons) return;
-  const { refresh } = dom.railButtons;
   const activeStates = {
     schedule: scheduleActive,
     timeline,
     workbench: workbenchActive,
     analytics: analyticsActive,
-    favorites: showStars,
   };
   for (const [name, active] of Object.entries(activeStates)) {
     dom.railButtons[name].classList.toggle("is-active", active);
     dom.railButtons[name].setAttribute("aria-pressed", String(active));
   }
   syncRailActivePill();
-  refresh.classList.toggle("is-spinning", Boolean(state.refreshing));
-  refresh.title = state.updateAvailable
-    ? "发现新版本，点击刷新"
-    : `刷新课表（更新于 ${formatUpdatedShort()}）`;
 }
 
 function renderApp() {
   appRoot.innerHTML = "";
 
-  // 1. Minimal Single-Row Top Bar
+  // 1. Minimal Single-Row Top Bar (with fixed-size top-left refresh button on mobile)
+  const mobileRefreshBtn = bindPress(htmlEl("button", {
+    type: "button",
+    class: "mobile-refresh-btn",
+    "data-refresh-state": state.refreshUiState || "idle",
+    "aria-label": `点击刷新 · 上次同步 ${formatUpdatedClock()}`,
+    onClick: () => manualRefresh(),
+  }, [createRefreshButtonInner(17)]));
+
   const monthLabel = htmlEl("span", { class: "month-label" });
   const monthChevron = createIconSvg("chevron-down", 16);
   monthChevron.classList.add("month-chevron");
@@ -2199,6 +2517,8 @@ function renderApp() {
       updateUI();
     },
   }, [monthLabel, monthChevron]);
+
+  const topbarLeft = htmlEl("div", { class: "topbar-left" }, [mobileRefreshBtn, monthTrigger]);
 
   const todayPill = htmlEl("button", {
     type: "button",
@@ -2221,7 +2541,7 @@ function renderApp() {
   }, [createIconSvg("more", 19)]);
 
   const topbar = htmlEl("header", { class: "topbar" }, [
-    monthTrigger,
+    topbarLeft,
     htmlEl("div", { class: "topbar-right" }, [todayPill, studentFilterSlot, moreBtn]),
   ]);
 
@@ -2278,29 +2598,21 @@ function renderApp() {
 
   const mobileScheduleBtn = htmlEl("button", {
     type: "button", "data-nav-id": "schedule", onClick: showSchedule,
-  }, [createIconSvg("schedule", 16), "课表"]);
+  }, [createIconSvg("schedule", 17), "课表"]);
   const mobileTimelineBtn = htmlEl("button", {
     type: "button", "data-nav-id": "timeline", "aria-label": "时间轴", onClick: showTimeline,
-  }, [createIconSvg("timeline", 16), "时间轴"]);
+  }, [createIconSvg("timeline", 17), "时间轴"]);
   const mobileMapBtn = htmlEl("button", {
     type: "button", "data-nav-id": "map", "aria-label": "打开 12F 平面图", onClick: openMobileMap,
-  }, [createIconSvg("map", 16), "地图"]);
+  }, [createIconSvg("map", 17), "地图"]);
   const mobileWorkbenchBtn = htmlEl("button", {
-    type: "button", "data-nav-id": "workbench", "aria-label": "工作台任务", onClick: () => showWorkbench(),
-  }, [createIconSvg("workbench", 16), "工作台"]);
-  const mobileAnalyticsBtn = htmlEl("button", {
-    type: "button", "data-nav-id": "analytics", "aria-label": "学生学情", onClick: () => showAnalytics(),
-  }, [createIconSvg("analytics", 16), "学情"]);
-  const mobileFavoritesBtn = htmlEl("button", {
-    type: "button", "data-nav-id": "favorites", "aria-label": "收藏教室", onClick: showFavorites,
-  }, [htmlEl("span", { class: "nav-star", "aria-hidden": "true", text: "☆" }), "收藏"]);
+    type: "button", "data-nav-id": "workbench", "aria-label": "工作台", onClick: () => showWorkbench(),
+  }, [createIconSvg("workbench", 17), "工作台"]);
   const mobileBtnMap = {
     schedule: mobileScheduleBtn,
     timeline: mobileTimelineBtn,
     map: mobileMapBtn,
     workbench: mobileWorkbenchBtn,
-    analytics: mobileAnalyticsBtn,
-    favorites: mobileFavoritesBtn,
   };
   const orderedMobileBtns = loadNavOrder(MOBILE_ORDER_KEY, DEFAULT_MOBILE_ORDER).map(id => mobileBtnMap[id]).filter(Boolean);
   const mobileNav = htmlEl("nav", { class: "mobile-nav", "aria-label": "主导航栏" }, orderedMobileBtns);
@@ -2422,8 +2734,10 @@ function renderApp() {
     appRail: null,
     railNavGroup: null,
     railActivePill: null,
+    railRefreshBtn: null,
     railButtons: null,
     sidePanel,
+    mobileRefreshBtn,
     monthTrigger,
     monthLabel,
     todayPill,
@@ -2443,13 +2757,11 @@ function renderApp() {
     mobileScheduleBtn,
     mobileTimelineBtn,
     mobileWorkbenchBtn,
-    mobileAnalyticsBtn,
     timeline,
     workbenchStage,
     analyticsStage,
     timelineToast,
     mobileMapBtn,
-    mobileFavoritesBtn,
     occupancy,
     workspaceStage,
     mapStage,
@@ -2508,6 +2820,11 @@ function handleGlobalPointerDown(ev) {
     state.mapOptionsOpen = false;
     renderMapOptionsPopover();
   }
+  if (hoursPopoverEl && !hoursPopoverEl.hidden &&
+      !hoursPopoverEl.contains(ev.target) &&
+      !ev.target.closest?.(".hours-ring-trigger")) {
+    hideHoursPopover();
+  }
 }
 
 function closeMoreMenu() {
@@ -2532,18 +2849,8 @@ function toggleMoreMenu(btn) {
 
 function renderMoreMenuItems() {
   if (!dom.moreMenu) return;
-  const updatedStr = state.isOffline || state.usedCacheFallback
-    ? `离线 · ${formatUpdatedShort()}`
-    : formatUpdatedShort();
-  const refreshTitle = state.updateAvailable ? "更新新版本" : state.refreshing ? "正在刷新…" : "刷新课表";
 
   const menuItems = [
-    htmlEl("button", {
-      type: "button",
-      class: "more-menu-item",
-      role: "menuitem",
-      onClick: () => { closeMoreMenu(); openSearch(); },
-    }, [htmlEl("span", { text: "搜索" }), htmlEl("span", { class: "more-menu-meta", text: "学生 / 教室" })]),
     htmlEl("button", {
       type: "button",
       class: "more-menu-item",
@@ -2559,12 +2866,6 @@ function renderMoreMenuItems() {
         ? htmlEl("span", { class: "more-menu-meta", text: state.studentsById.get(state.filterStudentId)?.shortName || "" })
         : null,
     ]),
-    htmlEl("button", {
-      type: "button",
-      class: "more-menu-item",
-      role: "menuitem",
-      onClick: () => { closeMoreMenu(); manualRefresh(); },
-    }, [htmlEl("span", { text: refreshTitle }), htmlEl("span", { class: "more-menu-meta", text: updatedStr })]),
     htmlEl("button", {
       type: "button",
       class: "more-menu-item",
@@ -2600,9 +2901,11 @@ function showTimeline() {
   updateUI();
 }
 
-function showWorkbench(focusStudent = null) {
+function showWorkbench(focusStudent = null, mobileTab = "tasks") {
   stopSheetSpring();
+  hideHoursPopover();
   state.activeStage = "workbench";
+  state.mobileWorkbenchTab = mobileTab;
   state.timelineOpen = false;
   state.mobileMapOpen = state.mapOptionsOpen = state.monthOpen = false;
   state.subView = state.roomOpenedFrom = null;
@@ -2616,7 +2919,7 @@ function showWorkbench(focusStudent = null) {
 
 function showAnalytics(focusStudent = null) {
   stopSheetSpring();
-  state.activeStage = "analytics";
+  hideHoursPopover();
   state.timelineOpen = false;
   state.mobileMapOpen = state.mapOptionsOpen = state.monthOpen = false;
   state.subView = state.roomOpenedFrom = null;
@@ -2625,7 +2928,14 @@ function showAnalytics(focusStudent = null) {
     state.analyticsUi.searchText = "";
     state.analyticsUi.selectedStudent = focusStudent;
   }
-  dom.analyticsKey = "";
+  if (!desktopLayout.matches) {
+    state.activeStage = "workbench";
+    state.mobileWorkbenchTab = "analytics";
+    dom.workbenchKey = "";
+  } else {
+    state.activeStage = "analytics";
+    dom.analyticsKey = "";
+  }
   updateUI();
 }
 
@@ -2702,18 +3012,21 @@ async function readBridge(request) {
   return true;
 }
 
-async function handleRefreshBridge() {
+async function handleRefreshBridge({ silentToast = false } = {}) {
   const ui = state.workbenchUi;
   state.workbenchUi.refreshing = true;
   dom.workbenchKey = "";
   if (state.activeStage === "workbench") updateUI();
   const ok = await probeAndSyncLocalBridge(true);
-  if (ui !== state.workbenchUi) return;
+  if (ui !== state.workbenchUi) return false;
   state.workbenchUi.refreshing = false;
   dom.workbenchKey = "";
   if (state.unlocked && dom.shellEl) updateUI();
-  if (ok) showToast("已同步本机工作台与学情状态", false, 2200);
-  else showToast("扫描未完成，已保留上次数据。请检查本机服务和工作台登录状态。", true, 3800);
+  if (!silentToast) {
+    if (ok) showToast("已同步本机工作台与学情状态", false, 2200);
+    else showToast("扫描未完成，已保留上次数据。请检查本机服务和工作台登录状态。", true, 3800);
+  }
+  return ok;
 }
 
 function startOrcaStatusPolling() {
@@ -2874,9 +3187,70 @@ function openSetupModal() {
   });
 }
 
+function buildMobileWorkbenchTopSlot() {
+  const active = state.mobileWorkbenchTab === "analytics" ? "analytics" : "tasks";
+  return htmlEl("div", { class: "wb-mobile-top" }, [
+    htmlEl("div", { class: "wb-mobile-seg", role: "tablist", "aria-label": "工作台与学情切换" }, [
+      htmlEl("button", {
+        type: "button",
+        role: "tab",
+        class: "wb-mobile-seg-btn" + (active === "tasks" ? " is-active" : ""),
+        "aria-selected": String(active === "tasks"),
+        "data-mobile-wb-tab": "tasks",
+        onClick: () => {
+          if (state.mobileWorkbenchTab !== "tasks") {
+            state.mobileWorkbenchTab = "tasks";
+            updateUI();
+          }
+        },
+        text: "待办",
+      }),
+      htmlEl("button", {
+        type: "button",
+        role: "tab",
+        class: "wb-mobile-seg-btn" + (active === "analytics" ? " is-active" : ""),
+        "aria-selected": String(active === "analytics"),
+        "data-mobile-wb-tab": "analytics",
+        onClick: () => {
+          if (state.mobileWorkbenchTab !== "analytics") {
+            state.mobileWorkbenchTab = "analytics";
+            updateUI();
+          }
+        },
+        text: "学情",
+      }),
+    ]),
+  ]);
+}
+
 function displayWorkbench(now) {
-  const wb = getEffectiveWorkbench(now.ymd);
+  const isMobile = !desktopLayout.matches;
+  const topSlot = isMobile ? buildMobileWorkbenchTopSlot() : null;
   const top = dom.workbenchStage.querySelector(".wb-scroll")?.scrollTop || 0;
+
+  if (isMobile && state.mobileWorkbenchTab === "analytics") {
+    const dataset = getEffectiveAnalytics(now.ymd);
+    renderAnalyticsView(dom.workbenchStage, {
+      el: htmlEl,
+      icon: createIconSvg,
+      dataset,
+      viewState: state.analyticsUi,
+      topSlot,
+      embedded: true,
+      onUpdateState: (patch) => {
+        Object.assign(state.analyticsUi, patch);
+        updateUI();
+      },
+      onOpenSetup: openSetupModal,
+      onLoadDemo: loadDemoDatasets,
+      onJumpWorkbench: (student) => showWorkbench(student, "tasks"),
+    });
+    const scrollEl = dom.workbenchStage.querySelector(".wb-scroll");
+    if (scrollEl) scrollEl.scrollTop = top;
+    return;
+  }
+
+  const wb = getEffectiveWorkbench(now.ymd);
   renderWorkbenchView(dom.workbenchStage, {
     el: htmlEl,
     icon: createIconSvg,
@@ -2884,6 +3258,7 @@ function displayWorkbench(now) {
     bridgeInfo: state.bridgeInfo,
     viewState: state.workbenchUi,
     nowYmd: now.ymd,
+    topSlot,
     onUpdateState: (patch) => {
       Object.assign(state.workbenchUi, patch);
       updateUI();
@@ -2894,7 +3269,8 @@ function displayWorkbench(now) {
     onLoadDemo: loadDemoDatasets,
     onOpenStudentAnalytics: (studentName) => showAnalytics(studentName),
   });
-  dom.workbenchStage.querySelector(".wb-scroll").scrollTop = top;
+  const scrollEl = dom.workbenchStage.querySelector(".wb-scroll");
+  if (scrollEl) scrollEl.scrollTop = top;
 }
 
 function displayAnalytics(now) {
@@ -2913,14 +3289,285 @@ function displayAnalytics(now) {
     onLoadDemo: loadDemoDatasets,
     onJumpWorkbench: (student) => showWorkbench(student),
   });
-  dom.analyticsStage.querySelector(".wb-scroll").scrollTop = top;
+  const scrollEl = dom.analyticsStage.querySelector(".wb-scroll");
+  if (scrollEl) scrollEl.scrollTop = top;
+}
+
+function pickDefaultDayLesson(dateYmd, dayLessons, nowMs) {
+  if (!dayLessons || !dayLessons.length) return null;
+  if (state.dayFocusLessonUid) {
+    const existing = dayLessons.find(l => l.lessonUid === state.dayFocusLessonUid);
+    if (existing) return existing;
+  }
+  const todayYmd = getBjtParts(nowMs).ymd;
+  if (dateYmd === todayYmd) {
+    const current = dayLessons.find(l => l.startMs <= nowMs && nowMs < l.endMs);
+    if (current) return current;
+    const upcoming = dayLessons.find(l => l.startMs > nowMs);
+    if (upcoming) return upcoming;
+    return dayLessons.at(-1);
+  }
+  return dayLessons[0];
+}
+
+function buildDayStudentInspector(container, lesson, { isMobileDrawer = false, onClose = null } = {}) {
+  container.replaceChildren();
+  if (!lesson) {
+    container.append(htmlEl("div", { class: "day-insp-empty" }, [
+      htmlEl("span", { class: "day-insp-empty-title", text: "当日无排课" }),
+      htmlEl("span", { class: "day-insp-empty-sub", text: "切换日期查看学生进度与学情" }),
+    ]));
+    return;
+  }
+
+  const studentIds = lesson.studentIds || [];
+  let activeSid = state.dayFocusStudentId;
+  if (!studentIds.includes(activeSid)) {
+    activeSid = (state.filterStudentId && studentIds.includes(state.filterStudentId))
+      ? state.filterStudentId
+      : studentIds[0] || null;
+  }
+  state.dayFocusStudentId = activeSid;
+
+  const student = activeSid ? state.studentsById.get(activeSid) : null;
+  const studentName = student?.name || lessonPrimaryName(lesson);
+  const vMode = displayModeClass(lesson.mode);
+
+  // Member switcher for group classes
+  if (studentIds.length > 1) {
+    container.append(htmlEl("div", { class: "day-insp-members", role: "tablist", "aria-label": "班课成员" },
+      studentIds.map((sid) => {
+        const st = state.studentsById.get(sid);
+        if (!st) return null;
+        const active = sid === activeSid;
+        return htmlEl("button", {
+          type: "button",
+          role: "tab",
+          class: "day-insp-member-pill" + (active ? " is-active" : ""),
+          "aria-selected": String(active),
+          onClick: () => {
+            state.dayFocusStudentId = sid;
+            buildDayStudentInspector(container, lesson, { isMobileDrawer, onClose });
+          },
+          text: st.name,
+        });
+      })
+    ));
+  }
+
+  // Real hours info for the focused student (prefer student-specific alert on this lesson if present)
+  let ringInfo = student ? getStudentHoursRingInfo(student) : getLessonHoursRingInfo(lesson);
+  const lessonAlert = (lesson.studentAlerts || []).find(a => a.studentId === activeSid);
+  if (lessonAlert && student) {
+    ringInfo = getStudentHoursRingInfo({
+      ...student,
+      hoursRemaining: Number.isFinite(lessonAlert.hoursRemaining) ? lessonAlert.hoursRemaining : student.hoursRemaining,
+      isFinalWarning: Boolean(lessonAlert.isFinalLesson || student.isFinalWarning),
+    });
+  } else if (!lesson.isGroup && !ringInfo) {
+    ringInfo = getLessonHoursRingInfo(lesson);
+  }
+
+  // 1. Top Summary Block
+  const hoursBlock = ringInfo
+    ? htmlEl("div", { class: `day-insp-hours is-${ringInfo.tone}` }, [
+        createHoursRingSvg(ringInfo, 48, 4.2),
+        htmlEl("div", { class: "day-insp-hours-copy tabular" }, [
+          htmlEl("strong", {
+            text: ringInfo.isFinal && (ringInfo.rem === null || ringInfo.rem <= 0)
+              ? "末次课"
+              : `剩 ${formatHoursNum(ringInfo.rem)}h`,
+          }),
+          htmlEl("span", {
+            text: ringInfo.tot
+              ? `共 ${formatHoursNum(ringInfo.tot)}h${ringInfo.isFinal && ringInfo.rem > 0 ? " · 末次" : ""}`
+              : (ringInfo.isFinal ? "课时将清零" : "真实课时"),
+          }),
+        ]),
+      ])
+    : htmlEl("div", { class: "day-insp-hours is-muted" }, [
+        htmlEl("span", { class: "day-insp-hours-none", text: "暂无课时" }),
+      ]);
+
+  const headBlock = htmlEl("section", { class: "day-insp-head" }, [
+    htmlEl("div", { class: "day-insp-identity" }, [
+      htmlEl("h2", { class: "day-insp-name", text: studentName }),
+      htmlEl("div", { class: "day-insp-tags" }, [
+        htmlEl("span", { class: "day-insp-course", text: lesson.courseShort }),
+        htmlEl("span", { class: "day-insp-type", text: lesson.isGroup ? `班课(${studentIds.length}人)` : "1v1" }),
+        htmlEl("span", { class: `te-place is-${vMode}` }, [
+          vMode === "online" ? createIconSvg("online", 10) : null,
+          htmlEl("span", { text: lesson.roomId || "线上" }),
+        ]),
+      ]),
+    ]),
+    hoursBlock,
+  ]);
+  container.append(headBlock);
+
+  // 2. Middle Block: Focused Student Lesson Progress Timeline (prev 1 -> current -> next 2-3)
+  const series = (state.schedule?.lessons || [])
+    .filter(l => activeSid ? l.studentIds.includes(activeSid) : l.lessonUid === lesson.lessonUid)
+    .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  const curIdx = series.findIndex(l => l.lessonUid === lesson.lessonUid);
+  const focusNodes = [];
+  if (curIdx > 0) focusNodes.push({ kind: "prev", tag: "上一节", lesson: series[curIdx - 1] });
+  if (curIdx >= 0) focusNodes.push({ kind: "current", tag: "本节", lesson: series[curIdx] });
+  else focusNodes.push({ kind: "current", tag: "本节", lesson });
+  if (curIdx >= 0) {
+    const upcoming = series.slice(curIdx + 1, curIdx + 4);
+    upcoming.forEach((l, i) => focusNodes.push({ kind: "next", tag: i === 0 ? "下节" : `+${i + 1}`, lesson: l }));
+  }
+  const moreAfter = curIdx >= 0 ? Math.max(0, series.length - (curIdx + 1) - 3) : 0;
+
+  const progressList = htmlEl("ol", { class: "day-prog-list" }, focusNodes.map(({ kind, tag, lesson: l }) => {
+    const lm = displayModeClass(l.mode);
+    const isCur = kind === "current";
+    return htmlEl("li", { class: `day-prog-item is-${kind}` }, [
+      htmlEl("span", { class: "day-prog-rail", "aria-hidden": "true" }, [
+        htmlEl("span", { class: "day-prog-dot" }),
+      ]),
+      htmlEl("button", {
+        type: "button",
+        class: "day-prog-btn",
+        disabled: isCur,
+        onClick: () => {
+          if (isCur) return;
+          state.dayFocusLessonUid = l.lessonUid;
+          onClose?.();
+          selectDate(l.date);
+        },
+      }, [
+        htmlEl("div", { class: "day-prog-top" }, [
+          htmlEl("span", { class: `day-prog-tag is-${kind}`, text: tag }),
+          htmlEl("span", { class: "day-prog-date tabular", text: formatDateShort(l.date) }),
+          htmlEl("span", { class: "day-prog-time tabular", text: `${l.startTime}–${l.endTime}` }),
+        ]),
+        htmlEl("div", { class: "day-prog-sub" }, [
+          htmlEl("span", { class: `te-place is-${lm}` }, [
+            lm === "online" ? createIconSvg("online", 10) : null,
+            htmlEl("span", { text: l.roomId || "线上" }),
+          ]),
+          htmlEl("span", { class: "day-prog-course", text: l.courseShort }),
+        ]),
+      ]),
+    ]);
+  }));
+
+  container.append(htmlEl("section", { class: "day-insp-sec" }, [
+    htmlEl("div", { class: "day-insp-sec-head" }, [
+      htmlEl("h3", { text: "课时进度" }),
+      htmlEl("span", {
+        class: "day-insp-sec-meta tabular",
+        text: curIdx >= 0
+          ? `窗口内第 ${curIdx + 1}/${series.length} 节${moreAfter ? ` · 后续+${moreAfter}` : ""}`
+          : `${series.length} 节`,
+      }),
+    ]),
+    progressList,
+  ]));
+
+  // 3. Bottom Block: Recent Learning Analytics (作业 / 模考 / 反馈)
+  const dataset = getEffectiveAnalytics(getBjtParts().ymd);
+  const rosterEntry = dataset?.roster?.find(r => r.name === studentName) || null;
+  const recentHw = (dataset?.homeworks || []).filter(h => h.student === studentName && h.formal).slice(0, 2);
+  const recentMock = (dataset?.mocks || []).filter(m => m.student === studentName).slice(0, 1);
+  const recentFb = (dataset?.feedbacks || []).filter(f => f.student === studentName && f.status !== "未核实").slice(0, 1);
+
+  const recItems = [];
+  for (const h of recentHw) {
+    const scoreStr = h.acc !== null && h.acc !== undefined
+      ? `${h.acc}%`
+      : h.submitted ? (h.graded ? "已批" : "待批") : "未交";
+    const tone = h.acc !== null && h.acc !== undefined
+      ? (h.acc >= 80 ? "is-good" : h.acc >= 60 ? "is-mid" : "is-warn")
+      : h.submitted ? "is-mid" : "is-warn";
+    recItems.push(htmlEl("div", { class: "day-rec-row" }, [
+      htmlEl("div", { class: "day-rec-main" }, [
+        htmlEl("span", { class: "day-rec-kind", text: "作业" }),
+        htmlEl("strong", { text: h.name || "课后作业" }),
+        htmlEl("span", { class: "day-rec-date tabular", text: h.date?.slice(5) || "" }),
+      ]),
+      htmlEl("span", { class: `ana-badge ${tone} tabular`, text: scoreStr }),
+    ]));
+  }
+  for (const m of recentMock) {
+    const scoreStr = m.acc !== null && m.acc !== undefined ? `${m.acc}%` : (m.reportStatus || "已记录");
+    const tone = m.acc !== null && m.acc !== undefined
+      ? (m.acc >= 80 ? "is-good" : m.acc >= 60 ? "is-mid" : "is-warn")
+      : "is-mid";
+    recItems.push(htmlEl("div", { class: "day-rec-row" }, [
+      htmlEl("div", { class: "day-rec-main" }, [
+        htmlEl("span", { class: "day-rec-kind is-mock", text: "模考" }),
+        htmlEl("strong", { text: m.name || "阶段模考" }),
+        htmlEl("span", { class: "day-rec-date tabular", text: m.date?.slice(5) || "" }),
+      ]),
+      htmlEl("span", { class: `ana-badge ${tone} tabular`, text: scoreStr }),
+    ]));
+  }
+  for (const f of recentFb) {
+    recItems.push(htmlEl("div", { class: "day-rec-row" }, [
+      htmlEl("div", { class: "day-rec-main" }, [
+        htmlEl("span", { class: "day-rec-kind is-fb", text: "反馈" }),
+        htmlEl("strong", { text: f.course || "课堂反馈" }),
+        htmlEl("span", { class: "day-rec-date tabular", text: f.date?.slice(5) || "" }),
+      ]),
+      htmlEl("span", { class: `ana-badge ${f.status === "已提交" ? "is-good" : "is-warn"}`, text: f.status }),
+    ]));
+  }
+
+  const statChips = [];
+  if (rosterEntry?.subRate !== null && rosterEntry?.subRate !== undefined) {
+    statChips.push(htmlEl("span", { class: "day-stat-chip tabular", text: `提交 ${rosterEntry.subRate}%` }));
+  }
+  if (rosterEntry?.avgAcc !== null && rosterEntry?.avgAcc !== undefined) {
+    statChips.push(htmlEl("span", { class: "day-stat-chip tabular", text: `均分 ${rosterEntry.avgAcc}%` }));
+  }
+
+  container.append(htmlEl("section", { class: "day-insp-sec" }, [
+    htmlEl("div", { class: "day-insp-sec-head" }, [
+      htmlEl("h3", { text: "最近学情" }),
+      statChips.length ? htmlEl("div", { class: "day-stat-chips" }, statChips) : null,
+    ]),
+    recItems.length
+      ? htmlEl("div", { class: "day-rec-list" }, recItems)
+      : htmlEl("p", { class: "day-rec-empty", text: "暂无近期学情" }),
+  ]));
+
+  // Footer CTA buttons
+  const footBtns = [
+    htmlEl("button", {
+      type: "button",
+      class: "day-insp-cta",
+      onClick: () => {
+        onClose?.();
+        showAnalytics(studentName);
+      },
+      text: "查看完整学情 →",
+    }),
+  ];
+  if (lesson.roomId) {
+    footBtns.push(htmlEl("button", {
+      type: "button",
+      class: "day-insp-sub-btn",
+      onClick: () => {
+        onClose?.();
+        state.timelineOpen = false;
+        selectDate(lesson.date);
+        openLessonDetail(lesson.lessonUid, { openMapOnMobile: !desktopLayout.matches });
+      },
+      text: `定位 ${lesson.roomId}`,
+    }));
+  }
+  container.append(htmlEl("div", { class: "day-insp-foot" }, footBtns));
 }
 
 function displayTimeline(now) {
   const selected = state.selectedDate;
   const mode = state.timelineMode;
   const zoom = state.timelineZoom;
-  const key = [selected, mode, zoom, state.filterStudentId, now.ymd, state.schedule.generatedAt].join("|");
+  const isDesktop = desktopLayout.matches;
+  const key = [selected, mode, zoom, isDesktop, state.filterStudentId, now.ymd, state.schedule.generatedAt].join("|");
   if (dom.timelineKey === key) {
     updateTimelineClock(dom.timeline, now);
     return;
@@ -2930,15 +3577,33 @@ function displayTimeline(now) {
   const days = mode === "month" ? getMonthGridDates(ym) : mode === "week" ? getWeekDates(selected) : [selected];
   const first = state.schedule.windowDays[0].date;
   const last = state.schedule.windowDays.at(-1).date;
+
+  if (mode === "day") {
+    const dayLessons = getDayLessons(selected, true);
+    const chosen = pickDefaultDayLesson(selected, dayLessons, Date.now());
+    state.dayFocusLessonUid = chosen?.lessonUid || null;
+  }
+
   renderTimeline(dom.timeline, {
     el: htmlEl, icon: createIconSvg, selected, mode, zoom, now, first, last, days,
+    isDesktop,
+    dayFocusLessonUid: state.dayFocusLessonUid,
+    onSelectDayLesson(lesson) {
+      state.dayFocusLessonUid = lesson.lessonUid;
+      if (!lesson.studentIds.includes(state.dayFocusStudentId)) {
+        state.dayFocusStudentId = lesson.studentIds[0] || null;
+      }
+    },
+    renderDayInspector: buildDayStudentInspector,
     setZoom(nextZoom) {
       state.timelineZoom = clampTimelineZoom(nextZoom);
+      saveTimelineZoom(state.timelineZoom);
       dom.timelineKey = "";
       updateUI();
     },
     lessonsFor: date => getDayLessons(date, true),
-    namesFor: lessonStudentNames, labelsFor: lessonMarks,
+    namesFor: lessonStudentNames,
+    hoursRingFor: (lesson, opts) => createHoursRingElement(getLessonHoursRingInfo(lesson), opts),
     filter: state.studentsById.get(state.filterStudentId)?.name,
     clearFilter: () => selectStudentFilter(null),
     download: handleExportMonth,
@@ -2967,6 +3632,7 @@ function displayTimeline(now) {
 }
 
 function showSchedule() {
+  hideHoursPopover();
   state.activeStage = null;
   state.timelineOpen = false;
   state.mobileMapOpen = false;
@@ -2975,20 +3641,6 @@ function showSchedule() {
   state.monthOpen = false;
   state.subView = null;
   closeSubView();
-}
-
-function showFavorites() {
-  state.activeStage = null;
-  state.timelineOpen = false;
-  stopSheetSpring();
-  state.monthOpen = false;
-  state.subView = "favorites";
-  state.mobileMapOpen = false;
-  state.mapOptionsOpen = false;
-  state.selectedLessonUid = null;
-  state.previewRouteUid = null;
-  state.selectedRoomId = null;
-  updateUI();
 }
 
 function toggleFavorite(id) {
@@ -3038,24 +3690,12 @@ function roomDirectoryRow(room, queryMin) {
   ]);
 }
 
-function buildFavoritesView(nowMs) {
-  const saved = roomDirectory.filter(room => favorites.has(room.id));
-  const queryMin = getOccupancyMinute(nowMs);
-  return htmlEl("section", { class: "stage-view favorites-view", "aria-label": "收藏教室" }, [
-    htmlEl("div", { class: "favorites-heading" }, [
-      htmlEl("h1", { text: "收藏教室" }), preferenceStatus(),
-    ]),
-    saved.length
-      ? htmlEl("div", { class: "directory-list" }, saved.map(room => roomDirectoryRow(room, queryMin)))
-      : htmlEl("p", { class: "empty-message", text: "在教室详情点 ☆ 收藏" }),
-  ]);
-}
-
 function selectDate(ymd, { userSelected = true, closeMonth = true } = {}) {
   if (state.selectedDate !== ymd) {
     clearStaySelection();
     state.stayNotice = null;
     state.stayExpanded = false;
+    state.dayFocusLessonUid = null;
   }
   state.selectedDate = ymd;
   state.calendarMonth = ymd.slice(0, 7);
@@ -3111,7 +3751,7 @@ function openRoomDetail(roomId, { openMapOnMobile = false, fromMap = false } = {
   const room = getRoomById(roomId);
   if (!room) return;
   if (state.subView !== "room") {
-    state.roomOpenedFrom = state.subView === "favorites" ? "favorites" : null;
+    state.roomOpenedFrom = null;
   }
   state.selectedRoomId = roomId;
   state.subView = "room";
@@ -3186,13 +3826,27 @@ function selectStudentFilter(studentId) {
   state.activeStage = null;
   state.filterStudentId = studentId;
   state.subView = null;
+  if (!studentId) {
+    updateUI();
+    return;
+  }
+  const todayYmd = getBjtParts().ymd;
   const currentMatches = getDayLessons(state.selectedDate, true);
-  if (currentMatches.length === 0) {
-    const firstMatchDay = state.schedule.windowDays.find((d) => getDayLessons(d.date, true).length > 0);
-    if (firstMatchDay) {
-      selectDate(firstMatchDay.date);
-      return;
-    }
+  if (state.selectedDate >= todayYmd && currentMatches.length > 0) {
+    updateUI();
+    return;
+  }
+  // Prefer today if this student has a lesson today; otherwise jump to earliest lesson on/after today
+  if (getDayLessons(todayYmd, true).length > 0) {
+    selectDate(todayYmd);
+    return;
+  }
+  const nextFutureLesson = (state.schedule?.lessons || [])
+    .filter((l) => l.date >= todayYmd && l.studentIds.includes(studentId))
+    .sort((a, b) => a.startMs - b.startMs)[0];
+  if (nextFutureLesson) {
+    selectDate(nextFutureLesson.date);
+    return;
   }
   updateUI();
 }
@@ -3431,8 +4085,6 @@ function renderPanelStage(fullItinerary, visibleDayLessons, focusInfo, nowMs) {
     content = buildRoomDetailView(state.selectedRoomId, fullItinerary, nowMs);
   } else if (state.subView === "lesson" && state.selectedLessonUid) {
     content = buildLessonDetailView(fullItinerary);
-  } else if (state.subView === "favorites") {
-    content = buildFavoritesView(nowMs);
   } else {
     content = buildScheduleView(fullItinerary, visibleDayLessons, focusInfo, nowMs);
   }
@@ -3528,7 +4180,15 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
 
   const statusText = isLive ? "进行中" : focusInfo.kind === "upcoming" ? "下一节" : "首节课";
   const names = lessonStudentNames(lesson);
-  const heroSubtitle = [names, nextSub].filter(Boolean).join(" · ");
+  const heroMainTitle = lesson.isGroup
+    ? lessonTitle(lesson)
+    : (lessonPrimaryName(lesson).includes(lesson.courseShort)
+      ? lessonPrimaryName(lesson)
+      : `${lessonPrimaryName(lesson)} · ${lesson.courseShort}`);
+  // Avoid repeating the 1v1 student name in both title and subtitle
+  const heroSubtitle = lesson.isGroup
+    ? [names, nextSub].filter(Boolean).join(" · ")
+    : nextSub;
   const openFocus = () => openLessonDetail(lesson.lessonUid, { openMapOnMobile: !desktopLayout.matches });
   const locateFocus = (ev) => {
     ev.stopPropagation();
@@ -3582,11 +4242,11 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
           ]),
           htmlEl("div", { class: "mobile-hero-main" }, [
             htmlEl("span", { class: "mobile-hero-time tabular", text: lesson.startTime }),
-            htmlEl("span", { class: "mobile-hero-title", text: lessonTitle(lesson) }),
+            htmlEl("span", { class: "mobile-hero-title", text: heroMainTitle }),
             htmlEl("span", { class: "mobile-hero-room tabular", text: place }),
           ]),
           htmlEl("div", { class: "mobile-hero-foot" }, [
-            htmlEl("span", { class: glow === "terra" ? "hero-lesson-next is-terra tabular" : "hero-lesson-next tabular", text: glow === "terra" ? heroSubtitle : names }),
+            htmlEl("span", { class: glow === "terra" ? "hero-lesson-next is-terra tabular" : "hero-lesson-next tabular", text: heroSubtitle }),
             htmlEl("span", { class: "hero-locate-cue" }, [
               createIconSvg("pin", 11),
               htmlEl("span", { text: lesson.roomId ? "定位" : "详情" }),
@@ -3647,7 +4307,7 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
       : null,
     htmlEl("div", { class: "hero-bottom-row" }, [
       htmlEl("div", { class: "hero-lesson-meta" }, [
-        htmlEl("span", { class: "hero-lesson-title", text: lessonTitle(lesson) }),
+        htmlEl("span", { class: "hero-lesson-title", text: heroMainTitle }),
         htmlEl("span", { class: glow === "terra" ? "hero-lesson-next is-terra tabular" : "hero-lesson-next tabular", text: heroSubtitle }),
       ]),
       htmlEl("div", { class: "hero-right-cluster" }, [
@@ -3847,11 +4507,14 @@ function buildLessonList(itinerary, visibleDayLessons, focusInfo) {
     const item = itinerary.byUid.get(lesson.lessonUid);
     if (!item) continue;
     const room = getRoomById(lesson.roomId);
-    const place = room?.id || "线上课";
+    const placeCode = room?.id || "线上";
+    const isOnline = displayModeClass(lesson.mode) === "online";
+    const modeClass = isOnline ? "online" : "offline";
     const names = lessonStudentNames(lesson);
-    const marks = lessonMarks(lesson);
+    const primaryName = lessonPrimaryName(lesson);
     const isCurrent = focusInfo.kind === "current" && focusInfo.lesson?.lessonUid === lesson.lessonUid;
     const isSelected = state.selectedLessonUid === lesson.lessonUid;
+    const ringEl = createHoursRingElement(getLessonHoursRingInfo(lesson), { size: 18 });
 
     const prevVisible = item.chainedWithPrev &&
       itinerary.lessons[item.seq - 2] &&
@@ -3867,34 +4530,38 @@ function buildLessonList(itinerary, visibleDayLessons, focusInfo) {
       }));
     }
 
-    const modeLabel = displayModeLabel(lesson.mode);
-    const modeClass = displayModeClass(lesson.mode);
+    // Tempo-inspired 2-tier row: tabular time | vertical mode bar | student + course / room + online | 360° hours ring
+    const placeBadge = htmlEl("span", { class: `te-place is-${modeClass}` }, [
+      isOnline ? createIconSvg("online", 10) : null,
+      htmlEl("span", { text: placeCode }),
+    ]);
+
     const row = htmlEl("button", {
       type: "button",
-      class: "lesson-row",
+      class: `lesson-row is-${modeClass}`,
       "data-lesson-uid": lesson.lessonUid,
       "aria-current": isCurrent ? "true" : null,
       "aria-selected": isSelected ? "true" : null,
       onClick: () => openLessonDetail(lesson.lessonUid, { openMapOnMobile: !desktopLayout.matches }),
     }, [
-      htmlEl("div", { class: "lesson-times" }, [
+      htmlEl("div", { class: "lesson-times tabular" }, [
         htmlEl("span", { class: "lesson-start", text: lesson.startTime }),
         htmlEl("span", { class: "lesson-end", text: lesson.endTime }),
       ]),
-      htmlEl("span", { class: "lesson-seq", text: String(item.seq), "aria-label": `第 ${item.seq} 节` }),
+      htmlEl("span", { class: `lesson-accent-bar is-${modeClass}`, "aria-hidden": "true" }),
       htmlEl("div", { class: "lesson-main" }, [
         htmlEl("div", { class: "lesson-top-line" }, [
-          htmlEl("span", { class: "lesson-title", text: lessonTitle(lesson) }),
+          htmlEl("span", { class: "lesson-title", text: primaryName }),
+          htmlEl("span", { class: "lesson-course-pill", text: lesson.courseShort }),
         ]),
         htmlEl("div", { class: "lesson-sub-line" }, [
-          htmlEl("span", { class: "lesson-room-label", text: place }),
-          names ? htmlEl("span", { class: "lesson-students", text: names }) : null,
-          room?.name ? htmlEl("span", { class: "lesson-alias", text: room.name }) : null,
+          placeBadge,
+          lesson.isGroup && names ? htmlEl("span", { class: "lesson-students", text: names }) : null,
+          !lesson.isGroup && room?.name ? htmlEl("span", { class: "lesson-alias", text: room.name }) : null,
         ]),
-        marks ? htmlEl("span", { class: "lesson-marks", text: marks }) : null,
       ]),
       htmlEl("div", { class: "lesson-right" }, [
-        htmlEl("span", { class: `mode-tag is-${modeClass}`, text: modeLabel }),
+        ringEl,
       ]),
     ]);
 
@@ -3986,19 +4653,29 @@ function buildLessonDetailView(itinerary, { compact = false } = {}) {
     ]),
   ]));
 
-  // Group members
+  // Group members with real remaining hours
   if (lesson.isGroup && lesson.studentIds.length > 0) {
+    const alertsBySid = new Map((lesson.studentAlerts || []).map(a => [a.studentId, a]));
     card.appendChild(htmlEl("div", { class: "detail-members" }, lesson.studentIds.map((sid) => {
       const st = state.studentsById.get(sid);
       if (!st) return null;
-      const mark = milestoneText(lesson, sid, true);
+      const alert = alertsBySid.get(sid);
+      const info = getStudentHoursRingInfo({
+        ...st,
+        hoursRemaining: Number.isFinite(alert?.hoursRemaining) ? alert.hoursRemaining : st.hoursRemaining,
+        isFinalWarning: Boolean(alert?.isFinalLesson || st.isFinalWarning),
+      });
       return htmlEl("button", {
         type: "button",
         class: "detail-member-btn",
         onClick: () => selectStudentFilter(sid),
       }, [
         htmlEl("span", { text: st.name }),
-        mark ? htmlEl("span", { class: "detail-member-hours", text: mark }) : null,
+        info ? createHoursRingSvg(info, 15, 2.2) : null,
+        info ? htmlEl("span", {
+          class: `detail-member-hours${info.tone === "final" ? " is-final" : info.tone === "normal" ? " is-calm" : ""}`,
+          text: info.shortText,
+        }) : null,
       ]);
     })));
   }
@@ -4025,17 +4702,22 @@ function buildLessonDetailView(itinerary, { compact = false } = {}) {
     ]));
   }
 
-  // Transfer / remaining hours
+  // Transfer / real remaining hours 360° ring
   const extras = [];
   if (item.tightTransferFrom) {
     const tf = item.tightTransferFrom;
     extras.push(htmlEl("span", { class: "detail-transfer-pill", text: `紧转场 ${tf.fromRoomId} → ${tf.toRoomId} · ${tf.gapMinutes} 分` }));
   }
   if (!lesson.isGroup) {
-    const mark = milestoneText(lesson, lesson.studentIds[0], true);
-    if (mark) extras.push(htmlEl("span", {
-      class: "detail-hours-pill" + (mark.includes("末课") ? " is-final" : ""), text: mark,
-    }));
+    const ringInfo = getLessonHoursRingInfo(lesson);
+    if (ringInfo) {
+      extras.push(htmlEl("span", {
+        class: `detail-hours-pill${ringInfo.tone === "final" ? " is-final" : ringInfo.tone === "normal" ? " is-calm" : ""}`,
+      }, [
+        createHoursRingSvg(ringInfo, 17, 2.4),
+        htmlEl("span", { text: ringInfo.lines[0]?.text || ringInfo.shortText }),
+      ]));
+    }
   }
   if (extras.length > 0) {
     card.appendChild(htmlEl("div", { class: "detail-extra-row" }, extras));
@@ -4086,9 +4768,8 @@ function buildRoomDetailView(roomId, fullItinerary, nowMs, { compact = false } =
   const pane = htmlEl("div", { class: "detail-pane room-detail", "data-room-detail": room.id });
 
   if (!compact) {
-    const backLabel = state.roomOpenedFrom === "favorites" ? "‹ 返回收藏" : "‹ 返回课表";
     pane.appendChild(htmlEl("div", { class: "detail-nav-row" }, [
-      htmlEl("button", { type: "button", class: "detail-back-btn", text: backLabel, onClick: () => closeSubView() }),
+      htmlEl("button", { type: "button", class: "detail-back-btn", text: "‹ 返回课表", onClick: () => closeSubView() }),
       htmlEl("span", { class: "detail-seq-pill", text: formatDateShort(state.selectedDate) }),
     ]));
   }
@@ -4210,25 +4891,56 @@ function buildRoomDetailView(roomId, fullItinerary, nowMs, { compact = false } =
 }
 
 function buildStudentPickerView() {
-  const counts = new Map();
-  for (const s of state.schedule.students) counts.set(s.id, 0);
+  const nowMs = Date.now();
+  const todayYmd = getBjtParts(nowMs).ymd;
+
+  // Strictly include ONLY students with lessons on or after today (lesson.date >= today)
+  const futureByStudent = new Map();
   for (const l of state.schedule.lessons) {
-    for (const sid of l.studentIds) counts.set(sid, (counts.get(sid) || 0) + 1);
+    if (l.date < todayYmd) continue;
+    for (const sid of l.studentIds) {
+      if (!futureByStudent.has(sid)) futureByStudent.set(sid, []);
+      futureByStudent.get(sid).push(l);
+    }
   }
+
+  const entries = [];
+  for (const st of state.schedule.students) {
+    const list = futureByStudent.get(st.id);
+    if (!list || !list.length) continue;
+    list.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+    const nextLesson = list.find(l => l.endMs > nowMs) || list[0];
+    entries.push({
+      student: st,
+      count: list.length,
+      nextLesson,
+      sortMs: nextLesson.startMs,
+    });
+  }
+  entries.sort((a, b) => a.sortMs - b.sortMs || a.student.name.localeCompare(b.student.name, "zh-CN"));
 
   const pane = htmlEl("div", { class: "detail-pane" });
   pane.appendChild(htmlEl("div", { class: "detail-nav-row" }, [
     htmlEl("button", { type: "button", class: "detail-back-btn", text: "‹ 返回课表", onClick: () => { state.subView = null; updateUI(); } }),
+    htmlEl("span", { class: "detail-seq-pill", text: `今日及后续 · ${entries.length} 人` }),
     state.filterStudentId
       ? htmlEl("button", { type: "button", class: "stay-reset-btn", text: "清除筛选", onClick: () => { state.filterStudentId = null; state.subView = null; updateUI(); } })
       : null,
   ]));
 
+  if (!entries.length) {
+    pane.appendChild(htmlEl("div", { class: "lesson-card-group" }, [
+      htmlEl("p", { class: "empty-message", text: "今日及之后暂无已排课学生" }),
+    ]));
+    return pane;
+  }
+
   const ul = htmlEl("ul", { class: "student-picker-list" });
-  for (const st of state.schedule.students) {
-    const upcoming = state.schedule.lessons.find(l => l.date >= state.selectedDate &&
-      (state.selectedDate !== state.lastKnownBjtDate || l.endMs > Date.now()) && l.studentIds.includes(st.id));
-    const mark = upcoming && milestoneText(upcoming, st.id);
+  for (const { student: st, count, nextLesson } of entries) {
+    const ringEl = createHoursRingElement(getStudentHoursRingInfo(st), { size: 17 });
+    const nextTag = nextLesson.date === todayYmd
+      ? `今日 ${nextLesson.startTime}`
+      : `${Number(nextLesson.date.slice(5, 7))}/${Number(nextLesson.date.slice(8))} ${nextLesson.startTime}`;
     ul.appendChild(htmlEl("li", {}, [
       htmlEl("button", {
         type: "button",
@@ -4237,10 +4949,13 @@ function buildStudentPickerView() {
         onClick: () => selectStudentFilter(st.id),
       }, [
         htmlEl("span", { class: "student-picker-name" }, [
-          htmlEl("span", { text: st.name }),
-          mark ? htmlEl("span", { class: "lesson-marks", text: mark }) : null,
+          htmlEl("strong", { text: st.name }),
+          htmlEl("span", { class: "student-picker-next tabular", text: nextTag }),
         ]),
-        htmlEl("span", { class: "student-picker-count", text: `${counts.get(st.id) || 0} 节` }),
+        htmlEl("span", { class: "student-picker-right" }, [
+          ringEl,
+          htmlEl("span", { class: "student-picker-count tabular", text: `${count} 节` }),
+        ]),
       ]),
     ]));
   }
@@ -4351,8 +5066,18 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
       }, room.name));
     }
     if (favorites.has(room.id)) {
-      gLabels.appendChild(svgEl("circle", {
-        class: "fp-favorite-mark", cx: x + 8, cy: y + 8, r: 4,
+      const land = isMapLandscape();
+      const padX = Math.min(16, Math.max(10, w * 0.18));
+      const padY = Math.min(16, Math.max(10, h * 0.18));
+      const sx = land ? x + w - padX : x + padX;
+      const sy = y + padY;
+      gLabels.appendChild(svgEl("path", {
+        class: "fp-favorite-star",
+        "data-favorite-star": room.id,
+        "data-star-cx": sx.toFixed(1),
+        "data-star-cy": sy.toFixed(1),
+        d: "M0,-10 L2.8,-3.5 L9.8,-3.1 L4.4,1.5 L6.1,8.4 L0,4.6 L-6.1,8.4 L-4.4,1.5 L-9.8,-3.1 L-2.8,-3.5 Z",
+        transform: `translate(${sx.toFixed(1)}, ${sy.toFixed(1)})`,
       }));
     }
 
@@ -4596,7 +5321,7 @@ function repaintOccupancy(nowMs) {
   updateDynamicLabelSizes();
   renderOccupancyChart(nowMs);
   if (state.mapOptionsOpen && state.mapTab === "rooms") renderMapOptionsPopover();
-  if (state.subView === "room" || state.subView === "favorites") {
+  if (state.subView === "room") {
     renderPanelStage(itinerary, filtered, focus, nowMs);
     if (state.mobileMapOpen) renderMobileSheet(itinerary, nowMs);
   }
@@ -4884,6 +5609,16 @@ function updateDynamicLabelSizes() {
     } else {
       el.removeAttribute("transform");
     }
+  }
+  for (const el of dom.svg.querySelectorAll("[data-star-cx]")) {
+    const cx = Number(el.getAttribute("data-star-cx"));
+    const cy = Number(el.getAttribute("data-star-cy"));
+    const targetPx = desktopLayout.matches ? 7.5 : 6.8;
+    const sc = Math.max(0.48, Math.min(1.45, (targetPx / effScale) / 10));
+    el.setAttribute(
+      "transform",
+      `translate(${cx}, ${cy}) ${land ? "rotate(90) " : ""}scale(${sc.toFixed(3)})`
+    );
   }
   for (const el of dom.svg.querySelectorAll("[data-badge-r]")) {
     const rPx = Number(el.getAttribute("data-badge-r")) || 7.5;
@@ -5226,85 +5961,17 @@ function renderMobileSheet(fullItinerary = null, nowMs = Date.now()) {
   dom.sheetBody.replaceChildren(bodyContent || htmlEl("div"));
 }
 
-// ===== Global Search Modal =====
-
-function openSearch() {
-  const input = htmlEl("input", {
-    type: "search",
-    class: "search-input",
-    "aria-label": "搜索学生、课程或教室",
-    placeholder: "输入学生姓名、学科或房号 (如 E7 / 剑桥)",
-    autocomplete: "off",
-  });
-  const results = htmlEl("div", { class: "search-results", "aria-live": "polite" });
-  const dialog = htmlEl("dialog", { class: "search-dialog", "aria-labelledby": "search-title" }, [
-    htmlEl("div", { class: "search-heading" }, [
-      htmlEl("h2", { id: "search-title", text: "搜索" }),
-      htmlEl("button", {
-        type: "button",
-        class: "icon-btn",
-        "aria-label": "关闭搜索",
-        onClick: () => dialog.close(),
-      }, [createIconSvg("close", 18)]),
-    ]),
-    htmlEl("div", { class: "search-input-wrap" }, [input]),
-    results,
-  ]);
-
-  const clean = (v) => String(v ?? "").normalize("NFKC").trim().toLowerCase();
-  const items = [
-    ...state.schedule.students.map((st) => ({
-      fields: [st.name, st.shortName],
-      title: st.name,
-      subtitle: "学生 · 点击筛选本周课程",
-      select: () => selectStudentFilter(st.id),
-    })),
-    ...state.schedule.lessons.map((l) => ({
-      fields: [l.courseShort, l.displayName, l.roomId],
-      title: lessonTitle(l),
-      subtitle: `${l.date} ${l.startTime}–${l.endTime} · ${l.roomId || "线上课"}`,
-      select: () => {
-        state.filterStudentId = null;
-        selectDate(l.date, { closeMonth: true });
-        openLessonDetail(l.lessonUid, { openMapOnMobile: !desktopLayout.matches });
-      },
-    })),
-    ...rooms.map((r) => ({
-      fields: [r.id, r.name],
-      title: [r.id, r.name].filter(Boolean).join(" · "),
-      subtitle: r.roomSize === "large" ? "大教室" : "小教室",
-      select: () => openRoomDetail(r.id, { openMapOnMobile: !desktopLayout.matches }),
-    })),
-  ];
-
-  input.addEventListener("input", () => {
-    const q = clean(input.value);
-    const matches = q ? items.filter(({ fields }) => fields.some((f) => clean(f).includes(q))) : [];
-    if (!q) {
-      results.replaceChildren();
-    } else if (!matches.length) {
-      results.replaceChildren(htmlEl("div", { class: "search-empty", text: "无搜索结果" }));
-    } else {
-      results.replaceChildren(...matches.slice(0, 24).map((item) => htmlEl("button", {
-        type: "button",
-        class: "search-result",
-        onClick: () => { dialog.close(); item.select(); },
-      }, [htmlEl("strong", { text: item.title }), htmlEl("span", { text: item.subtitle })])));
-    }
-  });
-
-  dialog.addEventListener("click", (ev) => {
-    if (ev.target === dialog) dialog.close();
-  });
-  dialog.addEventListener("close", () => dialog.remove(), { once: true });
-  appRoot.appendChild(dialog);
-  dialog.showModal();
-  input.focus();
-}
-
 // ===== Bootstrap =====
 
 async function init() {
+  window.addEventListener("scroll", () => {
+    if (performance.now() - hoursPopoverShownAt > 150) hideHoursPopover();
+  }, true);
+  window.addEventListener("resize", hideHoursPopover);
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") hideHoursPopover();
+  });
+
   lockSync = createLockSync(() => {
     if (state.unlocked || state.unlocking) lockApp(false);
   });

@@ -1,4 +1,4 @@
-/* suyue-shell-v2.5.0 */
+/* suyue-shell-v2.6.0 */
 // Student learning analytics view: unified Quiet-Luxury Warm-Paper / Pine / Slate
 // editorial format compatible with encrypted snapshots, local 127.0.0.1 bridge,
 // raw full_student_data.json, existing dashboard HTML exports, and schedule fallbacks.
@@ -598,7 +598,8 @@ function drawBarChart(container, el, items, showTip, hideTip, onSelectItem) {
 }
 
 export function renderAnalyticsView(root, {
-  el, icon, dataset, viewState, onUpdateState, onOpenSetup, onLoadDemo, onJumpWorkbench,
+  el, icon, dataset, viewState, topSlot = null, embedded = false,
+  onUpdateState, onOpenSetup, onLoadDemo, onJumpWorkbench,
 }) {
   const ui = viewState;
   root.replaceChildren();
@@ -617,7 +618,7 @@ export function renderAnalyticsView(root, {
   };
   const hideTip = () => { tipEl.hidden = true; };
 
-  const header = el("header", { class: "wb-header" }, [
+  const header = embedded ? null : el("header", { class: "wb-header" }, [
     el("div", { class: "wb-title-block" }, [
       el("h1", { text: "学生学情统计" }),
       el("span", {
@@ -631,16 +632,16 @@ export function renderAnalyticsView(root, {
       el("button", {
         type: "button", class: "wb-ghost-btn",
         onClick: onOpenSetup,
-      }, [icon("upload", 15), "接入/更新数据源"]),
+      }, [icon("upload", 15), "接入数据源"]),
       onJumpWorkbench ? el("button", {
         type: "button", class: "wb-ghost-btn",
         onClick: () => onJumpWorkbench(ui.selectedStudent !== "__ALL__" ? ui.selectedStudent : null),
-      }, ["工作台待办 →"]) : null,
+      }, ["工作台 →"]) : null,
     ]),
   ]);
 
   const scroll = el("div", { class: "wb-scroll" });
-  root.append(header, scroll, tipEl);
+  root.append(...[topSlot, header, scroll, tipEl].filter(Boolean));
 
   if (!dataset || !dataset.roster?.length) {
     scroll.append(

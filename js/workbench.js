@@ -1,4 +1,4 @@
-/* suyue-shell-v2.5.0 */
+/* suyue-shell-v2.6.0 */
 // Workbench Tasks cockpit, One-Click Orca ("白费劲") runner, local 127.0.0.1 bridge client,
 // and multi-teacher onboarding / File System Access directory & file importer.
 
@@ -6,7 +6,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=2.5.0";
+} from "./analytics.js?v=2.6.0";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 export function defaultBridgeConfig() {
@@ -676,7 +676,7 @@ export function downloadTeacherBridgeScript() {
 }
 
 export function renderWorkbenchView(root, {
-  el, icon, wb, bridgeInfo, viewState, nowYmd,
+  el, icon, wb, bridgeInfo, viewState, nowYmd, topSlot = null,
   onUpdateState, onRunOrca, onRefreshBridge, onOpenSetup, onLoadDemo, onOpenStudentAnalytics,
 }) {
   const ui = viewState;
@@ -686,138 +686,130 @@ export function renderWorkbenchView(root, {
   const orcaBotLabel = bridgeInfo?.botName || "白费劲";
   const orcaAgents = bridgeInfo?.orcaAgents || [];
   const mainBot = orcaAgents.find(a => a.title === orcaBotLabel || a.workspace === orcaBotLabel);
-  const helperBot = orcaAgents.find(a => a.title === "蟹蟹你" || a.workspace === "蟹蟹你");
-
-  const statusText = bridgeConnected
-    ? `本机实时联动 · Orca ${orcaBotLabel}${mainBot ? (mainBot.state === "working" ? " 运行中" : " 就绪") : " 可唤起"}`
-    : wb
-      ? `${wb.sourceLabel || "同步快照"}${wb.updatedAt ? " · " + wb.updatedAt : ""}`
-      : "待接入工作台数据源";
-
-  const header = el("header", { class: "wb-header" }, [
-    el("div", { class: "wb-title-block" }, [
-      el("h1", { text: "工作台任务" }),
-      el("span", {
-        class: "wb-source-pill" + (bridgeConnected ? " is-live" : ""),
-        text: statusText,
-      }),
-    ]),
-    el("div", { class: "wb-header-actions" }, [
-      el("button", {
-        type: "button", class: "wb-ghost-btn",
-        disabled: Boolean(ui.refreshing),
-        onClick: onRefreshBridge,
-      }, [icon("refresh", 15), ui.refreshing ? "扫描中…" : "实时扫描"]),
-      el("button", {
-        type: "button", class: "wb-ghost-btn",
-        onClick: onOpenSetup,
-      }, [icon("upload", 15), "数据源与接入"]),
-    ]),
-  ]);
-
-  const scroll = el("div", { class: "wb-scroll" });
-  root.append(header, scroll);
-
-  // One-Click Orca Runner Cockpit Card
   const preset = ui.preset || "daily_all";
   const selectedKeys = ui.selectedKeys || new Set();
+  const hasNote = Boolean(ui.teacherNote && ui.teacherNote.trim());
+  const noteOpen = Boolean(ui.noteOpen || hasNote);
+
+  const statusTip = bridgeConnected
+    ? `本机桥接 · ${orcaBotLabel}${mainBot?.state === "working" ? "（运行中）" : "（就绪）"}`
+    : wb
+      ? `${wb.sourceLabel || "快照"}${wb.updatedAt ? " · " + wb.updatedAt : ""}`
+      : "未接入数据源";
+
   const presets = [
-    ["daily_all", "日常全量 Run"],
-    ["post_class", "课后作业 + 反馈"],
-    ["grade_only", "仅批改待批"],
-    ["selected", `仅执行勾选 (${selectedKeys.size})`],
+    ["daily_all", "全量"],
+    ["post_class", "作业+反馈"],
+    ["grade_only", "仅待批"],
+    ["selected", `已选(${selectedKeys.size})`],
   ];
 
-  const noteInput = el("input", {
-    type: "text",
-    class: "wb-note-input",
-    placeholder: "给白费劲补充说明（选填：如课堂表现叮嘱、模考章节范围 Ch14–16 等）",
-    "aria-label": "给白费劲补充说明",
-    value: ui.teacherNote || "",
-    onInput: e => { ui.teacherNote = e.target.value; },
-  });
-
-  const runCard = el("section", { class: "wb-run-card", "aria-label": "一键运行工作台任务" }, [
-    el("div", { class: "wb-run-top" }, [
-      el("div", { class: "wb-run-copy" }, [
-        el("h2", { text: `在 Orca「${orcaBotLabel}」运行任务` }),
-        el("p", {
-          text: wb?.isDemo ? "当前为匿名样例，仅供预览和复制指令。" : bridgeConnected
-            ? `已连接本机桥接。点击右侧按钮将自动打开 Orca「${orcaBotLabel}」窗口并投递标准预检与分流指令。`
-            : "连接本机服务后可一键运行。未连接时可复制指令，在电脑端打开 Orca 执行。",
-        }),
-      ]),
-      el("div", { class: "wb-run-cta-group" }, [
-        el("button", {
-          type: "button",
-          class: "wb-run-btn",
-          disabled: Boolean(ui.running || wb?.isDemo || !wb || (preset === "selected" && !selectedKeys.size)),
-          onClick: () => onRunOrca({ preset, teacherNote: noteInput.value, copyOnly: false }),
-        }, [icon("play", 16), ui.running ? "正在唤起 Orca…" : `一键 Run (${orcaBotLabel})`]),
-        el("button", {
-          type: "button",
-          class: "wb-ghost-btn",
-          onClick: () => onRunOrca({ preset, teacherNote: noteInput.value, copyOnly: true }),
-          title: "复制发给白费劲的工作台指令",
-        }, ["复制指令"]),
-      ]),
-    ]),
-    el("div", { class: "wb-preset-row", role: "group", "aria-label": "运行范围预设" },
-      presets.map(([id, label]) => el("button", {
+  // Stage 1: Single-row minimalist action bar (Augustas editorial clarity)
+  const actionBar = el("header", { class: "wb-action-bar", "aria-label": "工作台操作栏" }, [
+    el("div", { class: "wb-bar-primary" }, [
+      el("span", {
+        class: "wb-status-dot" + (bridgeConnected ? " is-live" : ""),
+        title: statusTip,
+        "aria-label": statusTip,
+      }),
+      el("button", {
         type: "button",
-        class: "ana-pill" + (preset === id ? " is-active" : ""),
-        "aria-pressed": String(preset === id),
-        onClick: () => onUpdateState({ preset: id }),
-        text: label,
-      }))
-    ),
-    noteInput,
-    (mainBot || helperBot || ui.lastRunReceipt) ? el("div", { class: "wb-orca-live" }, [
-      mainBot ? el("span", {
-        class: `wb-agent-pill ${mainBot.state === "working" ? "is-working" : "is-idle"}`,
-        text: `${orcaBotLabel}：${mainBot.state === "working" ? "运行中" : "就绪"}`,
-      }) : null,
-      helperBot ? el("span", {
-        class: `wb-agent-pill ${helperBot.state === "working" ? "is-working" : "is-idle"}`,
-        text: `蟹蟹你：${helperBot.state === "working" ? "执行中" : "空闲"}`,
-      }) : null,
-      ui.lastRunReceipt ? el("span", { class: "wb-receipt-text", text: ui.lastRunReceipt }) : null,
-      (!ui.lastRunReceipt && helperBot?.lastAssistantMessage)
-        ? el("span", { class: "wb-receipt-text", text: `最近回执：${helperBot.lastAssistantMessage}` })
-        : null,
-    ]) : null,
+        class: "wb-run-btn",
+        disabled: Boolean(ui.running || wb?.isDemo || !wb || (preset === "selected" && !selectedKeys.size)),
+        title: `在 Orca「${orcaBotLabel}」执行`,
+        onClick: () => onRunOrca({ preset, teacherNote: ui.teacherNote || "", copyOnly: false }),
+      }, [icon("play", 13), ui.running ? "运行中…" : "一键 Run"]),
+      el("div", { class: "wb-preset-seg", role: "group", "aria-label": "运行范围" },
+        presets.map(([id, label]) => el("button", {
+          type: "button",
+          class: "wb-preset-pill" + (preset === id ? " is-active" : ""),
+          "aria-pressed": String(preset === id),
+          onClick: () => onUpdateState({ preset: id }),
+          text: label,
+        }))
+      ),
+    ]),
+    el("div", { class: "wb-bar-tools" }, [
+      el("button", {
+        type: "button",
+        class: "wb-tool-btn" + (noteOpen ? " is-active" : "") + (hasNote ? " has-dot" : ""),
+        title: "补充备注",
+        "aria-expanded": String(noteOpen),
+        onClick: () => onUpdateState({ noteOpen: !ui.noteOpen }),
+        text: "备注",
+      }),
+      el("button", {
+        type: "button",
+        class: "wb-tool-btn",
+        title: "复制指令",
+        onClick: () => onRunOrca({ preset, teacherNote: ui.teacherNote || "", copyOnly: true }),
+        text: "复制",
+      }),
+      el("button", {
+        type: "button",
+        class: "wb-icon-btn" + (ui.refreshing ? " is-spinning" : ""),
+        disabled: Boolean(ui.refreshing),
+        title: ui.refreshing ? "扫描中…" : "实时扫描",
+        "aria-label": "实时扫描",
+        onClick: onRefreshBridge,
+      }, [icon("refresh", 15)]),
+      el("button", {
+        type: "button",
+        class: "wb-icon-btn",
+        title: "数据源与接入",
+        "aria-label": "数据源与接入",
+        onClick: onOpenSetup,
+      }, [icon("upload", 15)]),
+    ]),
   ]);
-  scroll.append(runCard);
-  if (wb?.ledgerAt) {
-    scroll.append(el("p", { class: "ana-card-hint", text:
-      `工作台同步于 ${wb.updatedAt} · 未交作业、模考报告和学情取自 ${wb.ledgerAt} 的本地台账` }));
+
+  const noteBar = noteOpen ? el("div", { class: "wb-note-bar" }, [
+    el("input", {
+      type: "text",
+      class: "wb-note-input",
+      placeholder: "补充备注（如模考范围、课堂叮嘱）…",
+      "aria-label": "补充备注",
+      value: ui.teacherNote || "",
+      onInput: e => { ui.teacherNote = e.target.value; },
+    }),
+    hasNote ? el("button", {
+      type: "button",
+      class: "wb-note-clear",
+      "aria-label": "清除备注",
+      onClick: () => onUpdateState({ teacherNote: "", noteOpen: false }),
+    }, [icon("close", 13)]) : null,
+  ]) : null;
+
+  const scroll = el("div", { class: "wb-scroll" });
+  root.append(...[topSlot, actionBar, noteBar, scroll].filter(Boolean));
+
+  // Optional single-line live status or demo tag (keywords only, no paragraphs)
+  if (wb?.isDemo || ui.lastRunReceipt || mainBot?.state === "working") {
+    scroll.append(el("div", { class: "wb-micro-meta" }, [
+      wb?.isDemo ? el("span", { class: "wb-meta-tag", text: "演示样例" }) : null,
+      wb?.isDemo ? el("button", { type: "button", class: "wb-inline-link", onClick: onOpenSetup, text: "接入真实数据" }) : null,
+      mainBot?.state === "working" ? el("span", { class: "wb-agent-pill is-working", text: `${orcaBotLabel} 运行中` }) : null,
+      ui.lastRunReceipt ? el("span", { class: "wb-receipt-text", text: ui.lastRunReceipt }) : null,
+    ]));
   }
 
   if (!wb) {
     scroll.append(
       el("section", { class: "wb-guide-card" }, [
-        el("h2", { text: "读取你自己的教学工作台与本地目录" }),
-        el("p", {
-          class: "wb-guide-lead",
-          text: "其他老师打开本页面同样可以管理自己的授课反馈、课后作业、阶段模考与报告，并一键唤醒本地 Orca 执行。请确认以下所需内容并按推荐操作接入：",
-        }),
+        el("h2", { text: "接入工作台数据源" }),
         el("div", { class: "wb-req-grid" }, [
           el("div", { class: "wb-req-item" }, [
-            el("strong", { text: "所需内容 1 · 工作台登录或数据文件" }),
-            el("p", { text: "准备本人课程或学情文件。有课表同步工具时，可从已登录的 VisionESchool 只读刷新。" }),
+            el("strong", { text: "本机桥接" }),
+            el("span", { text: "127.0.0.1 实时扫描 + Orca 一键派单" }),
           ]),
           el("div", { class: "wb-req-item" }, [
-            el("strong", { text: "所需内容 2 · 本地学生与板书目录" }),
-            el("p", { text: "按「学生姓名-体系/MM.DD/」存放当日板书图片，自动识别在读名单与课后组卷板书就绪情况。" }),
-          ]),
-          el("div", { class: "wb-req-item" }, [
-            el("strong", { text: "所需内容 3 · Orca 客户端（可选，用于一键 Run）" }),
-            el("p", { text: "安装并打开 Orca，创建名为「白费劲」（或自定义名称）的协调会话，连接本机桥接后即可网页一键派单。" }),
+            el("strong", { text: "本地目录" }),
+            el("span", { text: "直读学生文件夹、板书与学情 JSON" }),
           ]),
         ]),
         el("div", { class: "wb-guide-actions" }, [
-          el("button", { type: "button", class: "wb-primary-btn", onClick: onOpenSetup }, ["立即连接 / 选择本地目录"]),
-          el("button", { type: "button", class: "wb-ghost-btn", onClick: downloadTeacherBridgeScript }, ["下载本机桥接脚本 (.py)"]),
+          el("button", { type: "button", class: "wb-primary-btn", onClick: onOpenSetup }, ["数据源接入"]),
+          el("button", { type: "button", class: "wb-ghost-btn", onClick: downloadTeacherBridgeScript }, ["下载桥接 (.py)"]),
           el("button", { type: "button", class: "wb-ghost-btn", onClick: onLoadDemo }, ["载入匿名样例体验"]),
         ]),
       ])
@@ -825,67 +817,40 @@ export function renderWorkbenchView(root, {
     return;
   }
 
-  if (wb.isDemo) {
-    scroll.append(el("div", { class: "ana-notice-bar" }, [
-      el("span", { text: "当前展示匿名演示样例。接入本机桥接或选择本地学生目录后即可切换为你自己的实时工作台。" }),
-      el("button", { type: "button", class: "wb-inline-link", onClick: onOpenSetup }, ["接入我的工作台"]),
-    ]));
-  }
-
   const fbPending = wb.pendingFeedbacks?.length || 0;
   const hwAssignCount = wb.homeworks?.toAssign?.length || 0;
   const hwGradeCount = wb.homeworks?.toGrade?.length || 0;
-  const hwUnsubCount = wb.homeworks?.unsubmitted?.length || 0;
+  const hwPending = hwAssignCount + hwGradeCount;
   const mkAssignCount = wb.mocks?.toAssign?.length || 0;
   const mkGradeCount = wb.mocks?.toGrade?.length || 0;
   const mkReportCount = wb.mocks?.toReport?.length || 0;
   const mkTotalPending = mkAssignCount + mkGradeCount + mkReportCount;
-  const wbReadyCount = (wb.studentMatrix || []).filter(s => s.whiteboardReady).length;
+  const stuCount = wb.studentMatrix?.length || 0;
+  const allPending = fbPending + hwPending + mkTotalPending;
 
-  // 4 KPI Summary Cards
-  const kpiGrid = el("div", { class: "ana-kpi-grid wb-kpi-grid" }, [
-    el("div", { class: "ana-kpi-card" + (fbPending ? " has-pending" : "") }, [
-      el("span", { class: "ana-kpi-lbl", text: "授课反馈" }),
-      el("strong", { class: "ana-kpi-val tabular", text: fbPending ? `待交 ${fbPending} 节` : "暂无待交" }),
-      el("span", { class: "ana-kpi-sub", text: `近期已提交 ${wb.recentFeedbacks?.length || 0} 节` }),
-    ]),
-    el("div", { class: "ana-kpi-card" + (hwAssignCount + hwGradeCount ? " has-pending" : "") }, [
-      el("span", { class: "ana-kpi-lbl", text: "课后作业" }),
-      el("strong", { class: "ana-kpi-val tabular", text: `待批 ${hwGradeCount} · 待发 ${hwAssignCount}` }),
-      el("span", { class: "ana-kpi-sub", text: `学生未提交跟进 ${hwUnsubCount} 项` }),
-    ]),
-    el("div", { class: "ana-kpi-card" + (mkTotalPending ? " has-pending" : "") }, [
-      el("span", { class: "ana-kpi-lbl", text: "模考与报告" }),
-      el("strong", { class: "ana-kpi-val tabular", text: mkTotalPending ? `待办 ${mkTotalPending} 项` : "暂无待办" }),
-      el("span", { class: "ana-kpi-sub", text: `待发 ${mkAssignCount} · 待批 ${mkGradeCount} · 待写报告 ${mkReportCount}` }),
-    ]),
-    el("div", { class: "ana-kpi-card" }, [
-      el("span", { class: "ana-kpi-lbl", text: "在读学生与板书" }),
-      el("strong", { class: "ana-kpi-val tabular", text: `${wb.studentMatrix?.length || 0} 人` }),
-      el("span", { class: "ana-kpi-sub", text: `今日板书已就绪 ${wbReadyCount} 人` }),
-    ]),
-  ]);
-  scroll.append(kpiGrid);
-
-  // Category Filter Tabs
+  // Stage 2: Compact 4-item keyword metric filter strip (+ All toggle)
   const sectionTab = ui.sectionTab || "all";
-  const sectionDefs = [
-    ["all", `全部待办 (${fbPending + hwAssignCount + hwGradeCount + mkTotalPending})`],
-    ["feedback", `授课反馈 (${fbPending})`],
-    ["homework", `作业 (${hwAssignCount + hwGradeCount})`],
-    ["mock", `模考与报告 (${mkTotalPending})`],
-    ["students", `按学生全景 (${wb.studentMatrix?.length || 0})`],
+  const metricItems = [
+    { id: "all", label: "全部", count: allPending, pending: allPending > 0 },
+    { id: "feedback", label: "反馈", count: fbPending, pending: fbPending > 0 },
+    { id: "homework", label: "作业", count: hwPending, pending: hwPending > 0 },
+    { id: "mock", label: "模考", count: mkTotalPending, pending: mkTotalPending > 0 },
+    { id: "students", label: "学生", count: stuCount, pending: false },
   ];
+
   scroll.append(
-    el("div", { class: "ana-tabs wb-section-tabs", role: "tablist", "aria-label": "工作台任务分类" },
-      sectionDefs.map(([id, text]) => el("button", {
+    el("div", { class: "wb-metric-strip", role: "tablist", "aria-label": "任务筛选" },
+      metricItems.map(item => el("button", {
         type: "button",
         role: "tab",
-        class: "ana-tab" + (sectionTab === id ? " is-active" : ""),
-        "aria-selected": String(sectionTab === id),
-        onClick: () => onUpdateState({ sectionTab: id }),
-        text,
-      }))
+        class: "wb-metric-btn" + (sectionTab === item.id ? " is-active" : "") + (item.pending ? " has-pending" : ""),
+        "aria-selected": String(sectionTab === item.id),
+        "data-wb-filter": item.id,
+        onClick: () => onUpdateState({ sectionTab: item.id }),
+      }, [
+        el("span", { class: "wb-metric-lbl", text: item.label }),
+        el("strong", { class: "wb-metric-num tabular", text: String(item.count) }),
+      ]))
     )
   );
 
@@ -905,126 +870,161 @@ export function renderWorkbenchView(root, {
         checked: checked ? "checked" : null,
         "aria-label": `勾选 ${title}`,
         onChange: () => toggleTaskKey(key),
-      }) : null,
-      el("span", { class: `ana-badge ${badgeTone}`, text: badgeText }),
+      }) : el("span", { class: "wb-check-spacer", "aria-hidden": "true" }),
       el("div", { class: "wb-task-main" }, [
         el("strong", { text: title }),
-        meta ? el("span", { class: "wb-task-meta", text: meta }) : null,
+        meta ? el("span", { class: "wb-task-meta tabular", text: meta }) : null,
       ]),
-      extra ? el("span", { class: "wb-task-extra", text: extra }) : null,
-      studentName && onOpenStudentAnalytics ? el("button", {
-        type: "button",
-        class: "wb-row-link",
-        onClick: () => onOpenStudentAnalytics(studentName),
-        text: "学情",
-      }) : null,
+      el("div", { class: "wb-task-tags" }, [
+        extra ? el("span", { class: "wb-kw-chip is-wb", text: extra }) : null,
+        el("span", { class: `ana-badge ${badgeTone}`, text: badgeText }),
+        studentName && onOpenStudentAnalytics ? el("button", {
+          type: "button",
+          class: "wb-row-link",
+          onClick: () => onOpenStudentAnalytics(studentName),
+          text: "学情",
+        }) : null,
+      ]),
     ]);
   };
+
+  // Stage 3: Clean task list or per-student matrix
+  const groups = [];
 
   if (sectionTab === "all" || sectionTab === "feedback") {
     const rows = [
       ...(wb.pendingFeedbacks || []).map(f => renderTaskRow({
         key: f.key,
-        badgeText: "待交反馈",
+        badgeText: "待交",
         badgeTone: "is-warn",
         title: `${f.student} · ${f.course || "课程"}`,
-        meta: [f.date, f.time, f.classType].filter(Boolean).join(" · "),
-        extra: f.hasWhiteboard ? "板书已就绪" : "",
+        meta: [f.date?.slice(5), f.time].filter(Boolean).join(" "),
+        extra: f.hasWhiteboard ? "板书✓" : "",
         studentName: f.student.split("、")[0],
       })),
       ...(sectionTab === "feedback" ? (wb.recentFeedbacks || []).slice(0, 8).map(f => renderTaskRow({
         key: f.key,
-        badgeText: "已提交",
+        badgeText: "已交",
         badgeTone: "is-good",
         title: `${f.student} · ${f.course || "课程"}`,
-        meta: [f.date, f.time, f.classType].filter(Boolean).join(" · "),
+        meta: [f.date?.slice(5), f.time].filter(Boolean).join(" "),
         selectable: false,
         studentName: f.student.split("、")[0],
       })) : []),
     ];
-    scroll.append(el("section", { class: "ana-card wb-list-card" }, [
-      el("h2", { text: "授课反馈" }),
-      rows.length ? el("div", { class: "wb-task-list" }, rows)
-        : el("p", { class: "wb-empty-line", text: "当前无待提交的授课反馈" }),
-    ]));
+    if (rows.length || sectionTab === "feedback") {
+      groups.push(el("section", { class: "wb-group" }, [
+        el("div", { class: "wb-group-head" }, [
+          el("span", { text: "反馈" }),
+          el("small", { class: "tabular", text: `${fbPending}` }),
+        ]),
+        rows.length ? el("div", { class: "wb-task-list" }, rows)
+          : el("p", { class: "wb-empty-line", text: "暂无待交反馈" }),
+      ]));
+    }
   }
 
   if (sectionTab === "all" || sectionTab === "homework") {
     const rows = [
       ...(wb.homeworks?.toGrade || []).map(h => renderTaskRow({
         key: h.key,
-        badgeText: "待批作业",
+        badgeText: "待批",
         badgeTone: "is-warn",
         title: `${h.student} · ${h.name}`,
-        meta: `${h.date} · ${h.classType}`,
+        meta: h.date?.slice(5) || "",
         studentName: h.student.split("、")[0],
       })),
       ...(wb.homeworks?.toAssign || []).map(h => renderTaskRow({
         key: h.key,
-        badgeText: "今日待发",
+        badgeText: "待发",
         badgeTone: "is-mid",
         title: `${h.student} · ${h.course}`,
-        meta: [h.date, h.time, h.classType].filter(Boolean).join(" · "),
-        extra: h.hasWhiteboard ? "板书已就绪" : "待放板书",
+        meta: [h.date?.slice(5), h.time].filter(Boolean).join(" "),
+        extra: h.hasWhiteboard ? "板书✓" : "",
         studentName: h.student.split("、")[0],
       })),
       ...(sectionTab === "homework" ? (wb.homeworks?.unsubmitted || []).map(h => renderTaskRow({
         key: h.key,
-        badgeText: "学生未交",
+        badgeText: "未交",
         badgeTone: "is-muted",
         title: `${h.student} · ${h.name}`,
-        meta: `${h.date} · ${h.classType}`,
+        meta: h.date?.slice(5) || "",
         selectable: false,
         studentName: h.student.split("、")[0],
       })) : []),
     ];
-    scroll.append(el("section", { class: "ana-card wb-list-card" }, [
-      el("h2", { text: "课后作业（布置 · 批改 · 交卷跟进）" }),
-      rows.length ? el("div", { class: "wb-task-list" }, rows)
-        : el("p", { class: "wb-empty-line", text: "当前无待布置或待批改作业" }),
-    ]));
+    if (rows.length || sectionTab === "homework") {
+      groups.push(el("section", { class: "wb-group" }, [
+        el("div", { class: "wb-group-head" }, [
+          el("span", { text: "作业" }),
+          el("small", { class: "tabular", text: `${hwPending}` }),
+        ]),
+        rows.length ? el("div", { class: "wb-task-list" }, rows)
+          : el("p", { class: "wb-empty-line", text: "暂无待办作业" }),
+      ]));
+    }
   }
 
   if (sectionTab === "all" || sectionTab === "mock") {
     const rows = [
       ...(wb.mocks?.toAssign || []).map(m => renderTaskRow({
         key: m.key,
-        badgeText: "待发模考",
+        badgeText: "待发",
         badgeTone: "is-warn",
         title: `${m.student} · ${m.className}`,
-        meta: `截止：${m.due}`,
+        meta: m.due ? `截止 ${m.due.slice(5)}` : "",
         studentName: m.student,
       })),
       ...(wb.mocks?.toGrade || []).map(m => renderTaskRow({
         key: m.key,
-        badgeText: "待批模考",
+        badgeText: "待批",
         badgeTone: "is-warn",
         title: `${m.student} · ${m.name}`,
-        meta: [m.date, m.examHour ? `${m.examHour} 分钟` : ""].filter(Boolean).join(" · "),
+        meta: m.date?.slice(5) || "",
         studentName: m.student,
       })),
       ...(wb.mocks?.toReport || []).map(m => renderTaskRow({
         key: m.key,
-        badgeText: "待写报告",
+        badgeText: "待填",
         badgeTone: "is-mid",
         title: `${m.student} · ${m.name}`,
-        meta: m.date,
-        extra: m.scoreText || "",
+        meta: [m.date?.slice(5), m.scoreText].filter(Boolean).join(" · "),
         studentName: m.student,
       })),
     ];
-    scroll.append(el("section", { class: "ana-card wb-list-card" }, [
-      el("h2", { text: "阶段模考与模考报告" }),
-      rows.length ? el("div", { class: "wb-task-list" }, rows)
-        : el("p", { class: "wb-empty-line", text: "当前无待处理的模考与报告任务" }),
+    if (rows.length || sectionTab === "mock") {
+      groups.push(el("section", { class: "wb-group" }, [
+        el("div", { class: "wb-group-head" }, [
+          el("span", { text: "模考" }),
+          el("small", { class: "tabular", text: `${mkTotalPending}` }),
+        ]),
+        rows.length ? el("div", { class: "wb-task-list" }, rows)
+          : el("p", { class: "wb-empty-line", text: "暂无待办模考" }),
+      ]));
+    }
+  }
+
+  if (sectionTab === "all" && !groups.length) {
+    groups.push(el("div", { class: "wb-all-clear" }, [
+      el("span", { text: "当前无待办事项" }),
+      el("button", {
+        type: "button",
+        class: "wb-inline-link",
+        onClick: () => onUpdateState({ sectionTab: "students" }),
+        text: `查看 ${stuCount} 位学生状态 →`,
+      }),
     ]));
   }
 
-  if (sectionTab === "all" || sectionTab === "students") {
+  if (groups.length) {
+    scroll.append(el("div", { class: "wb-list-panel" }, groups));
+  }
+
+  if (sectionTab === "students") {
     const table = el("table", { class: "ana-table tabular" }, [
       el("thead", {}, [
         el("tr", {}, [
-          "在读学生", "班型 / 体系", "板书状态", "待交反馈", "作业(待发/待批/未交)", "模考待办", "提交率", "近期正确率", "最近上课",
+          "学生", "体系", "板书", "反馈", "作业(发/批/未)", "模考", "提交率", "正确率", "最近上课",
         ].map((h, idx) => el("th", { class: idx <= 1 ? "is-left" : "", text: h }))),
       ]),
       el("tbody", {}, (wb.studentMatrix || []).map(s => el("tr", {
@@ -1035,19 +1035,19 @@ export function renderWorkbenchView(root, {
         el("td", { class: "is-left ana-cell-muted", text: `${s.classType} · ${s.system}` }),
         el("td", {}, [
           s.whiteboardReady
-            ? el("span", { class: "ana-badge is-good", text: "今日就绪" })
-            : el("span", { class: "ana-badge is-muted", text: "—" }),
+            ? el("span", { class: "ana-badge is-good", text: "就绪" })
+            : el("span", { class: "ana-cell-muted", text: "—" }),
         ]),
         el("td", {}, [
           s.pendingFb
-            ? el("span", { class: "ana-badge is-warn", text: `${s.pendingFb} 节` })
-            : el("span", { class: "ana-badge is-good", text: "已清" }),
+            ? el("span", { class: "ana-badge is-warn", text: `${s.pendingFb}` })
+            : el("span", { class: "ana-badge is-good", text: "清" }),
         ]),
-        el("td", { text: `${s.pendingHwAssign} / ${s.pendingHwGrade} / ${s.unsubmittedHw}` }),
+        el("td", { text: `${s.pendingHwAssign}/${s.pendingHwGrade}/${s.unsubmittedHw}` }),
         el("td", {}, [
           s.pendingMock
-            ? el("span", { class: "ana-badge is-mid", text: `${s.pendingMock} 项` })
-            : el("span", { text: "0" }),
+            ? el("span", { class: "ana-badge is-mid", text: `${s.pendingMock}` })
+            : el("span", { class: "ana-cell-muted", text: "0" }),
         ]),
         el("td", {}, [
           s.subRate !== null && s.subRate !== undefined
@@ -1059,11 +1059,10 @@ export function renderWorkbenchView(root, {
             ? el("span", { class: `ana-badge ${s.recentAcc >= 80 ? "is-good" : s.recentAcc >= 60 ? "is-mid" : "is-warn"}`, text: `${s.recentAcc}%` })
             : el("span", { class: "ana-cell-muted", text: "—" }),
         ]),
-        el("td", { class: "ana-cell-muted", text: s.lastLesson || "—" }),
+        el("td", { class: "ana-cell-muted", text: s.lastLesson ? s.lastLesson.slice(5) : "—" }),
       ]))),
     ]);
-    scroll.append(el("section", { class: "ana-card ana-table-card" }, [
-      el("h2", { class: "wb-matrix-title", text: "按学生工作台全景（点击任意学生查看长期学情曲线）" }),
+    scroll.append(el("section", { class: "wb-list-panel wb-student-panel" }, [
       el("div", { class: "ana-table-wrap" }, [table]),
     ]));
   }
@@ -1160,13 +1159,13 @@ export function openTeacherSetupDialog({
 
   const cmdText = "python3 ~/Downloads/suyue_teacher_bridge.py --student-root ~/Desktop/Student";
 
-  const dialog = el("dialog", { class: "search-dialog wb-setup-dialog", "aria-label": "工作台与学情数据源接入" }, [
-    el("div", { class: "search-head" }, [
-      el("h2", { text: guestMode ? "其他教师接入自己的工作台与学情" : "工作台与本地学情数据源" }),
+  const dialog = el("dialog", { class: "wb-setup-dialog", "aria-label": "工作台与学情数据源接入" }, [
+    el("div", { class: "dialog-head" }, [
+      el("h2", { text: guestMode ? "接入教师工作台与学情" : "数据源与接入" }),
       el("button", {
-        type: "button", class: "icon-close-btn", "aria-label": "关闭面板",
+        type: "button", class: "dialog-close-btn", "aria-label": "关闭面板",
         onClick: () => dialog.close(),
-      }, [icon("close", 18)]),
+      }, [icon("close", 17)]),
     ]),
     el("div", { class: "wb-setup-body" }, [
       el("div", { class: "wb-diag-box" }, [

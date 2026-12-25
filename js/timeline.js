@@ -1,10 +1,10 @@
-/* suyue-shell-v2.5.0 */
+/* suyue-shell-v2.6.0 */
 const weekdays = "一二三四五六日";
 const modes = { offline: "线下", online: "线上" };
 const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 const shortDate = date => `${Number(date.slice(5, 7))}月${Number(date.slice(8))}日`;
 
-export const ZOOM_STEPS = [0.65, 0.8, 1, 1.25, 1.5, 1.8];
+export const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5];
 export const normalizeTimelineMode = mode => (mode === "online" ? "online" : "offline");
 
 export function clampTimelineZoom(value) {
@@ -110,13 +110,73 @@ function bindZoomGestures(viewport, getZoom, setZoom) {
   }, { passive: true });
 }
 
+function prefersReducedMotion() {
+  return typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+}
+
+// High-damping spring animation (m=1, k=420, c=34, overshoot <= 2px) for mobile day drawer
+function animateDrawerSpring(sheetEl, fromY, toY, onDone) {
+  if (prefersReducedMotion()) {
+    sheetEl.style.transform = `translate3d(0, ${toY}px, 0)`;
+    onDone?.();
+    return () => {};
+  }
+  const K = 420;
+  const C = 34;
+  const DT = 1 / 240;
+  let x = fromY;
+  let v = 0;
+  let lastTs = performance.now();
+  let elapsedMs = 0;
+  let acc = 0;
+  let rafId = null;
+  let cancelled = false;
+
+  const step = (ts) => {
+    if (cancelled) return;
+    const elapsed = Math.max(0, ts - lastTs);
+    lastTs = ts;
+    elapsedMs += elapsed;
+    acc += Math.min(32, elapsed) / 1000;
+    while (acc >= DT) {
+      v += (-K * (x - toY) - C * v) * DT;
+      x += v * DT;
+      if (toY < fromY) {
+        const floorY = toY - 2;
+        if (x < floorY) { x = floorY; if (v < 0) v = 0; }
+      } else if (toY > fromY) {
+        const ceilY = toY + 2;
+        if (x > ceilY) { x = ceilY; if (v > 0) v = 0; }
+      }
+      acc -= DT;
+    }
+    const settled = (Math.abs(x - toY) < 0.5 && Math.abs(v) < 8) || elapsedMs >= 385;
+    if (settled) {
+      sheetEl.style.transform = `translate3d(0, ${toY}px, 0)`;
+      onDone?.();
+      return;
+    }
+    sheetEl.style.transform = `translate3d(0, ${x.toFixed(2)}px, 0)`;
+    rafId = requestAnimationFrame(step);
+  };
+  sheetEl.style.transform = `translate3d(0, ${fromY}px, 0)`;
+  rafId = requestAnimationFrame(step);
+  return () => {
+    cancelled = true;
+    if (rafId !== null) cancelAnimationFrame(rafId);
+  };
+}
+
 export function renderTimeline(root, {
-  el, icon, selected, now, mode, zoom = 1, setZoom, days, first, last, lessonsFor, namesFor, labelsFor,
-  navigate, step, openLesson, download, filter, clearFilter,
+  el, icon, selected, now, mode, zoom = 1, setZoom, days, first, last, lessonsFor, namesFor,
+  hoursRingFor, isDesktop = true, dayFocusLessonUid = null, onSelectDayLesson,
+  renderDayInspector, navigate, step, openLesson, download, filter, clearFilter,
 }) {
   const safeZoom = clampTimelineZoom(zoom);
   const isMonth = mode === "month";
   const isWeek = mode === "week";
+  const isDay = mode === "day";
   const ym = selected.slice(0, 7);
   const enabled = day => day >= first && day <= last;
   const columns = days.map(day => ({
@@ -142,9 +202,11 @@ export function renderTimeline(root, {
       { disabled: isMonth ? ym >= last.slice(0, 7) : days.at(-1) >= last }),
   ]);
   const zoomControls = el("div", { class: "time-zoom", role: "group", "aria-label": "缩放课表视图" }, [
+    button("time-zoom-quick", "缩放到 50% 紧凑视图", () => setZoom?.(safeZoom === 0.5 ? 1 : 0.5), ["50%"],
+      { "aria-pressed": String(safeZoom === 0.5), title: "一键切换 50% / 100%" }),
     button("time-zoom-btn time-zoom-out", "缩小课表视图", () => setZoom?.(stepTimelineZoom(safeZoom, -1)), ["−"],
       { disabled: safeZoom <= ZOOM_STEPS[0] }),
-    button("time-zoom-reset", "重置课表缩放", () => setZoom?.(1), [`${Math.round(safeZoom * 100)}%`],
+    button("time-zoom-reset", "重置课表缩放至 100%", () => setZoom?.(1), [`${Math.round(safeZoom * 100)}%`],
       { "data-zoom": String(safeZoom), "aria-pressed": String(safeZoom !== 1) }),
     button("time-zoom-btn time-zoom-in", "放大课表视图", () => setZoom?.(stepTimelineZoom(safeZoom, 1)), ["+"],
       { disabled: safeZoom >= ZOOM_STEPS.at(-1) }),
@@ -162,7 +224,23 @@ export function renderTimeline(root, {
   ]);
   const viewport = el("div", { class: "time-scroll", "data-zoom": String(safeZoom) });
   bindZoomGestures(viewport, () => safeZoom, setZoom);
-  root.replaceChildren(header, viewport);
+
+  // Desktop Day View Split Container or standard single viewport
+  let inspectorEl = null;
+  let mobileDrawerHost = null;
+  let cancelDrawerSpring = null;
+
+  if (isDay && isDesktop && renderDayInspector) {
+    inspectorEl = el("aside", { class: "time-day-inspector", "aria-label": "学生课时进度与学情" });
+    const dayStage = el("div", { class: "time-day-stage" }, [viewport]);
+    const split = el("div", { class: "time-day-split" }, [dayStage, inspectorEl]);
+    root.replaceChildren(header, split);
+  } else if (isDay && !isDesktop && renderDayInspector) {
+    mobileDrawerHost = el("div", { class: "day-drawer-overlay", hidden: true });
+    root.replaceChildren(header, viewport, mobileDrawerHost);
+  } else {
+    root.replaceChildren(header, viewport);
+  }
 
   const dateAttrs = day => ({
     "data-day": day, disabled: !enabled(day),
@@ -180,14 +258,14 @@ export function renderTimeline(root, {
     const mSpan = Math.max(60, mEnd - mStart);
     const noonPct = Math.min(95, Math.max(5, (720 - mStart) / mSpan * 100));
     const evePct = Math.min(95, Math.max(5, (1080 - mStart) / mSpan * 100));
-    const desktopRowH = Math.round(164 * safeZoom);
-    const mobileRowH = Math.round(106 * safeZoom);
-    const zoomTier = safeZoom >= 1.25 ? "detailed" : safeZoom <= 0.8 ? "compact" : "normal";
+    const desktopRowH = Math.round(164 * Math.max(0.65, safeZoom));
+    const mobileRowH = Math.round(106 * Math.max(0.65, safeZoom));
+    const zoomTier = safeZoom >= 1.25 ? "detailed" : safeZoom <= 0.75 ? "compact" : "normal";
 
     const grid = el("div", {
       class: `time-month is-zoom-${zoomTier}`,
       "data-zoom": String(safeZoom),
-      style: `--weeks:${days.length / 7};--month-scale:${safeZoom};--month-row:${desktopRowH}px;--month-row-sm:${mobileRowH}px;--noon:${noonPct.toFixed(1)}%;--eve:${evePct.toFixed(1)}%`,
+      style: `--weeks:${days.length / 7};--month-scale:${Math.max(0.75, safeZoom)};--month-row:${desktopRowH}px;--month-row-sm:${mobileRowH}px;--noon:${noonPct.toFixed(1)}%;--eve:${evePct.toFixed(1)}%`,
     }, [...weekdays].map(w => el("span", { text: "周" + w })));
 
     columns.forEach(({ day, lessons }, idx) => {
@@ -234,18 +312,22 @@ export function renderTimeline(root, {
     return;
   }
 
+  // Week & Day Views
   const events = columns.map(col => layoutLessons(col.lessons));
   const all = events.flat();
   const start = Math.floor(Math.min(480, ...all.map(e => e.start)) / 60) * 60;
   const end = Math.ceil(Math.max(1320, ...all.map(e => e.end)) / 60) * 60;
   const span = end - start;
-  const hourHeight = Math.round((isWeek ? 74 : 88) * safeZoom);
-  const colMin = Math.round(106 * (safeZoom > 1 ? 1 + (safeZoom - 1) * 0.45 : 1));
+  const hourHeight = isWeek
+    ? Math.max(40, Math.round(76 * safeZoom))
+    : Math.max(46, Math.round(92 * safeZoom));
+  const colMin = Math.round(108 * (safeZoom > 1 ? 1 + (safeZoom - 1) * 0.45 : safeZoom <= 0.6 ? 0.92 : 1));
   const lanes = events.map(column => Math.max(1, ...column.map(e => e.columns)));
   const units = lanes.reduce((a, b) => a + b);
   const tracks = lanes.map(n => n + "fr").join(" ");
+  const zoomClass = safeZoom <= 0.6 ? " is-zoom-50" : safeZoom <= 0.8 ? " is-zoom-75" : "";
   const grid = el("div", {
-    class: "time-grid " + (isWeek ? "is-week" : "is-day"),
+    class: `time-grid ${isWeek ? "is-week" : "is-day"}${zoomClass}`,
     "data-zoom": String(safeZoom),
     style: `--units:${units};--tracks:${tracks};--hour:${hourHeight}px;--hours:${span / 60};--col-min:${colMin}px`,
   });
@@ -255,6 +337,104 @@ export function renderTimeline(root, {
     axis.append(el("span", { text: String(m / 60).padStart(2, "0") + ":00" }));
   }
   const body = el("div", { class: "time-body" }, [axis]);
+
+  // Day view active lesson management (preserves scroll on left when clicking cards!)
+  const dayLessonsList = isDay ? columns[0]?.lessons || [] : [];
+  let activeDayUid = dayFocusLessonUid;
+  if (isDay && !dayLessonsList.some(l => l.lessonUid === activeDayUid)) {
+    activeDayUid = dayLessonsList[0]?.lessonUid || null;
+  }
+
+  const updateInspectorInPlace = (lesson) => {
+    if (!inspectorEl || !renderDayInspector) return;
+    activeDayUid = lesson?.lessonUid || null;
+    grid.querySelectorAll(".time-event").forEach((node) => {
+      const match = node.dataset.lessonUid === activeDayUid;
+      node.classList.toggle("is-day-selected", match);
+      node.setAttribute("aria-current", match ? "true" : "false");
+    });
+    renderDayInspector(inspectorEl, lesson, { isMobileDrawer: false });
+  };
+
+  const openMobileDayDrawer = (lesson) => {
+    if (!mobileDrawerHost || !renderDayInspector || !lesson) return;
+    if (cancelDrawerSpring) { cancelDrawerSpring(); cancelDrawerSpring = null; }
+    mobileDrawerHost.hidden = false;
+    mobileDrawerHost.replaceChildren();
+
+    const backdrop = el("div", { class: "day-drawer-backdrop" });
+    const drawer = el("section", {
+      class: "day-mobile-drawer",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": "学生课时进度与学情",
+    });
+
+    const closeDrawer = () => {
+      if (cancelDrawerSpring) { cancelDrawerSpring(); cancelDrawerSpring = null; }
+      const h = drawer.offsetHeight || 420;
+      backdrop.classList.remove("is-open");
+      cancelDrawerSpring = animateDrawerSpring(drawer, 0, h + 24, () => {
+        mobileDrawerHost.hidden = true;
+        mobileDrawerHost.replaceChildren();
+      });
+    };
+
+    const handleBar = el("div", { class: "day-drawer-handle-row" }, [
+      el("span", { class: "day-drawer-spacer", "aria-hidden": "true" }),
+      el("button", {
+        type: "button",
+        class: "day-drawer-grabber",
+        "aria-label": "关闭抽屉",
+        onClick: closeDrawer,
+      }, [el("span", { class: "sheet-grabber-bar", "aria-hidden": "true" })]),
+      el("button", {
+        type: "button",
+        class: "day-drawer-close",
+        "aria-label": "关闭",
+        onClick: closeDrawer,
+      }, [icon("close", 15)]),
+    ]);
+
+    // Touch drag-to-dismiss on handle
+    let dragStartY = 0;
+    let dragDelta = 0;
+    let dragging = false;
+    handleBar.addEventListener("pointerdown", (ev) => {
+      if (cancelDrawerSpring) { cancelDrawerSpring(); cancelDrawerSpring = null; }
+      dragging = true;
+      dragStartY = ev.clientY;
+      dragDelta = 0;
+      handleBar.setPointerCapture?.(ev.pointerId);
+    });
+    handleBar.addEventListener("pointermove", (ev) => {
+      if (!dragging) return;
+      dragDelta = Math.max(0, ev.clientY - dragStartY);
+      drawer.style.transform = `translate3d(0, ${dragDelta}px, 0)`;
+    });
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      if (dragDelta > 64) closeDrawer();
+      else cancelDrawerSpring = animateDrawerSpring(drawer, dragDelta, 0);
+    };
+    handleBar.addEventListener("pointerup", endDrag);
+    handleBar.addEventListener("pointercancel", endDrag);
+
+    const drawerBody = el("div", { class: "day-drawer-body" });
+    renderDayInspector(drawerBody, lesson, { isMobileDrawer: true, onClose: closeDrawer });
+
+    backdrop.addEventListener("click", closeDrawer);
+    drawer.append(handleBar, drawerBody);
+    mobileDrawerHost.append(backdrop, drawer);
+
+    requestAnimationFrame(() => {
+      backdrop.classList.add("is-open");
+      const h = drawer.offsetHeight || 420;
+      cancelDrawerSpring = animateDrawerSpring(drawer, h + 24, 0);
+    });
+  };
+
   columns.forEach(({ day, lessons }, index) => {
     const active = day === selected;
     heads.append(button("time-heading", dateLabel(day, lessons), openDay(day), [
@@ -268,23 +448,75 @@ export function renderTimeline(root, {
     if (!isWeek && !lessons.length) col.append(el("span", { class: "time-empty", text: "当天无课" }));
     for (const { lesson: l, start: from, end: to, lane, columns: n } of events[index]) {
       const vMode = normalizeTimelineMode(l.mode);
-      const time = `${l.startTime}–${l.endTime}`;
-      const place = [l.roomId, modes[vMode]].filter(Boolean).join(" · ");
+      const isOnline = vMode === "online";
+      const timeFull = `${l.startTime}–${l.endTime}`;
+      const placeCode = l.roomId || "线上";
       const names = namesFor(l) || l.displayName;
-      const labels = labelsFor(l);
-      const info = [time, place, names, l.courseShort, labels].filter(Boolean).join("  ");
+      const info = [timeFull, placeCode, modes[vMode], names, l.courseShort].filter(Boolean).join(" · ");
       const pixels = (to - from) * hourHeight / 60;
-      const size = pixels < 65 ? " is-brief" : pixels < 100 ? " is-short" : l.isGroup ? " is-group" : "";
-      col.append(button(`time-event is-${vMode}${size}`, info, () => openLesson(l), [
-        el("strong", { text: time }),
-        el("span", { class: "time-room", text: pixels < 65 ? l.roomId || "线上" : place }),
-        el("span", { class: "time-names", text: names }),
-        labels ? el("span", { class: "time-label", text: labels }) : null,
-        el("span", { class: "time-course", text: l.courseShort }),
-      ], {
-        "data-lesson-uid": l.lessonUid, title: info,
-        style: `top:${(from - start) / span * 100}%;height:${(to - from) / span * 100}%;left:${lane / n * 100}%;width:${100 / n}%`,
-      }));
+      const isUltra = pixels < 36;
+      const isCompact = !isUltra && pixels < 56;
+      const isShort = !isUltra && !isCompact && pixels < 82;
+      const size = isUltra ? " is-ultra" : isCompact ? " is-compact" : isShort ? " is-short" : l.isGroup ? " is-group" : "";
+      const isSelectedDayCard = isDay && isDesktop && l.lessonUid === activeDayUid;
+
+      const ringSize = isUltra || isCompact || safeZoom <= 0.6 ? 14 : isDay ? 17 : 15;
+      const ringNode = hoursRingFor ? hoursRingFor(l, { size: ringSize }) : null;
+
+      const placeBadge = el("span", { class: `te-place is-${vMode}` }, [
+        isOnline ? icon("online", isUltra || isCompact ? 10 : 11) : null,
+        el("span", { text: placeCode }),
+      ]);
+
+      const timeText = (isUltra || isCompact || (isWeek && safeZoom <= 0.6)) ? l.startTime : timeFull;
+
+      const cardChildren = isUltra
+        ? [
+            el("div", { class: "te-ultra-row" }, [
+              el("strong", { class: "te-time tabular", text: l.startTime }),
+              placeBadge,
+              el("span", { class: "time-names", text: names }),
+              ringNode,
+            ]),
+          ]
+        : [
+            el("div", { class: "te-head" }, [
+              el("div", { class: "te-head-left" }, [
+                el("strong", { class: "te-time tabular", text: timeText }),
+                placeBadge,
+              ]),
+              ringNode ? el("div", { class: "te-ring-slot" }, [ringNode]) : null,
+            ]),
+            el("div", { class: "te-body" }, [
+              el("span", { class: "time-names", text: names }),
+              el("span", { class: "time-course", text: l.courseShort }),
+            ]),
+          ];
+
+      const handleClick = () => {
+        if (isDay && isDesktop && renderDayInspector) {
+          onSelectDayLesson?.(l);
+          updateInspectorInPlace(l);
+        } else if (isDay && !isDesktop && renderDayInspector) {
+          onSelectDayLesson?.(l);
+          openMobileDayDrawer(l);
+        } else {
+          openLesson(l);
+        }
+      };
+
+      col.append(button(
+        `time-event is-${vMode}${size}${isSelectedDayCard ? " is-day-selected" : ""}`,
+        info,
+        handleClick,
+        cardChildren,
+        {
+          "data-lesson-uid": l.lessonUid,
+          "aria-current": isSelectedDayCard ? "true" : null,
+          title: info,
+          style: `top:${(from - start) / span * 100}%;height:${(to - from) / span * 100}%;left:${lane / n * 100}%;width:${100 / n}%`,
+        }
+      ));
     }
     if (day === now.ymd) {
       axis.append(el("b", { class: "time-clock" }));
@@ -297,6 +529,12 @@ export function renderTimeline(root, {
   grid.append(heads, body);
   viewport.append(grid);
   updateTimelineClock(root, now);
+
+  if (isDay && isDesktop && inspectorEl && renderDayInspector) {
+    const initialLesson = dayLessonsList.find(l => l.lessonUid === activeDayUid) || null;
+    renderDayInspector(inspectorEl, initialLesson, { isMobileDrawer: false });
+  }
+
   // On phones keep the selected day in view beside the sticky hour column.
   const focus = heads.querySelector('[aria-pressed="true"]');
   if (focus && grid.offsetWidth > viewport.clientWidth) {
