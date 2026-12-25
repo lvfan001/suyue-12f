@@ -1,4 +1,4 @@
-/* suyue-shell-v3.0.0 */
+/* suyue-shell-v3.0.1 */
 import {
   viewBox,
   shell,
@@ -8,7 +8,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=3.0.0";
+} from "./floorplan-data.js?v=3.0.1";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -20,7 +20,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=3.0.0";
+} from "./crypto.js?v=3.0.1";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -34,7 +34,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=3.0.0";
+} from "./proxy-client.js?v=3.0.1";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -47,16 +47,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=3.0.0";
-import { createPreferences } from "./preferences.js?v=3.0.0";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=3.0.0";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=3.0.0";
+} from "./routing.js?v=3.0.1";
+import { createPreferences } from "./preferences.js?v=3.0.1";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=3.0.1";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=3.0.1";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=3.0.0";
+} from "./analytics.js?v=3.0.1";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -73,7 +73,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=3.0.0";
+} from "./workbench.js?v=3.0.1";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -3804,8 +3804,8 @@ async function loadDetailViaActiveChannel(kind, params) {
   if (isDemo || String(params.feedbackId || params.homeworkUid || params.mockExamUid || params.uid || "").startsWith("demo-")) {
     return getDemoWorkbenchDetail(kind, params.feedbackId || params.homeworkUid || params.mockExamUid || params.uid);
   }
-  const session = state.liveSession || loadProxySession(TEACHER_SESSION_KEY);
-  const proxyUrl = resolveProxyUrl(TEACHER_PROXY_URL_KEY);
+  const session = state.liveSession || loadProxySession(LIVE_SESSION_KEY);
+  const proxyUrl = resolveProxyUrl(PROXY_URL_KEY);
   if (session) {
     if (kind === "feedback") return await fetchFeedbackDetail(session, { feedbackId: params.feedbackId }, { proxyUrl });
     if (kind === "homework") return await fetchHomeworkQuizAnswers(session, { homeworkUid: params.homeworkUid }, { proxyUrl });
