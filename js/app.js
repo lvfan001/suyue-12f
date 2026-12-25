@@ -1,4 +1,4 @@
-/* suyue-shell-v2.8.0 */
+/* suyue-shell-v2.9.0 */
 import {
   viewBox,
   shell,
@@ -8,9 +8,11 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=2.8.0";
+} from "./floorplan-data.js?v=2.9.0";
 import {
   validateEnvelope,
+  computeCtSha256Prefix,
+  matchesSnapshot,
   validateSchedule,
   deriveAesKey,
   decryptSchedule,
@@ -18,7 +20,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=2.8.0";
+} from "./crypto.js?v=2.9.0";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -27,25 +29,29 @@ import {
   saveProxyCache,
   loginWithTeacherAccount,
   fetchLiveTeacherWorkspace,
-} from "./proxy-client.js?v=2.8.0";
+} from "./proxy-client.js?v=2.9.0";
 import {
+  DESK_ROOM_ID,
   getRoomById,
+  isPhysicalRoomId,
+  nodeForRoomId,
   findShortestPath,
   simplifyCollinearPoints,
+  resolveOnlineRoomsBySequence,
   buildDayItinerary,
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=2.8.0";
-import { createPreferences } from "./preferences.js?v=2.8.0";
-import { exportMonthPdf, revokeAllExportUrls } from "./pdf.js?v=2.8.0";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=2.8.0";
+} from "./routing.js?v=2.9.0";
+import { createPreferences } from "./preferences.js?v=2.9.0";
+import { exportMonthPdf, revokeAllExportUrls } from "./pdf.js?v=2.9.0";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=2.9.0";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=2.8.0";
+} from "./analytics.js?v=2.9.0";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -57,10 +63,12 @@ import {
   buildOrcaRunPrompt,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=2.8.0";
+} from "./workbench.js?v=2.9.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
+const VERSION_URL = "./data/version.json";
+const BRIDGE_COOLDOWN_MS = 5 * 60_000;
 const DATA_CACHE = "suyue-12f-data-v1";
 const BJT_OFFSET_MS = 8 * 3600_000;
 const MIN_SCALE = 1;
@@ -123,6 +131,8 @@ const state = {
   localFolderScan: null,
   bridgeConfig: defaultBridgeConfig(),
   bridgeInfo: { reachable: false, authenticated: false, orcaAgents: [] },
+  bridgeCooldownUntil: 0,
+  envelopeSha256: "",
   analyticsUi: { selectedStudent: "__ALL__", classFilter: "ALL", activeTab: "roster", searchText: "" },
   workbenchUi: { preset: "daily_all", sectionTab: "all", selectedKeys: new Set(), teacherNote: "", noteOpen: false, running: false, refreshing: false, lastRunReceipt: "" },
 
@@ -531,6 +541,19 @@ function bindPress(el) {
 }
 
 // ===== Core Schedule & Occupancy Business Logic =====
+
+async function fetchScheduleVersion() {
+  try {
+    const url = `${VERSION_URL}?fresh=${crypto.randomUUID()}`;
+    const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(6000) });
+    if (!res.ok) return null;
+    const obj = await res.json();
+    if (!obj || typeof obj.updated_at !== "string" || typeof obj.sha256 !== "string") return null;
+    return obj;
+  } catch {
+    return null;
+  }
+}
 
 async function fetchEnvelope() {
   const url = `${DATA_URL}?fresh=${crypto.randomUUID()}`;
@@ -1057,6 +1080,7 @@ function createCompactGaugeSvg(ratio) {
 function hasOccupancyData(date = state.selectedDate) {
   return Boolean(
     state.schedule?.classroomOccupancy?.activeRooms?.length &&
+    (state.schedule.classroomOccupancy.coveredDates?.includes(date) ?? true) &&
     state.schedule.windowDays.some((d) => d.date === date)
   );
 }
@@ -1230,8 +1254,40 @@ function getStayPlans(schedule = state.schedule, date = state.selectedDate) {
   return stayPlansByDate.get(date);
 }
 
+function stayPlanLessons(data) {
+  return data?.planLessons || data?.physLessons || [];
+}
+
 function stayPlanKey(data, plan) {
-  return JSON.stringify(data.physLessons.map(({ lesson }, i) => [lesson.lessonUid, plan.seq[i]]));
+  return JSON.stringify(stayPlanLessons(data).map(({ lesson }, i) => [lesson.lessonUid, plan.seq[i]]));
+}
+
+function getEffectiveRoomsMap(stayData, selectedPlan = null) {
+  const list = stayPlanLessons(stayData);
+  if (selectedPlan && Array.isArray(selectedPlan.seq) && selectedPlan.seq.length === list.length) {
+    const map = new Map();
+    list.forEach(({ lesson, isOnline }, i) => {
+      const rid = selectedPlan.seq[i];
+      map.set(lesson.lessonUid, {
+        effectiveRoomId: rid,
+        source: isOnline ? (rid === DESK_ROOM_ID ? "desk" : "recommended") : "scheduled",
+        conflictFrom: null,
+      });
+    });
+    return map;
+  }
+  if (stayData?.effectiveRooms instanceof Map) return stayData.effectiveRooms;
+  return resolveOnlineRoomsBySequence(stayData?.dayLessons || getDayLessons(state.selectedDate, false));
+}
+
+function getEffectivePhysicalRoomForLesson(lessonUid, date = state.selectedDate) {
+  const stayData = getStayPlans(state.schedule, date);
+  const selectedPlan = getSelectedStayPlan(stayData);
+  const effRooms = getEffectiveRoomsMap(stayData, selectedPlan);
+  const entry = effRooms.get(lessonUid);
+  if (entry && isPhysicalRoomId(entry.effectiveRoomId)) return entry.effectiveRoomId;
+  const lesson = state.schedule?.lessons.find((l) => l.lessonUid === lessonUid);
+  return lesson?.roomId && isPhysicalRoomId(lesson.roomId) ? lesson.roomId : null;
 }
 
 function getSelectedStayPlan(data) {
@@ -1252,24 +1308,27 @@ function checkSelectedStayPlan(before, after) {
   if (selected?.date !== before.date) return;
   const reasons = [];
   const roomsByLesson = new Map(JSON.parse(selected.key));
-  const nextLessons = new Map(after.physLessons.map((item) => [item.lesson.lessonUid, item]));
-  before.physLessons.forEach((previous) => {
+  const beforeList = stayPlanLessons(before);
+  const afterList = stayPlanLessons(after);
+  const nextLessons = new Map(afterList.map((item) => [item.lesson.lessonUid, item]));
+  beforeList.forEach((previous) => {
     const uid = previous.lesson.lessonUid;
     const room = roomsByLesson.get(uid);
     const next = nextLessons.get(uid);
     const { seq, lesson } = next || previous;
-    const reason = !next ? "课节已取消、改为线上或移出当日"
+    const roomLabel = room === DESK_ROOM_ID ? "工位" : room;
+    const reason = !next ? "课节已取消或移出当日"
       : !after.ok ? "最新课表缺少闲忙，无法确认可用"
       : after.roomIssue?.(room, next);
-    if (reason) reasons.push(`第 ${seq} 节 ${lesson.startTime}–${lesson.endTime} ${room}：${reason}`);
+    if (reason) reasons.push(`第 ${seq} 节 ${lesson.startTime}–${lesson.endTime} ${roomLabel}：${reason}`);
   });
-  for (const { seq, lesson } of after.physLessons) {
+  for (const { seq, lesson } of afterList) {
     if (!roomsByLesson.has(lesson.lessonUid)) {
-      reasons.push(`第 ${seq} 节 ${lesson.startTime}–${lesson.endTime} ${lesson.roomId}：课表新增或调整了线下课节`);
+      reasons.push(`第 ${seq} 节 ${lesson.startTime}–${lesson.endTime} ${lesson.roomId || "线上"}：课表新增或调整了课节`);
     }
   }
   if (!reasons.length) {
-    const rooms = after.physLessons.map(({ lesson }) => roomsByLesson.get(lesson.lessonUid));
+    const rooms = afterList.map(({ lesson }) => roomsByLesson.get(lesson.lessonUid));
     state.selectedStayPlan = { date: after.date, rooms, key: stayPlanKey(after, { seq: rooms }) };
     return;
   }
@@ -1311,10 +1370,8 @@ async function requestStayNotifications() {
 
 function getRouteItinerary(itinerary, data, plan, priorityUid) {
   if (!plan) return itinerary;
-  const roomsByLesson = new Map(data.physLessons.map(({ lesson }, i) => [lesson.lessonUid, plan.seq[i]]));
-  return buildDayItinerary(itinerary.lessons.map(({ lesson }) =>
-    roomsByLesson.has(lesson.lessonUid) ? { ...lesson, roomId: roomsByLesson.get(lesson.lessonUid) } : lesson
-  ), priorityUid);
+  const effRooms = getEffectiveRoomsMap(data, plan);
+  return buildDayItinerary(itinerary.lessons.map(({ lesson }) => lesson), priorityUid, effRooms);
 }
 
 function getRouteChanges(schedule) {
@@ -1336,15 +1393,17 @@ function getRouteChanges(schedule) {
   });
   for (const { lesson, i } of oldLessons.values()) changes.add(`原第 ${i + 1} 节 ${describe(lesson)} 已移出当日课表`);
 
-  const oldPhysical = new Map(before.physLessons.map((item) => [item.lesson.lessonUid, item]));
-  const newPhysical = new Map(after.physLessons.map((item) => [item.lesson.lessonUid, item]));
+  const oldPlanItems = new Map(stayPlanLessons(before).map((item) => [item.lesson.lessonUid, item]));
+  const newPlanItems = new Map(stayPlanLessons(after).map((item) => [item.lesson.lessonUid, item]));
   for (const data of [before, after]) {
+    const list = stayPlanLessons(data);
     for (const plan of [...data.plans, data.baseline].filter(Boolean)) {
-      data.physLessons.forEach(({ lesson }, i) => {
-        const oldItem = oldPhysical.get(lesson.lessonUid);
-        const item = newPhysical.get(lesson.lessonUid);
+      list.forEach(({ lesson }, i) => {
+        const oldItem = oldPlanItems.get(lesson.lessonUid);
+        const item = newPlanItems.get(lesson.lessonUid);
         if (!oldItem || !item) return;
         const room = plan.seq[i];
+        if (!room || room === DESK_ROOM_ID) return;
         const was = before.roomIssue?.(room, oldItem);
         const now = after.roomIssue?.(room, item);
         if (was === now || (!now && was !== "已被占用")) return;
@@ -1355,7 +1414,7 @@ function getRouteChanges(schedule) {
   }
   const keys = (data) => data.plans.map((p) => stayPlanKey(data, p)).sort().join("\n");
   if (keys(before) !== keys(after)) changes.add("可选教室方案已更新");
-  if (before.ok && !after.ok && before.physLessons.length) changes.add("最新数据缺少教室闲忙");
+  if (before.ok && !after.ok && stayPlanLessons(before).length) changes.add("最新数据缺少教室闲忙");
   checkSelectedStayPlan(before, after);
   return [...changes];
 }
@@ -1478,12 +1537,7 @@ async function manualRefresh() {
   }
 
   void preferences.sync();
-  try {
-    const reg = await navigator.serviceWorker?.getRegistration();
-    reg?.update?.().catch(() => {});
-  } catch {
-    // ignore
-  }
+  void navigator.serviceWorker?.getRegistration().then(reg => reg?.update()).catch(() => {});
   let result = "error";
   const previousNotice = state.stayNotice;
   const previousAlert = state.stayAlert;
@@ -1492,15 +1546,19 @@ async function manualRefresh() {
     // so cancelled/added lessons and 63-room occupancy update immediately without waiting for Pages.
     let usedLiveBridge = false;
     const cfg = state.bridgeConfig;
-    if (desktopLayout.matches && navigator.onLine && cfg?.token && Number.isInteger(cfg.port)) {
+    const bridgeAllowed = desktopLayout.matches && navigator.onLine && cfg?.token && Number.isInteger(cfg.port) &&
+      Date.now() >= state.bridgeCooldownUntil;
+    if (bridgeAllowed) {
       const health = await probeLocalBridge(cfg.port, cfg.token);
       if (state.unlocked && health.reachable && health.mode === "owner") {
-        usedLiveBridge = await probeAndSyncLocalBridge(true);
+        state.bridgeCooldownUntil = 0;
+        usedLiveBridge = await probeAndSyncLocalBridge(true, health);
         if (usedLiveBridge) result = "updated";
+      } else if (!health.reachable) {
+        state.bridgeCooldownUntil = Date.now() + BRIDGE_COOLDOWN_MS;
       }
     }
     if (!usedLiveBridge) {
-      if (desktopLayout.matches && navigator.onLine) void probeAndSyncLocalBridge(false);
       result = await refreshCiphertextInBackground();
     }
   } finally {
@@ -1540,6 +1598,28 @@ function refreshCiphertextInBackground() {
 
 async function checkPublishedSchedule(gen) {
   try {
+    // Fast version check (~120 bytes): skip downloading 471 KB schedule.enc.json when unchanged
+    if (state.envelope) {
+      const ver = await fetchScheduleVersion();
+      if (gen !== state.unlockGeneration || !state.unlocked) return "skipped";
+      if (ver) {
+        if (!state.envelopeSha256 && state.envelope.ct_b64) {
+          state.envelopeSha256 = await computeCtSha256Prefix(state.envelope.ct_b64);
+        }
+        if (gen !== state.unlockGeneration || !state.unlocked) return "skipped";
+        if (matchesSnapshot(ver, state.envelope, state.envelopeSha256)) {
+          if (state.refreshError && state.toastMessage === state.refreshError) {
+            state.toastMessage = null;
+            renderToastBar();
+          }
+          state.refreshError = "";
+          state.usedCacheFallback = false;
+          state.updateAvailable = false;
+          state.isOffline = typeof navigator !== "undefined" ? !navigator.onLine : false;
+          return "unchanged";
+        }
+      }
+    }
     const freshEnv = await fetchEnvelope();
     if (gen !== state.unlockGeneration || !state.unlocked) return "skipped";
     if (state.refreshError && state.toastMessage === state.refreshError) {
@@ -1613,6 +1693,10 @@ async function checkStayRoute() {
   const date = state.selectedDate;
   const notice = state.stayNotice;
   const alert = state.stayAlert;
+  if (state.authMode === "teacher_live") {
+    await refreshLiveTeacherSession();
+    return;
+  }
   const result = await refreshCiphertextInBackground();
   if (!state.unlocked || state.selectedDate !== date) return;
   if (result === "error") showToast(state.refreshError, true, 4200);
@@ -1653,6 +1737,12 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   state.authMode = state.guestMode ? "guest_local" : "owner_offline";
   state.liveSession = null;
   state.envelope = envelope;
+  state.envelopeSha256 = "";
+  if (envelope?.ct_b64) {
+    void computeCtSha256Prefix(envelope.ct_b64).then((h) => {
+      if (state.envelope === envelope) state.envelopeSha256 = h;
+    });
+  }
   state.aesKey = aesKey;
   state.schedule = schedule;
   state.studentsById = new Map(schedule.students.map((s) => [s.id, s]));
@@ -1729,7 +1819,7 @@ function startTimers() {
   stopTimers();
   stayPollTimer = setInterval(() => {
     if (document.visibilityState === "visible" && state.selectedStayPlan?.date === state.selectedDate) {
-      void refreshCiphertextInBackground();
+      void checkStayRoute();
     }
   }, 5 * 60_000);
   // Update schedule clocks and advance live occupancy when its minute changes.
@@ -1829,20 +1919,67 @@ function patchLiveClockNodes(focus, nowMs) {
 
 }
 
+let liveRequestId = 0;
+
+// One generation guard covers first login, restored sessions and overlapping refreshes.
+async function loadTeacherWorkspace(session, options, preserveSelection) {
+  const requestId = ++liveRequestId;
+  const generation = state.unlockGeneration;
+  const current = () => generation === state.unlockGeneration && requestId === liveRequestId;
+  const fast = await fetchLiveTeacherWorkspace(session, {
+    ...options, includeOccupancy: true, progressive: true,
+    existingWorkbench: preserveSelection ? state.workbenchData : null,
+  });
+  void fast.backgroundPromise.then(full => {
+    if (!current()) return;
+    if (state.selectedStayPlan) checkSelectedStayPlan(getStayPlans(), getStayPlans(full.schedule));
+    saveProxyCache(LIVE_CACHE_KEY, session.teacherUid, full);
+    applyLiveTeacherWorkspace(session, full, { preserveSelection: true });
+    showToast("三个月课表与工作台已更新", false, 1600);
+  }).catch(err => {
+    if (!current()) return;
+    if (err?.code === "session_expired") return lockApp(false, "登录会话已过期，请重新登录");
+    showToast("完整课表未同步成功，已保留当前数据，请重试", true, 4200);
+  });
+  if (!current()) return false;
+  // Keep other months and lesson-specific student IDs while the full refresh runs.
+  if (preserveSelection && state.schedule) {
+    const old = state.schedule;
+    const [start, end] = fast.schedule.recentRange;
+    const outside = l => l.date < start || l.date >= end;
+    const previous = new Map(old.lessons.map(l => [l.lessonUid, l]));
+    const recent = fast.schedule.lessons.map(l => {
+      const item = previous.get(l.lessonUid);
+      if (!item || item.classUid !== l.classUid) return l;
+      return { ...item, startMs: l.startMs, endMs: l.endMs, startTime: l.startTime,
+        endTime: l.endTime, date: l.date, mode: l.mode, roomId: l.roomId, rawRoomName: l.rawRoomName };
+    });
+    const ids = new Set(recent.map(l => l.lessonUid));
+    const lessons = old.lessons.filter(l => outside(l) && !ids.has(l.lessonUid)).concat(recent);
+    const used = new Set(lessons.flatMap(l => l.studentIds));
+    const students = new Map([...fast.schedule.students, ...old.students].map(s => [s.id,s]));
+    const merged = { ...old, lessons: lessons.sort((a,b) => a.startMs - b.startMs),
+      students: [...students.values()].filter(s => used.has(s.id)) };
+    const occ = fast.schedule.classroomOccupancy;
+    if (occ && old.classroomOccupancy) {
+      const slots = { ...old.classroomOccupancy.slots };
+      for (const date of occ.coveredDates) slots[date] = occ.slots[date] || {};
+      merged.classroomOccupancy = { ...old.classroomOccupancy, activeRooms: occ.activeRooms, slots };
+    } else if (occ) merged.classroomOccupancy = occ;
+    if (state.selectedStayPlan) checkSelectedStayPlan(getStayPlans(), getStayPlans(merged));
+    applyLiveTeacherWorkspace(session, { schedule: merged, workbench: fast.workbench }, { preserveSelection: true });
+  } else {
+    applyLiveTeacherWorkspace(session, fast, { preserveSelection: false });
+  }
+  showToast("近期课表已更新，正在补齐三个月数据", false, 2400);
+  return true;
+}
+
 async function refreshLiveTeacherSession({ silentToast = false } = {}) {
   if (!state.liveSession || state.authMode !== "teacher_live") return false;
-  const session = state.liveSession;
   const gen = state.unlockGeneration;
   try {
-    const { schedule, workbench } = await fetchLiveTeacherWorkspace(session, {
-      includeOccupancy: true,
-      strict12fRoom: false,
-      proxyUrl: resolveProxyUrl(PROXY_URL_KEY),
-    });
-    if (gen !== state.unlockGeneration || state.authMode !== "teacher_live") return false;
-    saveProxyCache(LIVE_CACHE_KEY, session.teacherUid, { schedule, workbench });
-    applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveSelection: true });
-    return true;
+    return await loadTeacherWorkspace(state.liveSession, { proxyUrl: resolveProxyUrl(PROXY_URL_KEY) }, true);
   } catch (err) {
     if (gen !== state.unlockGeneration) return false;
     if (err?.code === "session_expired") {
@@ -1856,6 +1993,8 @@ async function refreshLiveTeacherSession({ silentToast = false } = {}) {
 
 function applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveSelection = false } = {}) {
   const panelScroll = preserveSelection ? dom.panelStage?.scrollTop : 0;
+  const timeline = preserveSelection && dom.timeline?.querySelector(".time-scroll");
+  const scroll = timeline && [timeline.scrollLeft, timeline.scrollTop];
   state.unlocking = false;
   state.unlocked = true;
   state.authMode = "teacher_live";
@@ -1924,6 +2063,7 @@ function applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveS
     updateUI();
   }
   if (panelScroll && dom.panelStage) dom.panelStage.scrollTop = panelScroll;
+  if (scroll) dom.timeline?.querySelector(".time-scroll")?.scrollTo(...scroll);
 }
 
 async function lockApp(broadcast = true, errorMessage = "") {
@@ -2303,17 +2443,8 @@ function renderUnlockScreen(initialError = "", mode = "teacher") {
           });
           pwdInput.value = "";
           if (gen !== state.unlockGeneration) return;
-          submitBtn.textContent = "正在同步课表、工作台与 12F 教室…";
-          const { schedule, workbench } = await fetchLiveTeacherWorkspace(session, {
-            includeOccupancy: true,
-            strict12fRoom: false,
-            proxyUrl,
-            initialTimetable,
-            win,
-          });
-          if (gen !== state.unlockGeneration) return;
-          saveProxyCache(LIVE_CACHE_KEY, session.teacherUid, { schedule, workbench });
-          applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveSelection: false });
+          submitBtn.textContent = "正在同步当周课表与教室…";
+          await loadTeacherWorkspace(session, { proxyUrl, initialTimetable, win }, false);
         } catch (err) {
           if (gen !== state.unlockGeneration) return;
           errorEl.textContent = err?.message || "登录失败，请检查账号和密码";
@@ -3333,10 +3464,10 @@ function showAnalytics(focusStudent = null) {
 }
 
 let bridgeRequest;
-function probeAndSyncLocalBridge(forceRefresh = false) {
+function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null) {
   const cfg = state.bridgeConfig;
   if (bridgeRequest?.cfg === cfg && (!forceRefresh || bridgeRequest.forceRefresh)) return bridgeRequest.promise;
-  const request = { cfg, forceRefresh };
+  const request = { cfg, forceRefresh, precheckedHealth };
   bridgeRequest = request;
   request.promise = readBridge(request).finally(() => {
     if (bridgeRequest === request) bridgeRequest = null;
@@ -3345,17 +3476,20 @@ function probeAndSyncLocalBridge(forceRefresh = false) {
 }
 
 async function readBridge(request) {
-  const { forceRefresh } = request;
+  const { forceRefresh, precheckedHealth } = request;
   const cfg = state.bridgeConfig || defaultBridgeConfig();
   if (!state.unlocked || !cfg.token || !Number.isInteger(cfg.port) || cfg.port < 1024 || cfg.port > 65535) return false;
+  if (!forceRefresh && !precheckedHealth && Date.now() < state.bridgeCooldownUntil) return false;
   const current = () => state.unlocked && state.bridgeConfig === cfg && bridgeRequest === request;
-  const health = await probeLocalBridge(cfg.port, cfg.token);
+  const health = precheckedHealth || await probeLocalBridge(cfg.port, cfg.token);
   if (!current()) return false;
   if (!health.reachable) {
+    state.bridgeCooldownUntil = Date.now() + BRIDGE_COOLDOWN_MS;
     state.bridgeInfo = { reachable: false, authenticated: false, botName: cfg.botName, orcaAgents: [] };
     if (state.activeStage) updateUI();
     return false;
   }
+  state.bridgeCooldownUntil = 0;
   if ((health.mode === "owner") === state.guestMode) return false;
   const resp = await fetchBridgeState(cfg.port, cfg.token, forceRefresh);
   if (!current()) return false;
@@ -3528,6 +3662,7 @@ function loadDemoDatasets() {
 function openSetupModal() {
   const nowYmd = getBjtParts().ymd;
   const generation = state.unlockGeneration;
+  state.bridgeCooldownUntil = 0;
   openTeacherSetupDialog({
     appRoot,
     el: htmlEl,
@@ -3539,6 +3674,7 @@ function openSetupModal() {
     nowYmd,
     onConnectBridge: async (nextCfg) => {
       if (!state.unlocked || state.unlockGeneration !== generation) return;
+      state.bridgeCooldownUntil = 0;
       if (state.authMode === "owner_offline" && state.schedule.localBridge) {
         nextCfg = { ...state.schedule.localBridge, botName: "白费劲" };
       }
@@ -3971,7 +4107,8 @@ function buildDayStudentInspector(container, lesson, { isMobileDrawer = false, o
       text: "查看完整学情 →",
     }),
   ];
-  if (lesson.roomId) {
+  const inspectorRoom = getEffectivePhysicalRoomForLesson(lesson.lessonUid, lesson.date);
+  if (inspectorRoom) {
     footBtns.push(htmlEl("button", {
       type: "button",
       class: "day-insp-sub-btn",
@@ -3981,7 +4118,7 @@ function buildDayStudentInspector(container, lesson, { isMobileDrawer = false, o
         selectDate(lesson.date);
         openLessonDetail(lesson.lessonUid, { openMapOnMobile: !desktopLayout.matches });
       },
-      text: `定位 ${lesson.roomId}`,
+      text: `定位 ${inspectorRoom}`,
     }));
   }
   container.append(htmlEl("div", { class: "day-insp-foot" }, footBtns));
@@ -4146,16 +4283,25 @@ function openLessonDetail(lessonUid, { openMapOnMobile = false } = {}) {
   state.timelineOpen = false;
   const lesson = state.schedule?.lessons.find((l) => l.lessonUid === lessonUid);
   if (!lesson) return;
+  const effRoom = getEffectivePhysicalRoomForLesson(lessonUid, lesson.date);
   state.subView = "lesson";
   state.selectedLessonUid = lessonUid;
   state.previewRouteUid = lessonUid;
-  state.selectedRoomId = lesson.roomId || null;
+  state.selectedRoomId = effRoom || null;
   state.expandedSignals = new Set();
 
   const dayLessons = getDayLessons(state.selectedDate, true);
-  state.detailGroupUids = lesson.roomId
-    ? dayLessons.filter((l) => l.roomId === lesson.roomId).map((l) => l.lessonUid)
-    : dayLessons.filter((l) => l.mode === "online").map((l) => l.lessonUid);
+  const stayData = getStayPlans();
+  const effMap = getEffectiveRoomsMap(stayData, getSelectedStayPlan(stayData));
+  state.detailGroupUids = effRoom
+    ? dayLessons.filter((l) => {
+      const r = effMap.get(l.lessonUid)?.effectiveRoomId || l.roomId;
+      return r === effRoom;
+    }).map((l) => l.lessonUid)
+    : dayLessons.filter((l) => {
+      const r = effMap.get(l.lessonUid)?.effectiveRoomId || l.roomId;
+      return l.mode === "online" && (!r || r === DESK_ROOM_ID);
+    }).map((l) => l.lessonUid);
 
   if (openMapOnMobile && !desktopLayout.matches) {
     state.mobileMapOpen = true;
@@ -4163,7 +4309,7 @@ function openLessonDetail(lessonUid, { openMapOnMobile = false } = {}) {
   }
 
   updateUI();
-  if (lesson.roomId) focusRoomGentlyOnMap(lesson.roomId);
+  if (effRoom) focusRoomGentlyOnMap(effRoom);
   if (!desktopLayout.matches && state.mobileMapOpen) {
     requestAnimationFrame(() => {
       updateSvgBaseScale();
@@ -4291,7 +4437,10 @@ function updateUI() {
   lastClockBoundaryKey = `${todayYmd}|${state.selectedDate}|${focusInfo.kind}|${focusInfo.lesson?.lessonUid || ""}|${focusInfo.nextLesson?.lessonUid || ""}`;
 
   const priorityUid = state.selectedLessonUid || focusInfo.lesson?.lessonUid || null;
-  const fullItinerary = buildDayItinerary(fullDayLessons, priorityUid);
+  const stayData = getStayPlans();
+  const selectedPlan = getSelectedStayPlan(stayData);
+  const effectiveRooms = getEffectiveRoomsMap(stayData, selectedPlan);
+  const fullItinerary = buildDayItinerary(fullDayLessons, priorityUid, effectiveRooms);
   if (state.filterStudentId) {
     for (const room of fullItinerary.roomSummaries.values()) {
       const matches = room.items.filter((it) => it.lesson.studentIds.includes(state.filterStudentId));
@@ -4579,28 +4728,39 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
   const item = itinerary.byUid.get(lesson.lessonUid);
   const isLive = focusInfo.kind === "current";
   const nextLesson = focusInfo.nextLesson;
+  const nextItem = nextLesson ? itinerary.byUid.get(nextLesson.lessonUid) : null;
   const progress = getLessonProgressRatio(focusInfo, nowMs);
-  const place = lesson.roomId || "线上";
+  const effRoomId = item?.effectivePhysicalRoomId || lesson.roomId || null;
+  const nextEffRoomId = nextItem?.effectivePhysicalRoomId || nextLesson?.roomId || null;
+  const place = lesson.mode === "online"
+    ? (effRoomId ? `${effRoomId} · 线上` : "工位 · 线上")
+    : (effRoomId || "线上");
   const modeLabel = displayModeLabel(lesson.mode);
 
   // Matte graphite Aman off-center glow: subtle deep pine normally, warm terra when approaching switch / tight transfer
   let glow = "pine";
   let nextSub = "";
   if (isLive && nextLesson) {
-    const sameRoom = Boolean(nextLesson.roomId && lesson.roomId && nextLesson.roomId === lesson.roomId);
+    const sameRoom = Boolean(nextEffRoomId && effRoomId && nextEffRoomId === effRoomId);
     const gap = Math.round((nextLesson.startMs - lesson.endMs) / 60_000);
-    if (!sameRoom && nextLesson.roomId && lesson.roomId && gap <= 20) {
+    const nextPlace = nextLesson.mode === "online"
+      ? (nextEffRoomId ? `${nextEffRoomId}·线上` : "工位·线上")
+      : (nextEffRoomId || "线上");
+    if (!sameRoom && nextEffRoomId && effRoomId && gap <= 20) {
       glow = "terra";
-      nextSub = `下节 ${nextLesson.startTime} 换至 ${nextLesson.roomId}（${gap}分）`;
+      nextSub = `下节 ${nextLesson.startTime} 换至 ${nextPlace}（${gap}分）`;
     } else {
-      nextSub = `下节 ${nextLesson.startTime} ${nextLesson.roomId || "线上"}${sameRoom ? " · 同房" : ""}`;
+      nextSub = `下节 ${nextLesson.startTime} ${nextPlace}${sameRoom ? " · 同房" : ""}`;
     }
   } else if (item?.tightTransferFrom) {
     glow = "terra";
     nextSub = `紧转场 ${item.tightTransferFrom.fromRoomId} → ${item.tightTransferFrom.toRoomId}（${item.tightTransferFrom.gapMinutes}分）`;
   } else if (nextLesson) {
-    const sameRoom = Boolean(nextLesson.roomId && lesson.roomId && nextLesson.roomId === lesson.roomId);
-    nextSub = `下节 ${nextLesson.startTime} ${nextLesson.roomId || "线上"}${sameRoom ? " · 同房" : ""}`;
+    const sameRoom = Boolean(nextEffRoomId && effRoomId && nextEffRoomId === effRoomId);
+    const nextPlace = nextLesson.mode === "online"
+      ? (nextEffRoomId ? `${nextEffRoomId}·线上` : "工位·线上")
+      : (nextEffRoomId || "线上");
+    nextSub = `下节 ${nextLesson.startTime} ${nextPlace}${sameRoom ? " · 同房" : ""}`;
   } else {
     nextSub = `${lesson.startTime}–${lesson.endTime} · ${modeLabel}`;
   }
@@ -4621,9 +4781,7 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
     ev.stopPropagation();
     state.selectedLessonUid = lesson.lessonUid;
     state.previewRouteUid = lesson.lessonUid;
-    const stay = getStayPlans();
-    const plan = getSelectedStayPlan(stay);
-    const roomId = plan?.seq[stay.physLessons.findIndex((p) => p.lesson.lessonUid === lesson.lessonUid)] || lesson.roomId;
+    const roomId = getEffectivePhysicalRoomForLesson(lesson.lessonUid);
     state.selectedRoomId = roomId || null;
     if (!desktopLayout.matches) {
       state.mobileMapOpen = true;
@@ -4676,7 +4834,7 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
             htmlEl("span", { class: glow === "terra" ? "hero-lesson-next is-terra tabular" : "hero-lesson-next tabular", text: heroSubtitle }),
             htmlEl("span", { class: "hero-locate-cue" }, [
               createIconSvg("pin", 11),
-              htmlEl("span", { text: lesson.roomId ? "定位" : "详情" }),
+              htmlEl("span", { text: effRoomId ? "定位" : "详情" }),
             ]),
           ]),
         ]),
@@ -4739,11 +4897,11 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
       ]),
       htmlEl("div", { class: "hero-right-cluster" }, [
         htmlEl("span", { class: "hero-room-code tabular", text: place }),
-        lesson.roomId
+        effRoomId
           ? htmlEl("button", {
             type: "button",
             class: "hero-locate-btn",
-            "aria-label": `定位 ${lesson.roomId} 到平面图`,
+            "aria-label": `定位 ${effRoomId} 到平面图`,
             title: "定位到平面图",
             onClick: locateFocus,
           }, [createIconSvg("pin", 12), htmlEl("span", { text: "定位" })])
@@ -4767,11 +4925,19 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
   const summaryText = switches ? `换房 ${switches} 次` : "零换房";
   const summaryClass = switches ? "route-chain-badge is-tight" : "route-chain-badge";
 
-  const options = stayPlan.baseline?.switches > 0
+  const hasOnlineOnlyOptions = stayPlan.status === "online_only" && stayPlan.plans.length > 0;
+  const hasOnlineConflicts = Boolean(stayPlan.onlineConflicts?.length);
+  const options = (stayPlan.baseline?.switches > 0 || hasOnlineConflicts || hasOnlineOnlyOptions)
     ? stayPlan.plans.filter((plan) => plan.seq.join("|") !== stayPlan.baseline.seq.join("|")).slice(0, 3)
     : [];
   if (selected && !options.includes(selected)) options.push(selected);
-  const canSwitch = !state.filterStudentId && (stayPlan.baseline?.switches > 0 || selected || state.stayExpanded);
+  const canSwitch = !state.filterStudentId && (
+    stayPlan.baseline?.switches > 0 ||
+    hasOnlineConflicts ||
+    hasOnlineOnlyOptions ||
+    selected ||
+    state.stayExpanded
+  );
 
   const headRight = [];
   if (!desktopLayout.matches) {
@@ -4804,17 +4970,21 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
     const isSelected = state.selectedLessonUid === it.lesson.lessonUid;
     const isTight = Boolean(it.tightTransferFrom);
     const isOnline = it.lesson.mode === "online";
+    const effRoom = it.effectivePhysicalRoomId;
+    const hasConflictMove = Boolean(isOnline && it.effectiveRoomConflictFrom && !selected);
     const cls = ["route-chain-pill", "tabular"];
     if (isLive) cls.push("is-live");
-    else if (isTight) cls.push("is-tight");
+    else if (isTight || hasConflictMove) cls.push("is-tight");
     else if (isOnline) cls.push("is-online");
     if (isSelected) cls.push("is-selected");
-    const label = it.lesson.roomId || "线上";
+    const label = isOnline
+      ? (effRoom ? `${effRoom} · 线上` : "工位 · 线上")
+      : (effRoom || "线上");
 
     nodes.push(bindPress(htmlEl("button", {
       type: "button",
       class: cls.join(" "),
-      "aria-label": `第 ${it.seq} 节 ${it.lesson.startTime} ${label}`,
+      "aria-label": `第 ${it.seq} 节 ${it.lesson.startTime} ${label}${hasConflictMove ? `（原 ${it.effectiveRoomConflictFrom} 被占）` : ""}`,
       "aria-pressed": String(isSelected),
       onClick: () => {
         if (desktopLayout.matches && state.selectedLessonUid === it.lesson.lessonUid) {
@@ -4823,13 +4993,13 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
         }
         state.selectedLessonUid = it.lesson.lessonUid;
         state.previewRouteUid = it.lesson.lessonUid;
-        state.selectedRoomId = it.lesson.roomId || null;
+        state.selectedRoomId = effRoom || null;
         if (!desktopLayout.matches) {
           state.mobileMapOpen = true;
           state.mobileSheetState = "peek";
         }
         updateUI();
-        if (it.lesson.roomId) focusRoomGentlyOnMap(it.lesson.roomId);
+        if (effRoom) focusRoomGentlyOnMap(effRoom);
         if (!desktopLayout.matches) {
           requestAnimationFrame(() => {
             updateSvgBaseScale();
@@ -4933,10 +5103,12 @@ function buildLessonList(itinerary, visibleDayLessons, focusInfo) {
   for (const lesson of visibleDayLessons) {
     const item = itinerary.byUid.get(lesson.lessonUid);
     if (!item) continue;
-    const room = getRoomById(lesson.roomId);
-    const placeCode = room?.id || "线上";
+    const effRoomId = item.effectivePhysicalRoomId;
+    const room = getRoomById(effRoomId || lesson.roomId);
     const isOnline = displayModeClass(lesson.mode) === "online";
     const modeClass = isOnline ? "online" : "offline";
+    const placeCode = isOnline ? "线上" : (room?.id || "线上");
+    const onlineRoomChipText = isOnline ? (effRoomId || "工位") : null;
     const names = lessonStudentNames(lesson);
     const primaryName = lessonPrimaryName(lesson);
     const isCurrent = focusInfo.kind === "current" && focusInfo.lesson?.lessonUid === lesson.lessonUid;
@@ -4982,6 +5154,11 @@ function buildLessonList(itinerary, visibleDayLessons, focusInfo) {
         ]),
         htmlEl("div", { class: "lesson-sub-line" }, [
           placeBadge,
+          onlineRoomChipText ? htmlEl("span", {
+            class: item.effectiveRoomConflictFrom ? "te-online-room is-recommended tabular" : "te-online-room tabular",
+            title: item.effectiveRoomConflictFrom ? `原 ${item.effectiveRoomConflictFrom} 此时段被占，已推荐 ${onlineRoomChipText}` : null,
+            text: onlineRoomChipText,
+          }) : null,
           lesson.isGroup && names ? htmlEl("span", { class: "lesson-students", text: names }) : null,
           !lesson.isGroup && room?.name ? htmlEl("span", { class: "lesson-alias", text: room.name }) : null,
         ]),
@@ -5006,10 +5183,23 @@ function buildLessonDetailView(itinerary, { compact = false } = {}) {
     ]);
   }
   const { lesson } = item;
-  const roomObj = lesson.roomId ? getRoomById(lesson.roomId) : null;
-  const placeText = lesson.roomId
-    ? (roomObj?.name ? `${lesson.roomId} · ${roomObj.name}` : lesson.roomId)
-    : "线上课";
+  const effRoomId = item.effectivePhysicalRoomId || lesson.roomId || null;
+  const roomObj = effRoomId ? getRoomById(effRoomId) : null;
+  const onlineSourceLabel = lesson.mode === "online"
+    ? (item.effectiveRoomSource === "stay_prev" ? "留室"
+      : item.effectiveRoomSource === "early_next" ? "提前进下节"
+        : item.effectiveRoomSource === "recommended_large" ? "推荐大教室"
+          : item.effectiveRoomSource === "recommended" ? "方案教室"
+            : item.effectiveRoomSource === "recommended_small" ? "推荐教室"
+              : "工位")
+    : "";
+  const placeText = lesson.mode === "online"
+    ? (roomObj
+      ? `线上课 · ${onlineSourceLabel} ${roomObj.id}${roomObj.name ? `（${roomObj.name}）` : ""}`
+      : "线上课 · 工位")
+    : (lesson.roomId
+      ? (roomObj?.name ? `${lesson.roomId} · ${roomObj.name}` : lesson.roomId)
+      : "线上课");
   const modeLabel = displayModeLabel(lesson.mode);
   const modeClass = displayModeClass(lesson.mode);
 
@@ -5154,13 +5344,31 @@ function buildLessonDetailView(itinerary, { compact = false } = {}) {
     card.appendChild(htmlEl("button", {
       type: "button",
       class: "detail-action-link",
+      onClick: () => {
+        state.selectedRoomId = roomObj.id;
+        if (!desktopLayout.matches) {
+          state.mobileMapOpen = true;
+          state.mobileSheetState = "peek";
+        }
+        updateUI();
+        focusRoomGentlyOnMap(roomObj.id);
+      },
+    }, [
+      htmlEl("span", { text: `在平面图定位 ${roomObj.id}` }),
+      htmlEl("span", { "aria-hidden": "true", text: "›" }),
+    ]));
+    card.appendChild(htmlEl("button", {
+      type: "button",
+      class: "detail-action-link",
       onClick: () => openRoomDetail(roomObj.id),
     }, [
       htmlEl("span", { text: `查看 ${roomObj.id} 全天闲忙（08:00–22:00）` }),
       htmlEl("span", { "aria-hidden": "true", text: "›" }),
     ]));
-  } else if (lesson.mode === "online") {
-    const infoText = `${lesson.date} ${lesson.startTime}–${lesson.endTime} ${lesson.courseShort} 线上课`;
+  }
+  if (lesson.mode === "online") {
+    const roomSuffix = roomObj ? ` (${roomObj.id})` : "";
+    const infoText = `${lesson.date} ${lesson.startTime}–${lesson.endTime} ${lesson.courseShort} 线上课${roomSuffix}`;
     card.appendChild(htmlEl("button", {
       type: "button",
       class: "detail-action-link",
@@ -5418,9 +5626,10 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
   const isToday = state.selectedDate === todayYmd;
 
   const liveLesson = isToday && focusInfo.kind === "current" && focusInfo.lesson ? focusInfo.lesson : null;
-  const liveRoomId = itinerary.byUid.get(liveLesson?.lessonUid)?.lesson.roomId || null;
-  const selectedLesson = state.selectedLessonUid ? itinerary.byUid.get(state.selectedLessonUid)?.lesson || null : null;
-  const selectedRoomId = state.selectedRoomId || selectedLesson?.roomId || null;
+  const liveRoomId = itinerary.byUid.get(liveLesson?.lessonUid)?.effectivePhysicalRoomId || null;
+  const selectedItem = state.selectedLessonUid ? itinerary.byUid.get(state.selectedLessonUid) || null : null;
+  const selectedRoomId = selectedItem && state.subView !== "room"
+    ? selectedItem.effectivePhysicalRoomId : state.selectedRoomId;
 
   const occAvailable = hasOccupancyData(state.selectedDate);
   const queryMin = getOccupancyMinute(nowMs);
@@ -5541,10 +5750,10 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
   if (hallEl) { hallEl.setAttribute("x", 490); hallEl.setAttribute("y", 1030); }
 
   if (comparePlan) {
-    // Draw consecutive legs of the compared stay plan
+    // Draw consecutive legs of the compared stay plan (physical + online)
     let curNode = navGraph.homeDeskNode;
     for (const rid of comparePlan.seq) {
-      const targetNode = navGraph.roomDoorNode[rid];
+      const targetNode = nodeForRoomId(rid);
       if (!targetNode || targetNode === curNode) continue;
       const path = findShortestPath(curNode, targetNode);
       if (path && path.nodes.length >= 2) {
@@ -5595,7 +5804,8 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
   }
   const routeTargetUid = isPreview ? state.previewRouteUid : defaultRouteUid;
   const showPreview = isPreview && routeTargetUid !== defaultRouteUid;
-  const singleRoute = computeSingleRoute(fullDayLessons, routeTargetUid);
+  const effRoomsForSingle = getEffectiveRoomsMap(stayData, comparePlan);
+  const singleRoute = computeSingleRoute(fullDayLessons, routeTargetUid, effRoomsForSingle);
 
   if (singleRoute.kind === "route" && singleRoute.leg) {
     const leg = singleRoute.leg;
@@ -5627,9 +5837,10 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
   } else {
     dom.routePill.hidden = false;
     dom.routePill.className = "route-pill";
-    const text = singleRoute.kind === "online" ? "线上课 · 工位"
-      : singleRoute.kind === "same-room" ? `${singleRoute.targetLesson.roomId} · 原教室连堂`
-        : `${singleRoute.label}${singleRoute.gapMinutes !== null && singleRoute.gapMinutes <= 15 ? ` · ${singleRoute.gapMinutes}分` : ""}`;
+    const text = singleRoute.kind === "online" ? "工位 · 线上课"
+      : singleRoute.kind === "same-room"
+        ? (singleRoute.isOnline ? `${singleRoute.toRoomId} · 留室线上课` : `${singleRoute.toRoomId} · 原教室连堂`)
+        : `${singleRoute.label}${singleRoute.isOnline ? " · 线上课" : ""}${singleRoute.gapMinutes !== null && singleRoute.gapMinutes <= 15 ? ` · ${singleRoute.gapMinutes}分` : ""}`;
     const pillNodes = [
       htmlEl("span", { class: "route-pill-dot", "aria-hidden": "true" }),
       htmlEl("span", { text: showPreview ? `预览 · ${text}` : text }),
@@ -5742,7 +5953,9 @@ function repaintOccupancy(nowMs) {
   const day = getDayLessons(state.selectedDate, false);
   const filtered = getDayLessons(state.selectedDate, true);
   const focus = getFocusLessonInfo(state.selectedDate, filtered, nowMs);
-  const itinerary = buildDayItinerary(day, state.selectedLessonUid || focus.lesson?.lessonUid);
+  const stayData = getStayPlans();
+  const effectiveRooms = getEffectiveRoomsMap(stayData, getSelectedStayPlan(stayData));
+  const itinerary = buildDayItinerary(day, state.selectedLessonUid || focus.lesson?.lessonUid, effectiveRooms);
   renderMapDynamicLayers(itinerary, focus, nowMs);
   updateDynamicLabelSizes();
   renderOccupancyChart(nowMs);
@@ -5885,7 +6098,12 @@ function renderOnlineIsland(itinerary, focusInfo) {
   const leaderSvg = dom.onlineLeaderSvg;
   if (!island || !leaderSvg) return;
 
-  const onlineItems = itinerary.onlineItems.filter(
+  // Only show the workstation floating island when an online lesson is actually at DESK
+  // (e.g. all-day online only or zero free rooms). When staying in a room, the room itself highlights!
+  const deskList = Array.isArray(itinerary.onlineDeskItems)
+    ? itinerary.onlineDeskItems
+    : itinerary.onlineItems.filter((it) => !it.effectivePhysicalRoomId);
+  const onlineItems = deskList.filter(
     (it) => !state.filterStudentId || it.lesson.studentIds.includes(state.filterStudentId)
   );
   if (!onlineItems.length) {
@@ -6351,7 +6569,12 @@ function renderMobileSheet(fullItinerary = null, nowMs = Date.now()) {
     dom.sheetPeekBar.replaceChildren();
     return;
   }
-  const itin = fullItinerary || buildDayItinerary(getDayLessons(state.selectedDate, false), state.selectedLessonUid);
+  const stayData = getStayPlans();
+  const itin = fullItinerary || buildDayItinerary(
+    getDayLessons(state.selectedDate, false),
+    state.selectedLessonUid,
+    getEffectiveRoomsMap(stayData, getSelectedStayPlan(stayData))
+  );
   const queryMin = getOccupancyMinute(nowMs);
 
   let title = "苏悦 12F 平面图";
@@ -6366,7 +6589,10 @@ function renderMobileSheet(fullItinerary = null, nowMs = Date.now()) {
     bodyContent = buildRoomDetailView(state.selectedRoomId, itin, nowMs, { compact: true });
   } else if (state.selectedLessonUid && itin.byUid.has(state.selectedLessonUid)) {
     const it = itin.byUid.get(state.selectedLessonUid);
-    title = `${it.lesson.roomId || "线上课"} · ${it.lesson.startTime}–${it.lesson.endTime}`;
+    const placeLbl = it.lesson.mode === "online"
+      ? (it.effectivePhysicalRoomId ? `${it.effectivePhysicalRoomId} · 线上` : "工位 · 线上")
+      : (it.effectivePhysicalRoomId || "线上课");
+    title = `${placeLbl} · ${it.lesson.startTime}–${it.lesson.endTime}`;
     sub = lessonTitle(it.lesson);
     bodyContent = buildLessonDetailView(itin, { compact: true });
   }
@@ -6515,14 +6741,7 @@ async function init() {
       return;
     }
     try {
-      const liveData = await fetchLiveTeacherWorkspace(savedLiveSession, {
-        includeOccupancy: true,
-        strict12fRoom: false,
-        proxyUrl: resolveProxyUrl(PROXY_URL_KEY),
-      });
-      if (gen !== state.unlockGeneration) return;
-      saveProxyCache(LIVE_CACHE_KEY, savedLiveSession.teacherUid, liveData);
-      applyLiveTeacherWorkspace(savedLiveSession, liveData, { preserveSelection: false });
+      await loadTeacherWorkspace(savedLiveSession, { proxyUrl: resolveProxyUrl(PROXY_URL_KEY) }, false);
       return;
     } catch (err) {
       if (gen !== state.unlockGeneration) return;

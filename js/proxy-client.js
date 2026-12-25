@@ -1,4 +1,4 @@
-/* suyue-shell-v2.8.0 */
+/* suyue-shell-v2.9.0 */
 // Stateless VisionESchool proxy client for teacher account + password live login.
 // Security: NEVER stores plaintext passwords; stores only session token + profile.
 // Supports both Official Edition (includeOccupancy: true) and Lite Edition (includeOccupancy: false).
@@ -235,19 +235,13 @@ export async function proxyPost(path, body, session = null, { proxyUrl = DEFAULT
   }
 }
 
-async function fetchPaged(path, baseBody, session, opts, maxPages = 3) {
-  const rows = [];
-  for (let pageNumber = 1; pageNumber <= maxPages; pageNumber++) {
-    const res = await proxyPost(path, { ...baseBody, pageNumber }, session, opts).catch(() => null);
-    if (!res?.ok) return { ok: pageNumber > 1, rows };
-    const data = res.data?.data;
-    const pageRows = Array.isArray(data?.records) ? data.records : Array.isArray(data) ? data : [];
-    rows.push(...pageRows);
-    const total = Number(data?.total ?? data?.totalCount ?? pageRows.length);
-    const pageSize = Number(baseBody.pageSize || 50);
-    if (pageRows.length < pageSize || rows.length >= total) break;
-  }
-  return { ok: true, rows };
+function readPage(response) {
+  const raw = response?.data;
+  if (!response?.ok || raw?.success === false ||
+      (raw?.code != null && !["success", "0", "200"].includes(String(raw.code)))) return null;
+  const value = raw?.data;
+  const list = value?.records ?? value?.dataList ?? value?.list ?? value;
+  return Array.isArray(list) ? list : null;
 }
 
 async function runPool(items, limit, worker) {
@@ -726,7 +720,7 @@ export function buildWorkbenchFromLiveResponses({
 
   for (const r of feedbacks || []) {
     if (!r || typeof r !== "object") continue;
-    const isPending = Number(r.feedbackType) === 4 && r.delFeedback !== 0;
+    const isPending = Number(r.feedbackType) === 4 && String(r.delFeedback) !== "0";
     const luid = String(r.lessonUid || "");
     const lesson = lessonByUid.get(luid);
     const sname = String(r.studentName || stuById.get(String(r.studentUid || "")) || lesson?.displayName || "").trim();
@@ -938,8 +932,7 @@ export async function loginWithTeacherAccount({
     {
       userName: String(userName || "").trim(),
       password: String(password || ""),
-      startTime: win.startUtc,
-      endTime: win.endUtc,
+      // Timetable and room schedules share one parallel batch after authentication.
     },
     null,
     { proxyUrl, timeoutMs: 20000, fetcher }
@@ -964,197 +957,432 @@ export async function loginWithTeacherAccount({
   };
 }
 
+const MAX_BATCH_SIZE = 20;
+
+export async function proxyBatch(items, session, { proxyUrl = DEFAULT_PROXY_URL, timeoutMs = 18000, fetcher = fetch } = {}) {
+  if (!Array.isArray(items) || !items.length) return [];
+  const allResults = new Array(items.length);
+
+  const offsets = Array.from({ length: Math.ceil(items.length / MAX_BATCH_SIZE) }, (_, i) => i * MAX_BATCH_SIZE);
+  await runPool(offsets, 3, async (offset) => {
+    const slice = items.slice(offset, offset + MAX_BATCH_SIZE);
+    const payload = {
+      requests: slice.map((it, idx) => {
+        const key = contractKeyForPath(it.path);
+        const token = session?.contracts?.[key] || "";
+        return {
+          id: String(offset + idx),
+          path: it.path,
+          body: it.body || {},
+          authorization: token ? `JWT ${token}` : "",
+        };
+      }),
+    };
+    let batchRes = null;
+    try {
+      batchRes = await proxyPost("/batch", payload, session, { proxyUrl, timeoutMs, fetcher });
+    } catch {
+      batchRes = null;
+    }
+    if (batchRes?.ok && batchRes.data?.ok && Array.isArray(batchRes.data.results) && batchRes.data.results.length === slice.length) {
+      for (let i = 0; i < slice.length; i++) {
+        allResults[offset + i] = batchRes.data.results[i];
+      }
+      return;
+    }
+    // Older proxy deployments only support individual requests.
+    await runPool(
+      slice.map((it, i) => ({ it, targetIdx: offset + i })),
+      6,
+      async ({ it, targetIdx }) => {
+        try {
+          const r = await proxyPost(it.path, it.body || {}, session, {
+            proxyUrl,
+            timeoutMs: it.timeoutMs || timeoutMs,
+            fetcher,
+          });
+          allResults[targetIdx] = { id: String(targetIdx), ok: r.ok, status: r.status, data: r.data };
+        } catch {
+          allResults[targetIdx] = { id: String(targetIdx), ok: false, status: 0, data: null };
+        }
+      }
+    );
+  });
+  return allResults;
+}
+
+function buildTimetableSlices(windowInfo) {
+  const slices = [];
+  const interval = 28 * 86400_000;
+  for (let s = windowInfo.startMs; s < windowInfo.endMs; s += interval) {
+    const e = Math.min(s + interval, windowInfo.endMs);
+    slices.push([new Date(s).toISOString(), new Date(e).toISOString()]);
+  }
+  return slices;
+}
+
+function buildOccupancyDateChunks(startDate, endDate) {
+  const chunks = [];
+  let cur = startDate;
+  while (cur <= endDate) {
+    const chEnd = addDaysYmd(cur, 13) > endDate ? endDate : addDaysYmd(cur, 13);
+    chunks.push([`${cur} 00:00:00`, `${chEnd} 23:59:59`]);
+    cur = addDaysYmd(chEnd, 1);
+  }
+  return chunks;
+}
+
 export async function fetchLiveTeacherWorkspace(session, {
   includeOccupancy = false,
   strict12fRoom = false,
   proxyUrl = DEFAULT_PROXY_URL,
   initialTimetable = null,
   win = null,
+  existingWorkbench = null,
+  progressive = false,
+  onProgress = null,
   fetcher = fetch,
 } = {}) {
   const nowParts = getBjtParts();
   const todayYmd = nowParts.ymd;
   const windowInfo = win || buildThreeMonthWindow(todayYmd);
   const callOpts = { proxyUrl, timeoutMs: 15000, fetcher };
-
-  let timetableData = initialTimetable;
-  if (!timetableData?.data?.teacherLessonList) {
-    const ttRes = await proxyPost(
-      "/course/timetable",
-      { teacherUid: session.teacherUid, startTime: windowInfo.startUtc, endTime: windowInfo.endUtc },
-      session,
-      callOpts
-    );
-    if (ttRes.status === 401 || ttRes.data?.code === "7000") {
-      const err = new Error("登录会话已过期，请重新登录");
-      err.code = "session_expired";
-      throw err;
+  const windowDatesSet = new Set();
+  {
+    let c = windowInfo.start;
+    while (c <= windowInfo.end) {
+      windowDatesSet.add(c);
+      c = addDaysYmd(c, 1);
     }
-    if (!ttRes.ok || !Array.isArray(ttRes.data?.data?.teacherLessonList)) {
+  }
+
+  let cachedRoomsRaw = null;
+  let fastOccRecords = null;
+
+  // Helper to fetch full 3-month timetable via 4x28-day slices (prevents 92-day truncation bug)
+  const fetchFullTimetableRows = async () => {
+    const slices = buildTimetableSlices(windowInfo);
+    const batchItems = slices.map(([startTime, endTime]) => ({
+      path: "/course/timetable",
+      body: { teacherUid: session.teacherUid, startTime, endTime },
+    }));
+    const results = await proxyBatch(batchItems, session, callOpts);
+    for (const r of results) {
+      if (r?.status === 401 || r?.data?.code === "7000") {
+        const err = new Error("登录会话已过期，请重新登录");
+        err.code = "session_expired";
+        throw err;
+      }
+    }
+    const allOk = results.length === slices.length && results.every((r) => r?.ok && Array.isArray(r.data?.data?.teacherLessonList));
+    if (allOk) {
+      return results.flatMap((r) => r.data.data.teacherLessonList);
+    }
+    const err = new Error("课表拉取失败，请稍后重试");
+    err.code = "timetable_failed";
+    throw err;
+  };
+
+  // Stage 1 (Fast First Paint): ±7d timetable + near 7d occupancy (Official only)
+  let fastSchedule = null;
+  const nearStart = todayYmd;
+  const nearEnd = addDaysYmd(todayYmd, 6);
+  if (progressive) {
+    const fastStartYmd = addDaysYmd(todayYmd, -7);
+    const fastEndYmd = addDaysYmd(todayYmd, 8);
+    const fastStartUtc = new Date(Date.parse(`${fastStartYmd}T00:00:00+08:00`)).toISOString();
+    const fastEndUtc = new Date(Date.parse(`${fastEndYmd}T00:00:00+08:00`)).toISOString();
+
+    const stage1Reqs = [];
+    const needFastTt = !Array.isArray(initialTimetable?.data?.teacherLessonList);
+    if (needFastTt) {
+      stage1Reqs.push({
+        tag: "tt",
+        path: "/course/timetable",
+        body: { teacherUid: session.teacherUid, startTime: fastStartUtc, endTime: fastEndUtc },
+      });
+    }
+    const canOcc = Boolean(includeOccupancy && session.contracts?.["va.biz.service.education"]);
+    if (canOcc) {
+      stage1Reqs.push({ tag: "rooms", path: "/classroom/list", body: {} });
+      stage1Reqs.push({
+        tag: "occNear",
+        path: "/classroom/schedule",
+        body: { startTime: `${nearStart} 00:00:00`, endTime: `${nearEnd} 23:59:59` },
+      });
+    }
+
+    const s1Res = stage1Reqs.length ? await proxyBatch(stage1Reqs, session, callOpts) : [];
+    let fastRows = Array.isArray(initialTimetable?.data?.teacherLessonList) ? initialTimetable.data.teacherLessonList : null;
+
+    for (let i = 0; i < stage1Reqs.length; i++) {
+      const req = stage1Reqs[i];
+      const r = s1Res[i];
+      if (req.tag === "tt") {
+        if (r?.status === 401 || r?.data?.code === "7000") {
+          const err = new Error("登录会话已过期，请重新登录");
+          err.code = "session_expired";
+          throw err;
+        }
+        if (r?.ok && Array.isArray(r.data?.data?.teacherLessonList)) {
+          fastRows = r.data.data.teacherLessonList;
+        }
+      } else if (req.tag === "rooms" && r?.ok && Array.isArray(r.data?.data?.records)) {
+        cachedRoomsRaw = r.data.data.records;
+      } else if (req.tag === "occNear" && readPage(r)) {
+        fastOccRecords = r.data.data.records;
+      }
+    }
+
+    if (!fastRows) {
       const err = new Error("课表拉取失败，请稍后重试");
       err.code = "timetable_failed";
       throw err;
     }
-    timetableData = ttRes.data;
+
+    fastSchedule = buildScheduleFromTimetableList(fastRows, windowInfo, todayYmd, { strict12fRoom });
+    if (canOcc && cachedRoomsRaw?.length && fastOccRecords) {
+      const nearOcc = normalizeClassroomOccupancy(cachedRoomsRaw, fastOccRecords, windowDatesSet);
+      if (nearOcc) {
+        nearOcc.coveredDates = [...windowDatesSet].filter(d => d >= nearStart && d <= nearEnd);
+        fastSchedule.classroomOccupancy = nearOcc;
+      }
+    } else {
+      delete fastSchedule.classroomOccupancy;
+    }
+    fastSchedule.recentRange = [fastStartYmd, fastEndYmd];
+    if (existingWorkbench) {
+      fastSchedule.workbench = existingWorkbench;
+    }
+    if (typeof onProgress === "function") {
+      onProgress({ stage: "fast", schedule: fastSchedule, workbench: existingWorkbench || null });
+    }
   }
 
-  const schedule = buildScheduleFromTimetableList(
-    timetableData.data.teacherLessonList,
-    windowInfo,
-    todayYmd,
-    { strict12fRoom }
-  );
+  // Stage 2 (Complete Hydration): 4x28d full timetable + classUid-deduped students + student-hours + workbench + remaining occupancy
+  const runStage2 = async () => {
+    const fullRowsPromise = fetchFullTimetableRows();
 
-  // Enrich student rosters (deduplicated by classUid::lessonUid, prioritizing today & upcoming + recent)
-  const stuMap = new Map();
-  const uniqueLessons = schedule.lessons.slice();
-  const targets = uniqueLessons.filter((l) => l.date >= addDaysYmd(todayYmd, -14));
-  const studentCalls = (targets.length ? targets : uniqueLessons).slice(0, 60);
-
-  const enrichStudentsPromise = (async () => {
-    if (!session.contracts?.["va.study.service.homework"] || !studentCalls.length) return;
-    await runPool(studentCalls, 6, async (lesson) => {
-      try {
-        const sr = await proxyPost(
-          "/course/students",
-          { classUid: lesson.classUid, lessonUid: lesson.lessonUid },
-          session,
-          { proxyUrl, timeoutMs: 8000, fetcher }
-        );
-        const stList = sr.data?.data?.studentList;
-        if (Array.isArray(stList) && stList.length > 0) {
-          const ids = [];
-          const names = [];
-          for (const st of stList) {
-            const sid = String(st?.studentUid || "").trim();
-            const sname = String(st?.studentName || "").trim();
-            if (!sid || !sname) continue;
-            ids.push(sid);
-            names.push(sname);
-            if (!stuMap.has(sid)) {
-              stuMap.set(sid, {
-                id: sid,
-                name: sname,
-                shortName: sname,
-                hoursArranged: lesson.hoursArranged,
-                hoursTotal: lesson.hoursTotal,
-                hoursRemaining: lesson.hoursRemaining,
-                isFinalWarning: false,
-              });
-            }
+    // Concurrently fetch workbench tasks (feedbacks filtered to pending feedbackType=4 with safe fallback)
+    const workbenchPromise = (async () => {
+      const requests = [
+        { path: "/workbench/feedbacks", body: { pageSize: 80, teacherUid: session.teacherUid, feedbackType: 4, pageNumber: 1 } },
+        { path: "/workbench/homeworks", body: { pageSize: 150, bizType: 2, pageNumber: 1 } },
+        { path: "/workbench/homework-pre-correct", body: { pageSize: 50, pageNumber: 1 } },
+        { path: "/workbench/mock-pre-correct", body: { pageSize: 50, pageNumber: 1 } },
+        { path: "/workbench/mock-reports", body: { systemType: 0, pageSize: 80, pageNumber: 1 } },
+        { path: "/workbench/mock-wait", body: { pageSize: 50, pageNumber: 1 } },
+      ];
+      const wbBatch = await proxyBatch(requests, session, callOpts);
+      async function readAll(req, first) {
+        const rows = readPage(first);
+        if (!rows) return null;
+        const data = first.data.data;
+        const total = Number(data.totalCount ?? data.total ?? rows.length);
+        const pageSize = Number(data.pageSize) || req.body.pageSize;
+        if (total <= rows.length) return rows;
+        if (req.path === "/workbench/homeworks" && rows.length) {
+          const dates = rows.map(r => Number(r.publishTime));
+          if (dates.every((t, i) => t > 1e11 && (!i || dates[i - 1] >= t)) &&
+              dates.at(-1) < windowInfo.startMs - 14 * 86400000) return rows;
+        }
+        const count = Math.ceil(total / pageSize);
+        if (!rows.length || !Number.isSafeInteger(count) || count > 80) return null;
+        const more = await proxyBatch(Array.from({ length: count - 1 }, (_, i) => ({
+          path: req.path, body: { ...req.body, pageNumber: i + 2 },
+        })), session, callOpts);
+        const pages = more.map(readPage);
+        if (pages.some(p => !p)) return null;
+        const all = rows.concat(...pages);
+        return all.length >= total ? all : null;
+      }
+      const [feedbacks, homeworks, preCorrectHomework, preCorrectMocks, mockReports, mockWait] =
+        await Promise.all(requests.map(async (req, i) => {
+          let rows = await readAll(req, wbBatch[i]);
+          if (i === 0 && (!rows || rows.some(r => Number(r?.feedbackType) !== 4))) {
+            const body = { pageSize: 80, teacherUid: session.teacherUid, pageNumber: 1 };
+            const first = await proxyPost(req.path, body, session, callOpts).catch(() => null);
+            rows = await readAll({ ...req, body }, first);
           }
-          if (ids.length) {
+          return rows;
+        }));
+      return { feedbacks, homeworks, preCorrectHomework, preCorrectMocks, mockReports, mockWait };
+    })().catch(() => null);
+
+    // ONLY fetch 12F classroom occupancy in Official Edition (NEVER in Lite!)
+    const occupancyPromise = (async () => {
+      if (!includeOccupancy || !session.contracts?.["va.biz.service.education"]) return null;
+      try {
+        let roomsRaw = cachedRoomsRaw;
+        if (!Array.isArray(roomsRaw) || !roomsRaw.length) {
+          const roomRes = await proxyPost("/classroom/list", {}, session, callOpts);
+          roomsRaw = roomRes.data?.data?.records;
+          if (!roomRes.ok || !Array.isArray(roomsRaw) || !roomsRaw.length) return null;
+        }
+        const chunks = fastOccRecords
+          ? [...buildOccupancyDateChunks(windowInfo.start, addDaysYmd(nearStart, -1)),
+             ...buildOccupancyDateChunks(addDaysYmd(nearEnd, 1), windowInfo.end)]
+          : buildOccupancyDateChunks(windowInfo.start, windowInfo.end);
+        const chunkResults = await proxyBatch(
+          chunks.map(([startTime, endTime]) => ({ path: "/classroom/schedule", body: { startTime, endTime } })),
+          session,
+          callOpts
+        );
+        const schedulesRaw = [...(fastOccRecords || [])];
+        for (const sr of chunkResults) {
+          const recs = sr?.data?.data?.records;
+          if (!readPage(sr) || !Array.isArray(recs)) return fastSchedule?.classroomOccupancy || null;
+          schedulesRaw.push(...recs);
+        }
+        if (!schedulesRaw.length) return null;
+        return normalizeClassroomOccupancy(roomsRaw, schedulesRaw, windowDatesSet);
+      } catch {
+        return null;
+      }
+    })();
+
+    const fullRows = await fullRowsPromise;
+    const schedule = buildScheduleFromTimetableList(fullRows, windowInfo, todayYmd, { strict12fRoom });
+
+    // Deduplicate student roster lookups strictly by classUid (major reduction in round-trips!)
+    const stuMap = new Map();
+    const lessonsByClass = new Map();
+    const repByClass = new Map();
+    for (const l of schedule.lessons) {
+      if (!lessonsByClass.has(l.classUid)) lessonsByClass.set(l.classUid, []);
+      lessonsByClass.get(l.classUid).push(l);
+      const prev = repByClass.get(l.classUid);
+      if (!prev || l.startMs >= prev.startMs) repByClass.set(l.classUid, l);
+    }
+    const classReps = [...repByClass.values()];
+
+    if (session.contracts?.["va.study.service.homework"] && classReps.length) {
+      const stuResults = await proxyBatch(
+        classReps.map((l) => ({
+          path: "/course/students",
+          body: { classUid: l.classUid, lessonUid: l.lessonUid },
+          timeoutMs: 8000,
+        })),
+        session,
+        { proxyUrl, timeoutMs: 12000, fetcher }
+      );
+      const work = await workbenchPromise;
+      const counts = new Map(classReps.map((l, i) => [l.classUid, stuResults[i]?.data?.data?.studentList?.length]));
+      const changed = new Set((work?.homeworks || [])
+        .filter(h => Number(h.studentCount) > 0 && counts.has(h.classUid) &&
+          Number(h.studentCount) !== counts.get(h.classUid)).map(h => h.classUid));
+      const exceptions = schedule.lessons.filter(l => changed.has(l.classUid) && repByClass.get(l.classUid) !== l);
+      const extra = await proxyBatch(exceptions.map(l => ({
+        path: "/course/students", body: { classUid: l.classUid, lessonUid: l.lessonUid }
+      })), session, callOpts);
+      classReps.push(...exceptions);
+      stuResults.push(...extra);
+      for (let i = 0; i < classReps.length; i++) {
+        const rep = classReps[i];
+        const stList = stuResults[i]?.data?.data?.studentList;
+        if (!Array.isArray(stList) || !stList.length) continue;
+        const ids = [];
+        const names = [];
+        for (const st of stList) {
+          const sid = String(st?.studentUid || "").trim();
+          const sname = String(st?.studentName || "").trim();
+          if (!sid || !sname) continue;
+          ids.push(sid);
+          names.push(sname);
+          if (!stuMap.has(sid)) {
+            stuMap.set(sid, {
+              id: sid,
+              name: sname,
+              shortName: sname,
+              hoursArranged: rep.hoursArranged,
+              hoursTotal: rep.hoursTotal,
+              hoursRemaining: rep.hoursRemaining,
+              isFinalWarning: false,
+            });
+          }
+        }
+        if (ids.length) {
+          for (const lesson of changed.has(rep.classUid) ? [rep] : lessonsByClass.get(rep.classUid) || []) {
             lesson.studentIds = ids;
             lesson.isGroup = ids.length > 1 || lesson.isGroup;
             if (!lesson.isGroup && names.length === 1) lesson.displayName = names[0];
           }
         }
-      } catch { /* non-fatal per-lesson enrichment */ }
-    });
-    if (stuMap.size > 0) {
-      // Merge enriched students with any fallback students still referenced by older lessons
-      const merged = new Map(stuMap);
-      for (const s of schedule.students) {
-        if (!merged.has(s.id) && schedule.lessons.some((l) => l.studentIds.includes(s.id))) {
-          merged.set(s.id, s);
-        }
       }
-      schedule.students = [...merged.values()];
-    }
+      if (stuMap.size > 0) {
+        const merged = new Map(stuMap);
+        for (const s of schedule.students) {
+          if (!merged.has(s.id) && schedule.lessons.some((l) => l.studentIds.includes(s.id))) {
+            merged.set(s.id, s);
+          }
+        }
+        schedule.students = [...merged.values()];
+      }
 
-    // Fetch real cross-order remaining hours per unique student via /course/student-hours
-    const studentScheduledCourses = {};
-    const realSids = [...stuMap.keys()];
-    if (session.contracts?.["va.study.service.course"] && realSids.length) {
-      await runPool(realSids, 6, async (sid) => {
-        try {
-          const hr = await proxyPost(
-            "/course/student-hours",
-            { studentUid: sid, pageNumber: 1, pageSize: 50 },
-            session,
-            { proxyUrl, timeoutMs: 8000, fetcher }
-          );
+      // Fetch real cross-order remaining hours per unique student via batched /course/student-hours
+      const studentScheduledCourses = {};
+      const realSids = [...stuMap.keys()];
+      if (session.contracts?.["va.study.service.course"] && realSids.length) {
+        const hourResults = await proxyBatch(
+          realSids.map((sid) => ({
+            path: "/course/student-hours",
+            body: { studentUid: sid, pageNumber: 1, pageSize: 50 },
+            timeoutMs: 8000,
+          })),
+          session,
+          { proxyUrl, timeoutMs: 12000, fetcher }
+        );
+        for (let i = 0; i < realSids.length; i++) {
+          const hr = hourResults[i];
           const list = hr?.data?.data?.dataList || hr?.data?.data?.records;
           if (hr?.ok && Array.isArray(list)) {
-            studentScheduledCourses[sid] = { ok: true, rows: list };
+            studentScheduledCourses[realSids[i]] = { ok: true, rows: list };
           }
-        } catch { /* non-fatal fallback to cross-classUid timetable hours */ }
+        }
+      }
+      reconcileRealScheduleHours(schedule, {
+        studentScheduledCourses,
+        teacherUid: session.teacherUid,
+        nowMs: Date.now(),
       });
     }
-    reconcileRealScheduleHours(schedule, {
-      studentScheduledCourses,
-      teacherUid: session.teacherUid,
-      nowMs: Date.now(),
-    });
-  })();
 
-  // Concurrently fetch workbench tasks (all read-only endpoints)
-  const workbenchPromise = Promise.all([
-    fetchPaged("/workbench/feedbacks", { pageSize: 80, teacherUid: session.teacherUid }, session, callOpts, 2),
-    fetchPaged("/workbench/homeworks", { pageSize: 100, bizType: 2 }, session, callOpts, 2),
-    fetchPaged("/workbench/homework-pre-correct", { pageSize: 50 }, session, callOpts, 2),
-    fetchPaged("/workbench/mock-pre-correct", { pageSize: 50 }, session, callOpts, 2),
-    fetchPaged("/workbench/mock-reports", { systemType: 0, pageSize: 80 }, session, callOpts, 2),
-    fetchPaged("/workbench/mock-wait", { pageSize: 50 }, session, callOpts, 2),
-  ]);
+    const [wbData, occupancy] = await Promise.all([workbenchPromise, occupancyPromise]);
 
-  // ONLY fetch 12F classroom occupancy in Official Edition (NEVER in Lite!)
-  const occupancyPromise = (async () => {
-    if (!includeOccupancy || !session.contracts?.["va.biz.service.education"]) return null;
-    try {
-      const roomRes = await proxyPost("/classroom/list", {}, session, callOpts);
-      const roomsRaw = roomRes.data?.data?.records;
-      if (!roomRes.ok || !Array.isArray(roomsRaw) || !roomsRaw.length) return null;
-      const startDate = addDaysYmd(todayYmd, -3);
-      const endDate = addDaysYmd(todayYmd, 38);
-      const chunks = [];
-      let cur = startDate;
-      while (cur <= endDate) {
-        const chEnd = addDaysYmd(cur, 13) > endDate ? endDate : addDaysYmd(cur, 13);
-        chunks.push([`${cur} 00:00:00`, `${chEnd} 23:59:59`]);
-        cur = addDaysYmd(chEnd, 1);
-      }
-      const chunkResults = await Promise.all(
-        chunks.map(([startTime, endTime]) =>
-          proxyPost("/classroom/schedule", { startTime, endTime }, session, callOpts).catch(() => null)
-        )
-      );
-      const schedulesRaw = [];
-      for (const sr of chunkResults) {
-        const recs = sr?.data?.data?.records;
-        if (sr?.ok && Array.isArray(recs)) schedulesRaw.push(...recs);
-      }
-      if (!schedulesRaw.length) return null;
-      return normalizeClassroomOccupancy(roomsRaw, schedulesRaw, new Set(schedule.windowDays.map((w) => w.date)));
-    } catch {
-      return null;
+    if (includeOccupancy && occupancy) {
+      schedule.classroomOccupancy = occupancy;
+    } else {
+      delete schedule.classroomOccupancy;
     }
-  })();
 
-  await enrichStudentsPromise;
-  const [[fbRes, hwRes, preHwRes, preMkRes, mkRepRes, mkWaitRes], occupancy] = await Promise.all([
-    workbenchPromise,
-    occupancyPromise,
-  ]);
+    if (!wbData || Object.values(wbData).some(rows => !rows)) throw new Error("工作台数据不完整，请稍后重试");
+    const workbench = buildWorkbenchFromLiveResponses({
+      schedule,
+      feedbacks: wbData.feedbacks,
+      homeworks: wbData.homeworks,
+      preCorrectHomework: wbData.preCorrectHomework,
+      preCorrectMocks: wbData.preCorrectMocks,
+      mockReports: wbData.mockReports,
+      mockWait: wbData.mockWait,
+      nowYmd: todayYmd,
+      nowHhmm: nowParts.hhmm,
+    });
 
-  if (includeOccupancy && occupancy) {
-    schedule.classroomOccupancy = occupancy;
-  } else {
-    delete schedule.classroomOccupancy;
+    schedule.workbench = workbench;
+    if (typeof onProgress === "function") {
+      onProgress({ stage: "complete", schedule, workbench });
+    }
+    return { schedule, workbench };
+  };
+
+  if (progressive) {
+    const backgroundPromise = runStage2();
+    return {
+      schedule: fastSchedule,
+      workbench: existingWorkbench || null,
+      stage: "fast",
+      backgroundPromise,
+    };
   }
-
-  const workbench = buildWorkbenchFromLiveResponses({
-    schedule,
-    feedbacks: fbRes.rows,
-    homeworks: hwRes.rows,
-    preCorrectHomework: preHwRes.rows,
-    preCorrectMocks: preMkRes.rows,
-    mockReports: mkRepRes.rows,
-    mockWait: mkWaitRes.rows,
-    nowYmd: todayYmd,
-    nowHhmm: nowParts.hhmm,
-  });
-
-  schedule.workbench = workbench;
-  return { schedule, workbench };
+  return runStage2();
 }

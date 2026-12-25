@@ -1,4 +1,4 @@
-/* suyue-shell-v2.8.0 */
+/* suyue-shell-v2.9.0 */
 const DB_NAME = "suyue-12f-auth";
 const DB_VERSION = 1;
 const STORE_NAME = "keys";
@@ -558,4 +558,19 @@ export function createLockSync(onRemoteLock) {
       window.removeEventListener("storage", onStorage);
     },
   };
+}
+
+export async function computeCtSha256Prefix(ctB64) {
+  if (typeof ctB64 !== "string" || !ctB64 || !crypto?.subtle) return "";
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ctB64));
+    return Array.from(new Uint8Array(digest).slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return "";
+  }
+}
+
+export function matchesSnapshot(version, envelope, digest) {
+  return Boolean(digest && version && envelope &&
+    version.updated_at === envelope.updated_at && version.sha256 === digest);
 }

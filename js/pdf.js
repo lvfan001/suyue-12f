@@ -1,4 +1,4 @@
-/* suyue-shell-v2.8.0 */
+/* suyue-shell-v2.9.0 */
 // Use the device's CJK fonts offline. No third-party fonts, services or student
 // records enter the export. Each A4 landscape page holds complete calendar weeks.
 // OMO is unified with offline ("线下") in both color and legend.
