@@ -1,0 +1,855 @@
+/* suyue-shell-v2.7.0 */
+// Stateless VisionESchool proxy client for teacher account + password live login.
+// Security: NEVER stores plaintext passwords; stores only session token + profile.
+// Supports both Official Edition (includeOccupancy: true) and Lite Edition (includeOccupancy: false).
+
+export const DEFAULT_PROXY_URL = "https://suyue-12f-proxy.suyue-12f-lvfan.workers.dev";
+const SESSION_MAX_AGE_MS = 6.5 * 24 * 3600_000;
+const BJT_OFFSET_MS = 8 * 3600_000;
+const ROOM_RE = /(?<![A-Z0-9])(A[1-6]|B(?:1[0-6]|[1-9])|C(?:2[0-4]|1[0-9]|[1-9])|D[1-9]|E[1-8])(?![A-Z0-9])/;
+const SUBJECT_WHITELIST = [
+  "进阶数学", "计算机科学", "计算机", "化学", "物理", "数学", "生物", "经济",
+  "商务", "商业", "会计", "金融", "英语", "雅思", "托福", "文学", "历史",
+  "地理", "政治", "哲学", "艺术", "音乐", "科学", "竞赛", "面试", "统计",
+  "机械", "电子", "心理", "数据", "编程", "物理碗", "UKChO", "BPhO", "ESAT",
+  "TMUA", "AMC", "CCC", "PAT", "MAT",
+];
+const LEVEL_TOKENS = ["AS", "A2", "IGCSE", "IG", "AL", "IB", "AP", "GCSE"];
+const RECORDING_MARKERS = ["勿进班", "视频录制用", "录制占位"];
+const CANCEL_KEYWORDS = ["取消", "停课", "作废", "已删", "已取消", "请假取消"];
+
+export function resolveProxyUrl(storageKey = "suyue-12f-proxy-url-v1") {
+  try {
+    if (typeof location !== "undefined") {
+      const q = new URLSearchParams(location.search).get("proxy");
+      if (q && /^https?:\/\//i.test(q)) return q.replace(/\/+$/, "");
+    }
+  } catch { /* ignore */ }
+  try {
+    if (typeof localStorage !== "undefined") {
+      const saved = localStorage.getItem(storageKey);
+      if (saved && /^https?:\/\//i.test(saved.trim())) return saved.trim().replace(/\/+$/, "");
+    }
+  } catch { /* ignore */ }
+  return DEFAULT_PROXY_URL.replace(/\/+$/, "");
+}
+
+export function saveCustomProxyUrl(storageKey, url) {
+  try {
+    const clean = String(url || "").trim().replace(/\/+$/, "");
+    if (!clean) localStorage.removeItem(storageKey);
+    else if (/^https?:\/\//i.test(clean)) localStorage.setItem(storageKey, clean);
+  } catch { /* ignore */ }
+}
+
+export function loadProxySession(storageKey) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return null;
+    const s = JSON.parse(raw);
+    if (!s || !s.teacherUid || !s.portalToken || !s.contracts) return null;
+    if (Date.now() - (s.savedAt || 0) > SESSION_MAX_AGE_MS) {
+      localStorage.removeItem(storageKey);
+      return null;
+    }
+    // Strip any accidental secret fields if ever present
+    const { teacherUid, teacherName, portalToken, contracts, savedAt } = s;
+    return { teacherUid, teacherName: teacherName || teacherUid, portalToken, contracts, savedAt };
+  } catch {
+    return null;
+  }
+}
+
+export function saveProxySession(storageKey, session) {
+  try {
+    const safe = {
+      teacherUid: String(session.teacherUid || ""),
+      teacherName: String(session.teacherName || session.teacherUid || ""),
+      portalToken: String(session.portalToken || ""),
+      contracts: session.contracts && typeof session.contracts === "object" ? { ...session.contracts } : {},
+      savedAt: Number(session.savedAt || Date.now()),
+    };
+    localStorage.setItem(storageKey, JSON.stringify(safe));
+  } catch { /* ignore */ }
+}
+
+export function clearProxySession(storageKey, cacheKey = "") {
+  try {
+    localStorage.removeItem(storageKey);
+    if (cacheKey) localStorage.removeItem(cacheKey);
+  } catch { /* ignore */ }
+}
+
+export function loadProxyCache(cacheKey, teacherUid) {
+  try {
+    const raw = localStorage.getItem(cacheKey);
+    if (!raw) return null;
+    const c = JSON.parse(raw);
+    if (!c || c.teacherUid !== teacherUid || !c.schedule) return null;
+    return c;
+  } catch {
+    return null;
+  }
+}
+
+export function saveProxyCache(cacheKey, teacherUid, payload) {
+  try {
+    localStorage.setItem(cacheKey, JSON.stringify({
+      teacherUid,
+      schedule: payload.schedule,
+      workbench: payload.workbench || null,
+      cachedAt: Date.now(),
+    }));
+  } catch { /* ignore */ }
+}
+
+function getBjtParts(nowMs = Date.now()) {
+  const d = new Date(nowMs + BJT_OFFSET_MS);
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth() + 1;
+  const day = d.getUTCDate();
+  return {
+    year,
+    month,
+    day,
+    ymd: `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
+    hhmm: `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`,
+  };
+}
+
+function addDaysYmd(ymd, delta) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta));
+  return `${String(dt.getUTCFullYear()).padStart(4, "0")}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+export function buildThreeMonthWindow(todayYmd = getBjtParts().ymd) {
+  const [y, m] = todayYmd.split("-").map(Number);
+  const startDt = new Date(Date.UTC(y, m - 2, 1));
+  const endDt = new Date(Date.UTC(y, m + 1, 0));
+  const start = `${String(startDt.getUTCFullYear()).padStart(4, "0")}-${String(startDt.getUTCMonth() + 1).padStart(2, "0")}-01`;
+  const end = `${String(endDt.getUTCFullYear()).padStart(4, "0")}-${String(endDt.getUTCMonth() + 1).padStart(2, "0")}-${String(endDt.getUTCDate()).padStart(2, "0")}`;
+  const startMs = Date.parse(`${start}T00:00:00+08:00`);
+  const endNext = addDaysYmd(end, 1);
+  const endMs = Date.parse(`${endNext}T00:00:00+08:00`);
+  return {
+    start,
+    end,
+    startUtc: new Date(startMs).toISOString(),
+    endUtc: new Date(endMs).toISOString(),
+    startMs,
+    endMs,
+  };
+}
+
+export function isCancelledOrInactiveRow(row) {
+  if (!row || typeof row !== "object") return true;
+  if (Number(row.isAvailable) === 1) return true;
+  for (const flag of ["isCancel", "cancelFlag", "isDelete", "delFlag", "isDeleted"]) {
+    const v = row[flag];
+    if (v === true || Number(v) === 1 || String(v || "").toLowerCase() === "true") return true;
+  }
+  const ls = row.lessonStatus;
+  if (ls !== null && ls !== undefined && ls !== "") {
+    const n = Number(ls);
+    if (Number.isFinite(n) && ![0, 1, 2].includes(n)) return true;
+  }
+  const title = `${row.lessonStatusTitle || ""} ${row.statusTitle || ""}`;
+  if (CANCEL_KEYWORDS.some((kw) => title.includes(kw))) return true;
+  return false;
+}
+
+function parseHours(val) {
+  if (val === null || val === undefined || val === "") return null;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0 || n > 9999) return null;
+  return Number.isInteger(n) ? n : Math.round(n * 100) / 100;
+}
+
+function extractRoomId(raw, { strict12f = false } = {}) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const m = raw.toUpperCase().match(ROOM_RE);
+  if (m) return m[1];
+  return strict12f ? null : raw.trim().slice(0, 24);
+}
+
+function extractMode(row) {
+  const n = Number(row.lessonTeachType);
+  if (n === 1) return "online";
+  if (n === 2) return "offline";
+  if (n === 3) return "omo";
+  const t = String(row.lessonTeachTypeTitle || "").toUpperCase();
+  if (t.includes("OMO")) return "omo";
+  if (t.includes("线上")) return "online";
+  if (t.includes("线下")) return "offline";
+  return null;
+}
+
+function extractCourseShort(courseName, className) {
+  const text = `${courseName || ""} ${className || ""}`;
+  const subj = SUBJECT_WHITELIST.find((s) => text.includes(s)) || "课程";
+  const lvl = LEVEL_TOKENS.find((t) => new RegExp(`(?<![A-Za-z0-9])${t}(?![A-Za-z0-9])`, "i").test(text));
+  const out = lvl ? `${lvl}${subj}` : subj;
+  return out.length <= 16 ? out : subj;
+}
+
+function contractKeyForPath(path) {
+  if (
+    path.includes("/students") ||
+    path.includes("/workbench/homework") ||
+    path.includes("/workbench/mock")
+  ) {
+    return "va.study.service.homework";
+  }
+  if (path.includes("/classroom")) return "va.biz.service.education";
+  return "va.study.service.course";
+}
+
+export async function proxyPost(path, body, session = null, { proxyUrl = DEFAULT_PROXY_URL, timeoutMs = 18000, fetcher = fetch } = {}) {
+  const base = String(proxyUrl || DEFAULT_PROXY_URL).replace(/\/+$/, "");
+  if (!base) throw new Error("proxy_unconfigured");
+  const headers = { "Content-Type": "application/json;charset=UTF-8" };
+  if (session) {
+    headers["X-Portal-Token"] = session.portalToken;
+    const key = contractKeyForPath(path);
+    headers.Authorization = `JWT ${session.contracts?.[key] || ""}`;
+  }
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetcher(`${base}${path}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: controller ? controller.signal : undefined,
+      cache: "no-store",
+      credentials: "omit",
+    });
+    const data = await res.json().catch(() => null);
+    return { ok: res.ok, status: res.status, data };
+  } catch (err) {
+    if (err && err.name === "AbortError") throw new Error("request_timeout");
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function fetchPaged(path, baseBody, session, opts, maxPages = 3) {
+  const rows = [];
+  for (let pageNumber = 1; pageNumber <= maxPages; pageNumber++) {
+    const res = await proxyPost(path, { ...baseBody, pageNumber }, session, opts).catch(() => null);
+    if (!res?.ok) return { ok: pageNumber > 1, rows };
+    const data = res.data?.data;
+    const pageRows = Array.isArray(data?.records) ? data.records : Array.isArray(data) ? data : [];
+    rows.push(...pageRows);
+    const total = Number(data?.total ?? data?.totalCount ?? pageRows.length);
+    const pageSize = Number(baseBody.pageSize || 50);
+    if (pageRows.length < pageSize || rows.length >= total) break;
+  }
+  return { ok: true, rows };
+}
+
+async function runPool(items, limit, worker) {
+  let idx = 0;
+  const n = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: n }, async () => {
+    while (idx < items.length) {
+      const cur = items[idx++];
+      await worker(cur);
+    }
+  }));
+}
+
+export function buildScheduleFromTimetableList(list, win, todayYmd = getBjtParts().ymd, { strict12fRoom = false } = {}) {
+  const seen = new Set();
+  const lessons = [];
+  const studentsMap = new Map();
+
+  for (const r of Array.isArray(list) ? list : []) {
+    if (!r || typeof r !== "object") continue;
+    if (isCancelledOrInactiveRow(r)) continue;
+    const cn = String(r.className || "").trim();
+    if (!cn || RECORDING_MARKERS.some((m) => cn.includes(m))) continue;
+    const lessonUid = String(r.lessonUid || "").trim();
+    const classUid = String(r.classUid || "").trim();
+    if (!lessonUid || !classUid || seen.has(lessonUid)) continue;
+    const startMs = Number(r.startTime);
+    const endMs = Number(r.endTime);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) continue;
+    if (startMs < win.startMs || startMs >= win.endMs) continue;
+    const mode = extractMode(r);
+    if (!mode) continue;
+
+    const sp = getBjtParts(startMs);
+    const ep = getBjtParts(endMs);
+    if (sp.ymd !== ep.ymd) continue;
+
+    const rawRoom = mode === "online" ? null : String(r.classroomName || "").trim() || null;
+    const roomId = rawRoom ? extractRoomId(rawRoom, { strict12f: strict12fRoom }) : null;
+    const isGroup = /1v[2-9]/.test(cn);
+
+    const hoursArranged = parseHours(r.arrangeClassHourNum);
+    const hoursTotal = parseHours(r.totalClassHourNum);
+    let hoursRemaining = null;
+    if (hoursArranged !== null && hoursTotal !== null) {
+      hoursRemaining = Math.max(0, Math.round((hoursTotal - hoursArranged) * 100) / 100);
+    }
+    const isFinalLesson = Boolean(hoursTotal !== null && hoursTotal > 0 && hoursRemaining === 0);
+
+    // Fallback synthetic student entry until /course/students enriches exact UIDs
+    const fallbackStuId = `cls:${classUid}`;
+    const cleanStuName = cn.split(/[-–—_\s(（]/)[0].trim() || cn;
+    if (!isGroup && !studentsMap.has(fallbackStuId)) {
+      studentsMap.set(fallbackStuId, {
+        id: fallbackStuId,
+        name: cleanStuName,
+        shortName: cleanStuName,
+        hoursArranged: hoursArranged ?? 0,
+        hoursTotal: hoursTotal ?? 0,
+        hoursRemaining: hoursRemaining ?? 0,
+        isFinalWarning: isFinalLesson,
+      });
+    }
+
+    seen.add(lessonUid);
+    lessons.push({
+      lessonUid,
+      classUid,
+      date: sp.ymd,
+      startTime: sp.hhmm,
+      endTime: ep.hhmm,
+      startMs,
+      endMs,
+      roomId,
+      rawRoomName: rawRoom,
+      mode,
+      displayName: isGroup ? cn : cleanStuName,
+      courseShort: extractCourseShort(r.courseName, cn),
+      studentIds: isGroup ? [] : [fallbackStuId],
+      isGroup,
+      hoursArranged: hoursArranged ?? 0,
+      hoursTotal: hoursTotal ?? 0,
+      hoursRemaining: hoursRemaining ?? 0,
+      isFinalLesson,
+      studentAlerts: [],
+      lastTopic: null,
+      signals: { submitted: null, pendingMark: false, pendingFeedback: false, pendingMock: false },
+    });
+  }
+
+  lessons.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs || a.lessonUid.localeCompare(b.lessonUid));
+
+  const windowDays = [];
+  const wdLabels = ["日", "一", "二", "三", "四", "五", "六"];
+  let cur = win.start;
+  while (cur <= win.end) {
+    const [y, m, d] = cur.split("-").map(Number);
+    const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    windowDays.push({ date: cur, weekday: wd === 0 ? 7 : wd, label: wdLabels[wd] });
+    cur = addDaysYmd(cur, 1);
+  }
+
+  return {
+    version: 1,
+    generatedAt: `${todayYmd}T${getBjtParts().hhmm}:00+08:00`,
+    timezone: "Asia/Shanghai",
+    windowDays,
+    students: [...studentsMap.values()],
+    lessons,
+  };
+}
+
+export function normalizeClassroomOccupancy(roomsRaw, schedulesRaw, windowDatesSet) {
+  const uidToRoom = new Map();
+  const activeRooms = new Set();
+  const labNotes = {};
+  for (const r of roomsRaw || []) {
+    if (!r || Number(r.status) !== 1) continue;
+    const name = String(r.classroomName || "").trim();
+    const uid = String(r.classroomUid || "").trim();
+    const rid = extractRoomId(name, { strict12f: true });
+    if (!rid || !uid) continue;
+    uidToRoom.set(uid, rid);
+    activeRooms.add(rid);
+    if (name.includes("实验室")) {
+      const idx = name.indexOf("实验室");
+      labNotes[rid] = name.slice(Math.max(0, idx - 2), idx + 3).trim().slice(0, 24) || "实验室";
+    }
+  }
+  if (!activeRooms.size) return null;
+  const slots = {};
+  for (const rec of schedulesRaw || []) {
+    if (!rec) continue;
+    const uid = String(rec.classroomUid || "").trim();
+    const rid = uidToRoom.get(uid) || extractRoomId(String(rec.classroomName || ""), { strict12f: true });
+    if (!rid || !activeRooms.has(rid)) continue;
+    for (const dayItem of rec.scheduleDateList || []) {
+      const d = String(dayItem?.scheduleDate || "").slice(0, 10);
+      if (!windowDatesSet.has(d)) continue;
+      if (!slots[d]) slots[d] = {};
+      if (!slots[d][rid]) slots[d][rid] = [];
+      for (const s of dayItem?.scheduleList || []) {
+        const st = String(s?.startTime || "").slice(11, 16);
+        const et = String(s?.endTime || "").slice(11, 16);
+        if (!/^\d{2}:\d{2}$/.test(st) || !/^\d{2}:\d{2}$/.test(et) || st >= et) continue;
+        const kind = Number.isFinite(Number(s?.type)) ? Number(s.type) : 0;
+        if (!slots[d][rid].some((x) => x[0] === st && x[1] === et && x[2] === kind)) {
+          slots[d][rid].push([st, et, kind]);
+        }
+      }
+      slots[d][rid].sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+    }
+  }
+  return {
+    source: "visioneschool",
+    campus: "苏悦校区 12F",
+    activeRooms: [...activeRooms].sort(),
+    labNotes,
+    slots,
+  };
+}
+
+function fmtEpochYmd(val, fallback) {
+  if (typeof val === "string" && /^\d{4}-\d{2}-\d{2}/.test(val)) return val.slice(0, 10);
+  const n = Number(val);
+  if (Number.isFinite(n) && n > 1e11) return getBjtParts(n).ymd;
+  return fallback;
+}
+
+export function buildWorkbenchFromLiveResponses({
+  schedule,
+  feedbacks = [],
+  homeworks = [],
+  preCorrectHomework = [],
+  preCorrectMocks = [],
+  mockReports = [],
+  mockWait = [],
+  nowYmd = getBjtParts().ymd,
+  nowHhmm = getBjtParts().hhmm,
+}) {
+  const stuById = new Map((schedule?.students || []).map((s) => [s.id, s.name]));
+  const lessonByUid = new Map((schedule?.lessons || []).map((l) => [l.lessonUid, l]));
+
+  const pendingFb = [];
+  const recentFb = [];
+  const fbPendingLessonUids = new Set();
+
+  for (const r of feedbacks || []) {
+    if (!r || typeof r !== "object") continue;
+    const isPending = Number(r.feedbackType) === 4 && r.delFeedback !== 0;
+    const luid = String(r.lessonUid || "");
+    const lesson = lessonByUid.get(luid);
+    const sname = String(r.studentName || stuById.get(String(r.studentUid || "")) || lesson?.displayName || "").trim();
+    if (!sname) continue;
+    const dateStr = lesson?.date || fmtEpochYmd(r.startTime, nowYmd);
+    const timeStr = lesson ? `${lesson.startTime}–${lesson.endTime}` : "";
+    const item = {
+      key: `fb:${luid || `${dateStr}:${sname}`}`,
+      date: dateStr,
+      time: timeStr,
+      student: sname,
+      classType: lesson?.isGroup ? "班课" : "1v1",
+      course: lesson?.courseShort || "课程",
+      hasWhiteboard: false,
+      status: isPending ? "待提交" : "已提交",
+    };
+    if (isPending) {
+      if (luid) fbPendingLessonUids.add(luid);
+      if (!pendingFb.some((x) => x.key === item.key)) pendingFb.push(item);
+    } else if (Number(r.feedbackType) === 2 || Number(r.feedbackType) === 3) {
+      recentFb.push(item);
+    }
+  }
+
+  const assignedLessonUids = new Set();
+  for (const h of homeworks || []) {
+    if (h && h.lessonUid) assignedLessonUids.add(String(h.lessonUid));
+  }
+
+  const hwToAssign = [];
+  for (const l of schedule?.lessons || []) {
+    if (fbPendingLessonUids.has(l.lessonUid)) {
+      l.signals.pendingFeedback = true;
+    }
+    if (l.date === nowYmd && l.endTime <= nowHhmm && !assignedLessonUids.has(l.lessonUid)) {
+      const names = l.studentIds.map((id) => stuById.get(id)).filter(Boolean).join("、") || l.displayName;
+      hwToAssign.push({
+        key: `hwa:${l.lessonUid}`,
+        date: l.date,
+        time: `${l.startTime}–${l.endTime}`,
+        student: names,
+        classType: l.isGroup ? "班课" : "1v1",
+        course: l.courseShort,
+        hasWhiteboard: false,
+      });
+    }
+  }
+
+  const hwToGrade = [];
+  const pendingMarkStudentNames = new Set();
+  for (let i = 0; i < (preCorrectHomework || []).length; i++) {
+    const row = preCorrectHomework[i];
+    if (!row) continue;
+    let sname = String(row.studentName || stuById.get(String(row.studentUid || "")) || "").trim();
+    if (!sname && Array.isArray(row.studentList)) {
+      sname = row.studentList.map((s) => s?.studentName).filter(Boolean).join("、");
+    }
+    if (!sname) continue;
+    pendingMarkStudentNames.add(sname);
+    hwToGrade.push({
+      key: `hwg:${row.homeworkUid || i}:${sname}`,
+      date: fmtEpochYmd(row.submitTime || row.startTime, nowYmd),
+      student: sname,
+      classType: "课后作业",
+      name: String(row.homeworkName || row.name || "待批改学生答卷").slice(0, 40),
+    });
+  }
+
+  const mkToGrade = [];
+  const pendingMockStudentNames = new Set();
+  for (let i = 0; i < (preCorrectMocks || []).length; i++) {
+    const row = preCorrectMocks[i];
+    if (!row) continue;
+    let sname = String(row.studentName || stuById.get(String(row.studentUid || "")) || "").trim();
+    if (!sname && Array.isArray(row.studentList)) {
+      sname = row.studentList.map((s) => s?.studentName).filter(Boolean).join("、");
+    }
+    if (!sname) continue;
+    pendingMockStudentNames.add(sname);
+    mkToGrade.push({
+      key: `mkg:${row.mockUid || i}:${sname}`,
+      date: fmtEpochYmd(row.submitTime, nowYmd),
+      student: sname,
+      name: String(row.volName || row.name || "待批改阶段模考").slice(0, 40),
+      examHour: "",
+    });
+  }
+
+  const mkToReport = [];
+  for (let i = 0; i < (mockReports || []).length; i++) {
+    const row = mockReports[i];
+    if (!row) continue;
+    const statusTitle = String(row.reportSubmitStatusTitle || "");
+    const statusNum = Number(row.reportSubmitStatus);
+    const needsReport = statusTitle.includes("待") || statusTitle.includes("未") || statusNum === 0 || statusNum === 1;
+    if (!needsReport) continue;
+    const sname = String(row.studentName || stuById.get(String(row.studentUid || "")) || "").trim();
+    if (!sname) continue;
+    pendingMockStudentNames.add(sname);
+    const score = Number(row.score);
+    const total = Number(row.totalScore);
+    const scoreText = Number.isFinite(score) && Number.isFinite(total) && total > 0
+      ? `${score}/${total} (${Math.round((score / total) * 100)}%)`
+      : "";
+    mkToReport.push({
+      key: `mkr:${row.mockUid || i}:${sname}`,
+      date: fmtEpochYmd(row.studentSubmitTime || row.submitTime, nowYmd),
+      student: sname,
+      name: String(row.volName || row.name || "阶段模考报告").slice(0, 40),
+      scoreText,
+    });
+  }
+
+  const mkToAssign = [];
+  for (let i = 0; i < (mockWait || []).length; i++) {
+    const row = mockWait[i];
+    if (!row) continue;
+    if (row.waitStatus !== undefined && row.waitStatus !== null && Number(row.waitStatus) !== 0 && Number(row.waitStatus) !== 1) continue;
+    let sname = String(row.studentName || stuById.get(String(row.studentUid || "")) || "").trim();
+    if (!sname && Array.isArray(row.studentList)) {
+      sname = row.studentList.map((s) => s?.studentName).filter(Boolean).join("、");
+    }
+    if (!sname) continue;
+    pendingMockStudentNames.add(sname);
+    mkToAssign.push({
+      key: `mka:${row.uid || i}:${sname}`,
+      student: sname,
+      due: fmtEpochYmd(row.deadlineTime || row.endTime, "待安排"),
+      className: String(row.className || row.mockName || "阶段模考").slice(0, 40),
+    });
+  }
+
+  for (const l of schedule?.lessons || []) {
+    const names = l.studentIds.map((id) => stuById.get(id)).filter(Boolean);
+    if (names.some((n) => pendingMarkStudentNames.has(n))) l.signals.pendingMark = true;
+    if (names.some((n) => pendingMockStudentNames.has(n))) l.signals.pendingMock = true;
+  }
+
+  // Build studentMatrix from schedule students + any task students
+  const nameSet = new Set([...stuById.values()]);
+  for (const grp of [pendingFb, hwToAssign, hwToGrade, mkToAssign, mkToGrade, mkToReport]) {
+    for (const t of grp) {
+      for (const n of String(t.student || "").split("、")) {
+        if (n.trim()) nameSet.add(n.trim());
+      }
+    }
+  }
+  const lastLessonByName = new Map();
+  const courseByName = new Map();
+  for (const l of schedule?.lessons || []) {
+    for (const sid of l.studentIds) {
+      const nm = stuById.get(sid);
+      if (!nm) continue;
+      if (!courseByName.has(nm)) courseByName.set(nm, l.courseShort);
+      if (l.date <= nowYmd && (!lastLessonByName.has(nm) || l.date > lastLessonByName.get(nm))) {
+        lastLessonByName.set(nm, l.date);
+      }
+    }
+  }
+
+  const studentMatrix = [...nameSet].map((nm) => {
+    const pFb = pendingFb.filter((x) => x.student.split("、").includes(nm)).length;
+    const pHwa = hwToAssign.filter((x) => x.student.split("、").includes(nm)).length;
+    const pHwg = hwToGrade.filter((x) => x.student.split("、").includes(nm)).length;
+    const pMk =
+      mkToAssign.filter((x) => x.student.split("、").includes(nm)).length +
+      mkToGrade.filter((x) => x.student.split("、").includes(nm)).length +
+      mkToReport.filter((x) => x.student.split("、").includes(nm)).length;
+    return {
+      name: nm,
+      classType: "1v1",
+      system: courseByName.get(nm) || "课表",
+      lastLesson: lastLessonByName.get(nm) || "",
+      subRate: null,
+      recentAcc: null,
+      pendingFb: pFb,
+      pendingHwAssign: pHwa,
+      pendingHwGrade: pHwg,
+      unsubmittedHw: 0,
+      pendingMock: pMk,
+      whiteboardReady: false,
+      totalPending: pFb + pHwa + pHwg + pMk,
+    };
+  }).sort((a, b) => b.totalPending - a.totalPending || a.name.localeCompare(b.name, "zh-CN"));
+
+  return {
+    updatedAt: `${nowYmd} ${nowHhmm}`,
+    sourceLabel: "教学工作台实时同步",
+    isDemo: false,
+    pendingFeedbacks: pendingFb,
+    recentFeedbacks: recentFb.slice(0, 12),
+    homeworks: { toAssign: hwToAssign, toGrade: hwToGrade, unsubmitted: [] },
+    mocks: { toAssign: mkToAssign, toGrade: mkToGrade, toReport: mkToReport },
+    studentMatrix,
+  };
+}
+
+export async function loginWithTeacherAccount({
+  userName,
+  password,
+  proxyUrl = DEFAULT_PROXY_URL,
+  storageKey = "",
+  fetcher = fetch,
+}) {
+  const todayYmd = getBjtParts().ymd;
+  const win = buildThreeMonthWindow(todayYmd);
+  const res = await proxyPost(
+    "/auth/bootstrap",
+    {
+      userName: String(userName || "").trim(),
+      password: String(password || ""),
+      startTime: win.startUtc,
+      endTime: win.endUtc,
+    },
+    null,
+    { proxyUrl, timeoutMs: 20000, fetcher }
+  );
+  if (!res.ok || !res.data?.ok) {
+    const err = new Error(res.data?.message || res.data?.error || "登录失败，请检查账号和密码");
+    err.code = res.data?.error || `http_${res.status}`;
+    throw err;
+  }
+  const session = {
+    teacherUid: res.data.teacherUid,
+    teacherName: res.data.teacherName || res.data.teacherUid,
+    portalToken: res.data.portalToken,
+    contracts: res.data.contracts || {},
+    savedAt: Date.now(),
+  };
+  if (storageKey) saveProxySession(storageKey, session);
+  return {
+    session,
+    initialTimetable: res.data.timetable || null,
+    win,
+  };
+}
+
+export async function fetchLiveTeacherWorkspace(session, {
+  includeOccupancy = false,
+  strict12fRoom = false,
+  proxyUrl = DEFAULT_PROXY_URL,
+  initialTimetable = null,
+  win = null,
+  fetcher = fetch,
+} = {}) {
+  const nowParts = getBjtParts();
+  const todayYmd = nowParts.ymd;
+  const windowInfo = win || buildThreeMonthWindow(todayYmd);
+  const callOpts = { proxyUrl, timeoutMs: 15000, fetcher };
+
+  let timetableData = initialTimetable;
+  if (!timetableData?.data?.teacherLessonList) {
+    const ttRes = await proxyPost(
+      "/course/timetable",
+      { teacherUid: session.teacherUid, startTime: windowInfo.startUtc, endTime: windowInfo.endUtc },
+      session,
+      callOpts
+    );
+    if (ttRes.status === 401 || ttRes.data?.code === "7000") {
+      const err = new Error("登录会话已过期，请重新登录");
+      err.code = "session_expired";
+      throw err;
+    }
+    if (!ttRes.ok || !Array.isArray(ttRes.data?.data?.teacherLessonList)) {
+      const err = new Error("课表拉取失败，请稍后重试");
+      err.code = "timetable_failed";
+      throw err;
+    }
+    timetableData = ttRes.data;
+  }
+
+  const schedule = buildScheduleFromTimetableList(
+    timetableData.data.teacherLessonList,
+    windowInfo,
+    todayYmd,
+    { strict12fRoom }
+  );
+
+  // Enrich student rosters (deduplicated by classUid::lessonUid, prioritizing today & upcoming + recent)
+  const stuMap = new Map();
+  const uniqueLessons = schedule.lessons.slice();
+  const targets = uniqueLessons.filter((l) => l.date >= addDaysYmd(todayYmd, -14));
+  const studentCalls = (targets.length ? targets : uniqueLessons).slice(0, 60);
+
+  const enrichStudentsPromise = (async () => {
+    if (!session.contracts?.["va.study.service.homework"] || !studentCalls.length) return;
+    await runPool(studentCalls, 6, async (lesson) => {
+      try {
+        const sr = await proxyPost(
+          "/course/students",
+          { classUid: lesson.classUid, lessonUid: lesson.lessonUid },
+          session,
+          { proxyUrl, timeoutMs: 8000, fetcher }
+        );
+        const stList = sr.data?.data?.studentList;
+        if (Array.isArray(stList) && stList.length > 0) {
+          const ids = [];
+          const names = [];
+          for (const st of stList) {
+            const sid = String(st?.studentUid || "").trim();
+            const sname = String(st?.studentName || "").trim();
+            if (!sid || !sname) continue;
+            ids.push(sid);
+            names.push(sname);
+            const prev = stuMap.get(sid);
+            const hRem = lesson.hoursRemaining;
+            const hTot = lesson.hoursTotal;
+            const hArr = lesson.hoursArranged;
+            if (!prev || (hTot > 0 && hRem <= prev.hoursRemaining)) {
+              stuMap.set(sid, {
+                id: sid,
+                name: sname,
+                shortName: sname,
+                hoursArranged: hArr,
+                hoursTotal: hTot,
+                hoursRemaining: hRem,
+                isFinalWarning: lesson.isFinalLesson,
+              });
+            }
+          }
+          if (ids.length) {
+            lesson.studentIds = ids;
+            lesson.isGroup = ids.length > 1 || lesson.isGroup;
+            if (!lesson.isGroup && names.length === 1) lesson.displayName = names[0];
+            lesson.studentAlerts = ids.map((id) => ({
+              studentId: id,
+              hoursRemaining: stuMap.get(id)?.hoursRemaining ?? lesson.hoursRemaining,
+              isFinalLesson: Boolean(stuMap.get(id)?.isFinalWarning ?? lesson.isFinalLesson),
+            }));
+          }
+        }
+      } catch { /* non-fatal per-lesson enrichment */ }
+    });
+    if (stuMap.size > 0) {
+      // Merge enriched students with any fallback students still referenced by older lessons
+      const merged = new Map(stuMap);
+      for (const s of schedule.students) {
+        if (!merged.has(s.id) && schedule.lessons.some((l) => l.studentIds.includes(s.id))) {
+          merged.set(s.id, s);
+        }
+      }
+      schedule.students = [...merged.values()];
+    }
+  })();
+
+  // Concurrently fetch workbench tasks (all read-only endpoints)
+  const workbenchPromise = Promise.all([
+    fetchPaged("/workbench/feedbacks", { pageSize: 80, teacherUid: session.teacherUid }, session, callOpts, 2),
+    fetchPaged("/workbench/homeworks", { pageSize: 100, bizType: 2 }, session, callOpts, 2),
+    fetchPaged("/workbench/homework-pre-correct", { pageSize: 50 }, session, callOpts, 2),
+    fetchPaged("/workbench/mock-pre-correct", { pageSize: 50 }, session, callOpts, 2),
+    fetchPaged("/workbench/mock-reports", { systemType: 0, pageSize: 80 }, session, callOpts, 2),
+    fetchPaged("/workbench/mock-wait", { pageSize: 50 }, session, callOpts, 2),
+  ]);
+
+  // ONLY fetch 12F classroom occupancy in Official Edition (NEVER in Lite!)
+  const occupancyPromise = (async () => {
+    if (!includeOccupancy || !session.contracts?.["va.biz.service.education"]) return null;
+    try {
+      const roomRes = await proxyPost("/classroom/list", {}, session, callOpts);
+      const roomsRaw = roomRes.data?.data?.records;
+      if (!roomRes.ok || !Array.isArray(roomsRaw) || !roomsRaw.length) return null;
+      const startDate = addDaysYmd(todayYmd, -3);
+      const endDate = addDaysYmd(todayYmd, 38);
+      const chunks = [];
+      let cur = startDate;
+      while (cur <= endDate) {
+        const chEnd = addDaysYmd(cur, 13) > endDate ? endDate : addDaysYmd(cur, 13);
+        chunks.push([`${cur} 00:00:00`, `${chEnd} 23:59:59`]);
+        cur = addDaysYmd(chEnd, 1);
+      }
+      const chunkResults = await Promise.all(
+        chunks.map(([startTime, endTime]) =>
+          proxyPost("/classroom/schedule", { startTime, endTime }, session, callOpts).catch(() => null)
+        )
+      );
+      const schedulesRaw = [];
+      for (const sr of chunkResults) {
+        const recs = sr?.data?.data?.records;
+        if (sr?.ok && Array.isArray(recs)) schedulesRaw.push(...recs);
+      }
+      if (!schedulesRaw.length) return null;
+      return normalizeClassroomOccupancy(roomsRaw, schedulesRaw, new Set(schedule.windowDays.map((w) => w.date)));
+    } catch {
+      return null;
+    }
+  })();
+
+  await enrichStudentsPromise;
+  const [[fbRes, hwRes, preHwRes, preMkRes, mkRepRes, mkWaitRes], occupancy] = await Promise.all([
+    workbenchPromise,
+    occupancyPromise,
+  ]);
+
+  if (includeOccupancy && occupancy) {
+    schedule.classroomOccupancy = occupancy;
+  } else {
+    delete schedule.classroomOccupancy;
+  }
+
+  const workbench = buildWorkbenchFromLiveResponses({
+    schedule,
+    feedbacks: fbRes.rows,
+    homeworks: hwRes.rows,
+    preCorrectHomework: preHwRes.rows,
+    preCorrectMocks: preMkRes.rows,
+    mockReports: mkRepRes.rows,
+    mockWait: mkWaitRes.rows,
+    nowYmd: todayYmd,
+    nowHhmm: nowParts.hhmm,
+  });
+
+  schedule.workbench = workbench;
+  return { schedule, workbench };
+}

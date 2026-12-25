@@ -1,16 +1,29 @@
-/* suyue-shell-v2.6.1 */
-// Workbench Tasks cockpit, One-Click Orca ("白费劲") runner, local 127.0.0.1 bridge client,
+/* suyue-shell-v2.7.0 */
+// Workbench Tasks cockpit, One-Click Orca runner, local 127.0.0.1 bridge client,
 // and multi-teacher onboarding / File System Access directory & file importer.
 
 import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=2.6.1";
+} from "./analytics.js?v=2.7.0";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
-export function defaultBridgeConfig() {
+const TEACHER_BOT_KEY = "suyue-12f-teacher-bot-v1";
+
+export function defaultBridgeConfig({ teacherMode = false } = {}) {
+  if (teacherMode) {
+    let savedBot = "";
+    try { savedBot = (localStorage.getItem(TEACHER_BOT_KEY) || "").trim(); } catch { /* ignore */ }
+    return { port: DEFAULT_BRIDGE_PORT, token: "", botName: savedBot };
+  }
   return { port: DEFAULT_BRIDGE_PORT, token: "", botName: "白费劲" };
+}
+
+export function saveTeacherBotName(botName) {
+  try {
+    localStorage.setItem(TEACHER_BOT_KEY, String(botName || "").trim());
+  } catch { /* ignore */ }
 }
 
 export async function probeLocalBridge(port = DEFAULT_BRIDGE_PORT, token = "") {
@@ -473,23 +486,29 @@ export async function pickLocalStudentDirectory(nowYmd) {
   return null;
 }
 
-export function generateStandaloneTeacherBridgePy() {
+export function generateStandaloneTeacherBridgePy(customBotName = "") {
+  const currentOrigin = (typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null")
+    ? window.location.origin
+    : "";
+  const originList = currentOrigin ? JSON.stringify([currentOrigin]) : "[]";
+  const defaultBot = String(customBotName || "").trim() || "教学助手";
+  const botLiteral = JSON.stringify(defaultBot);
   return `#!/usr/bin/env python3
 """苏悦 12F 教师本机工作台桥接脚本 (127.0.0.1:18765)
 
 用途：
 1. 读取本人学生目录的课表与学情文件。已安装同步工具可用 --sync-dir 指定其 scripts 目录读取已登录的工作台。
-2. 供苏悦 12F 网页端实时展示你自己的工作台任务与学生学情统计；
-3. 支持网页端点击「一键 Run」时自动唤醒你电脑上的 Orca 智能体（默认寻找名为“白费劲”或你指定的会话）执行任务。
+2. 供网页端实时展示你自己的工作台任务与学生学情统计；
+3. 支持网页端点击「一键 Run」时自动唤醒你电脑上的 Orca 智能体执行任务。
 
 运行方式：
-  python3 ~/Downloads/suyue_teacher_bridge.py --student-root ~/Desktop/Student
+  python3 ~/Downloads/suyue_teacher_bridge.py --student-root ~/Desktop/Student --bot ${defaultBot}
 """
 from __future__ import annotations
 import argparse, datetime as dt, http.server, json, os, secrets, shutil, subprocess, sys
 from pathlib import Path
 
-ALLOWED_ORIGINS = {"https://lvfan001.github.io", "http://127.0.0.1:8000", "http://localhost:8000"}
+ALLOWED_ORIGINS = set(${originList}) | {"http://127.0.0.1:8000", "http://localhost:8000"}
 
 def find_orca() -> str | None:
     app_bin = Path("/Applications/Orca.app/Contents/Resources/bin/orca")
@@ -544,7 +563,7 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=18765)
     ap.add_argument("--student-root", type=Path, default=Path.home() / "Desktop" / "Student")
     ap.add_argument("--sync-dir", type=Path, help="可选，本人安装的课表同步工具 scripts 目录")
-    ap.add_argument("--bot", default="白费劲", help="Orca 目标 Bot 或会话标题")
+    ap.add_argument("--bot", default=${botLiteral}, help="Orca 目标 Bot 或会话标题")
     ap.add_argument("--token", default="", help="可选固定访问口令（留空则自动生成）")
     args = ap.parse_args()
 
@@ -567,8 +586,10 @@ def main() -> int:
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a): pass
         def _origin(self) -> str | None:
-            orig = self.headers.get("Origin", "")
-            if orig in ALLOWED_ORIGINS:
+            orig = (self.headers.get("Origin") or "").rstrip("/")
+            if not orig:
+                return None
+            if orig in ALLOWED_ORIGINS or orig.startswith(("http://127.0.0.1:", "http://localhost:")):
                 return orig
             return None
         def _send(self, code: int, obj: dict):
@@ -663,8 +684,8 @@ if __name__ == "__main__":
 `;
 }
 
-export function downloadTeacherBridgeScript() {
-  const blob = new Blob([generateStandaloneTeacherBridgePy()], { type: "text/x-python;charset=utf-8" });
+export function downloadTeacherBridgeScript(customBotName = "") {
+  const blob = new Blob([generateStandaloneTeacherBridgePy(customBotName)], { type: "text/x-python;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -1085,8 +1106,8 @@ export function openTeacherSetupDialog({
     "aria-label": "本机桥接令牌",
   });
   const botInput = el("input", {
-    type: "text", class: "wb-setup-input", value: bridgeConfig.botName || "白费劲",
-    placeholder: "Orca 目标会话名称（默认：白费劲）",
+    type: "text", class: "wb-setup-input", value: bridgeConfig.botName || (guestMode ? "" : "白费劲"),
+    placeholder: guestMode ? "填写你的 Orca 会话名称（如：教学助手）" : "Orca 目标会话名称（默认：白费劲）",
     "aria-label": "Orca 会话名称",
   });
   if (!guestMode && bridgeConfig.token) {
@@ -1194,7 +1215,7 @@ export function openTeacherSetupDialog({
           el("button", {
             type: "button", class: "wb-ghost-btn",
             onClick: () => {
-              downloadTeacherBridgeScript();
+              downloadTeacherBridgeScript(botInput.value.trim());
               statusMsg.textContent = "已下载 suyue_teacher_bridge.py，请在终端运行上述命令";
             },
             text: "下载脚本 (.py)",
@@ -1208,10 +1229,12 @@ export function openTeacherSetupDialog({
             type: "button", class: "wb-primary-btn",
             onClick: async () => {
               statusMsg.textContent = "正在连接本机桥接…";
+              const nextBot = botInput.value.trim();
+              if (guestMode) saveTeacherBotName(nextBot);
               const ok = await onConnectBridge({
                 port: Number(portInput.value) || DEFAULT_BRIDGE_PORT,
                 token: tokenInput.value.trim(),
-                botName: botInput.value.trim() || "白费劲",
+                botName: guestMode ? nextBot : (nextBot || "白费劲"),
               });
               if (ok) dialog.close();
               else statusMsg.textContent = "未连上本机桥接或令牌不匹配，请确认脚本已在本地终端启动。";

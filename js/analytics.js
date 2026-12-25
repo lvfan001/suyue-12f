@@ -1,7 +1,95 @@
-/* suyue-shell-v2.6.1 */
+/* suyue-shell-v2.7.0 */
 // Student learning analytics view: unified Quiet-Luxury Warm-Paper / Pine / Slate
 // editorial format compatible with encrypted snapshots, local 127.0.0.1 bridge,
-// raw full_student_data.json, existing dashboard HTML exports, and schedule fallbacks.
+// raw full_student_data.json, existing dashboard HTML exports, and built-in AI prompt import.
+
+export const ANALYTICS_JSON_EXAMPLE = {
+  updatedAt: "2026-12-25 18:00",
+  sourceLabel: "AI 整理导入",
+  roster: [
+    {
+      name: "张明",
+      classType: "1v1",
+      system: "CAIE A-Level",
+      school: "示例国际高中",
+      lessons: 12,
+      hwAssigned: 10,
+      hwSubmitted: 9,
+      subRate: 90.0,
+      avgAcc: 84.5,
+      lastAcc: 88.0,
+      mockCount: 2,
+      mockAvg: 82.0,
+      pendingFb: 0,
+      lastLesson: "2026-12-24",
+    },
+  ],
+  homeworks: [
+    {
+      date: "2026-12-24",
+      student: "张明",
+      classType: "1v1",
+      name: "Ch15 卤代烃机理专项",
+      formal: true,
+      score: 44,
+      total: 50,
+      acc: 88.0,
+      submitted: true,
+      graded: true,
+      remark: "亲核取代步骤规范，注意标注反应条件。",
+    },
+  ],
+  mocks: [
+    {
+      date: "2026-12-20",
+      student: "张明",
+      name: "AS 有机阶段模考",
+      examHour: 75,
+      score: 41,
+      total: 50,
+      acc: 82.0,
+      reportStatus: "已提交",
+    },
+  ],
+  feedbacks: [
+    {
+      date: "2026-12-24",
+      student: "张明",
+      classType: "1v1",
+      course: "CAIE A-Level",
+      status: "已提交",
+      assistant: "教务助教",
+    },
+  ],
+  waitAlerts: [
+    {
+      student: "张明",
+      due: "2026-12-30 20:00",
+      className: "AS 阶段综合模考",
+    },
+  ],
+};
+
+export const ANALYTICS_GENERATION_PROMPT = `请把我提供的教学记录（作业批改记录、模考成绩表或课堂反馈记录）整理为严格合法的纯 JSON 文件，用于直接导入「课表与教学工作台」的学情统计面板。
+
+【严格格式要求】
+1. 只输出一个纯 JSON 对象（不要包含 Markdown 说明段落或注释），确保 JSON.parse 可直接解析；
+2. 顶层必须包含字段：updatedAt（"YYYY-MM-DD HH:mm"）、sourceLabel（如 "AI 整理导入"）、roster（数组）、homeworks（数组）、mocks（数组）、feedbacks（数组）、waitAlerts（数组，无则 []）；
+3. 姓名对齐：homeworks[].student、mocks[].student、feedbacks[].student、waitAlerts[].student 必须与 roster[].name 完全一致；
+4. 数值规范：所有百分比（subRate、avgAcc、lastAcc、mockAvg、acc）一律填 0–100 的纯数字（例如 88.0，不要带 "%" 符号），未知项填 null；
+5. 日期规范：所有 date / lastLesson 字段一律用 "YYYY-MM-DD"，并按日期降序排列（最新记录在前）；
+6. 字段说明：
+   - roster[]: { name, classType("1v1"或"小班"), system(课程体系), school, lessons, hwAssigned, hwSubmitted, subRate, avgAcc, lastAcc, mockCount, mockAvg, pendingFb, lastLesson }
+   - homeworks[]: { date, student, classType, name, formal(true/false), score, total, acc, submitted(true/false), graded(true/false), remark }
+   - mocks[]: { date, student, name, examHour(分钟数或null), score, total, acc, reportStatus("已提交"或"待填写") }
+   - feedbacks[]: { date, student, classType, course, status("已提交"或"待提交"), assistant }
+   - waitAlerts[]: { student, due("YYYY-MM-DD HH:mm"), className }
+
+【极简 1 条标准示例】
+${JSON.stringify(ANALYTICS_JSON_EXAMPLE, null, 2)}
+
+下面是我要整理的学生作业 / 模考 / 课堂反馈原始记录：
+（请在此粘贴或上传你的表格 / 截图 / 文字记录）`;
 
 function stripHtml(raw) {
   if (!raw) return "";
@@ -599,7 +687,7 @@ function drawBarChart(container, el, items, showTip, hideTip, onSelectItem) {
 
 export function renderAnalyticsView(root, {
   el, icon, dataset, viewState, topSlot = null, embedded = false,
-  onUpdateState, onOpenSetup, onLoadDemo, onJumpWorkbench,
+  onUpdateState, onOpenSetup, onLoadDemo, onJumpWorkbench, onImportAnalyticsFile,
 }) {
   const ui = viewState;
   root.replaceChildren();
@@ -623,9 +711,9 @@ export function renderAnalyticsView(root, {
       el("h1", { text: "学生学情统计" }),
       el("span", {
         class: "wb-source-pill",
-        text: dataset
+        text: dataset && !dataset.isFallback
           ? `${dataset.sourceLabel || "已同步学情"}${dataset.updatedAt ? " · " + dataset.updatedAt : ""}`
-          : "未接入本机学情数据",
+          : "暂无学情数据",
       }),
     ]),
     el("div", { class: "wb-header-actions" }, [
@@ -643,39 +731,99 @@ export function renderAnalyticsView(root, {
   const scroll = el("div", { class: "wb-scroll" });
   root.append(...[topSlot, header, scroll, tipEl].filter(Boolean));
 
-  if (!dataset || !dataset.roster?.length) {
+  if (!dataset || !dataset.roster?.length || dataset.isFallback) {
+    const fileInput = el("input", {
+      type: "file",
+      accept: ".json,.html",
+      hidden: true,
+      onChange: async (ev) => {
+        const f = ev.target.files?.[0];
+        if (!f || !onImportAnalyticsFile) return;
+        try {
+          const text = await f.text();
+          const parsed = f.name.toLowerCase().endsWith(".html")
+            ? normalizeAnalyticsDataset(extractDashboardJsonFromHtml(text))
+            : normalizeAnalyticsDataset((() => {
+                const obj = JSON.parse(text);
+                return obj?.analytics || obj;
+              })());
+          if (!parsed || !parsed.roster?.length) throw new Error("invalid_analytics_file");
+          parsed.sourceLabel = `本地导入 (${f.name})`;
+          onImportAnalyticsFile(parsed, f.name);
+        } catch {
+          statusLine.textContent = "未能识别该文件，请导入符合 Prompt 规范的学情 JSON 或学情看板 HTML。";
+          statusLine.hidden = false;
+        }
+        fileInput.value = "";
+      },
+    });
+    const statusLine = el("p", { class: "ana-empty-status", role: "status", hidden: true });
+    let copyTimer = null;
+    const copyLabel = el("span", { text: "复制生成学情 Prompt" });
+    const copyBtn = el("button", {
+      type: "button",
+      class: "wb-primary-btn ana-copy-prompt-btn",
+      "data-copied": "false",
+      onClick: async () => {
+        let copied = false;
+        try {
+          await navigator.clipboard.writeText(ANALYTICS_GENERATION_PROMPT);
+          copied = true;
+        } catch {
+          try {
+            const ta = document.createElement("textarea");
+            ta.value = ANALYTICS_GENERATION_PROMPT;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            copied = document.execCommand("copy");
+            ta.remove();
+          } catch { copied = false; }
+        }
+        if (copyTimer) clearTimeout(copyTimer);
+        if (copied) {
+          copyBtn.dataset.copied = "true";
+          copyLabel.textContent = "已复制 ✓";
+          copyTimer = setTimeout(() => {
+            copyBtn.dataset.copied = "false";
+            copyLabel.textContent = "复制生成学情 Prompt";
+          }, 1500);
+        } else {
+          statusLine.textContent = "浏览器未授权自动复制，可展开下方预览区手动全选复制。";
+          statusLine.hidden = false;
+        }
+      },
+    }, [copyLabel]);
+
     scroll.append(
-      el("section", { class: "wb-guide-card" }, [
-        el("h2", { text: "接入你自己的学生学情数据" }),
+      el("section", { class: "ana-empty-card", "aria-label": "暂无学生学情数据" }, [
+        el("h2", { class: "ana-empty-title", text: "暂无学生学情数据" }),
         el("p", {
-          class: "wb-guide-lead",
-          text: "学情统计支持读取每位在读学生的历次正式小测正确率、作业提交率、阶段模考得分率与课堂反馈记录。数据仅在你的浏览器本地或本机桥接中处理，不会上传公共服务器。",
+          class: "ana-empty-sub",
+          text: "课表与工作台待办已实时同步，历史成绩曲线与学情需借助 AI 整理后导入。",
         }),
-        el("div", { class: "wb-req-grid" }, [
-          el("div", { class: "wb-req-item" }, [
-            el("strong", { text: "1. 推荐：启动本机桥接脚本" }),
-            el("p", { text: "在电脑登录教学工作台后运行本机桥接脚本，网页自动读取你的在读学生课表、工作台与长期学情。" }),
-          ]),
-          el("div", { class: "wb-req-item" }, [
-            el("strong", { text: "2. 免安装：直读本地目录或文件" }),
-            el("p", { text: "可直接选择本地学生目录，或导入已生成的 full_student_data.json / 学生学情看板.html 立即渲染全部图表。" }),
-          ]),
+        el("div", { class: "ana-empty-actions" }, [
+          copyBtn,
+          el("button", {
+            type: "button",
+            class: "wb-ghost-btn",
+            onClick: () => (onImportAnalyticsFile ? fileInput.click() : onOpenSetup?.()),
+            text: "导入学情 JSON / 看板",
+          }),
         ]),
-        el("div", { class: "wb-guide-actions" }, [
-          el("button", { type: "button", class: "wb-primary-btn", onClick: onOpenSetup }, ["打开数据源接入面板"]),
-          el("button", { type: "button", class: "wb-ghost-btn", onClick: onLoadDemo }, ["载入匿名样例预览图表"]),
+        statusLine,
+        el("details", { class: "ana-prompt-details" }, [
+          el("summary", { text: "预览完整生成学情 Prompt" }),
+          el("pre", { class: "ana-prompt-pre", text: ANALYTICS_GENERATION_PROMPT }),
         ]),
+        fileInput,
       ])
     );
     return;
   }
 
-  if (dataset.isFallback) {
-    scroll.append(el("div", { class: "ana-notice-bar" }, [
-      el("span", { text: "当前仅根据三个月课表信号生成基础统计。连接本机桥接或导入学情数据文件后，即可查看历次作业与模考得分率曲线。" }),
-      el("button", { type: "button", class: "wb-inline-link", onClick: onOpenSetup }, ["立即接入完整学情"]),
-    ]));
-  } else if (dataset.isDemo) {
+  if (dataset.isDemo) {
     scroll.append(el("div", { class: "ana-notice-bar" }, [
       el("span", { text: "当前显示匿名演示样例数据，仅供体验筛选与图表联动。" }),
       el("button", { type: "button", class: "wb-inline-link", onClick: onOpenSetup }, ["切换为真实工作台数据"]),

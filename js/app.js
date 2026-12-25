@@ -1,4 +1,4 @@
-/* suyue-shell-v2.6.1 */
+/* suyue-shell-v2.7.0 */
 import {
   viewBox,
   shell,
@@ -8,7 +8,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=2.6.1";
+} from "./floorplan-data.js?v=2.7.0";
 import {
   validateEnvelope,
   validateSchedule,
@@ -18,7 +18,16 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=2.6.1";
+} from "./crypto.js?v=2.7.0";
+import {
+  resolveProxyUrl,
+  loadProxySession,
+  clearProxySession,
+  loadProxyCache,
+  saveProxyCache,
+  loginWithTeacherAccount,
+  fetchLiveTeacherWorkspace,
+} from "./proxy-client.js?v=2.7.0";
 import {
   getRoomById,
   findShortestPath,
@@ -27,16 +36,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=2.6.1";
-import { createPreferences } from "./preferences.js?v=2.6.1";
-import { exportMonthPdf, revokeAllExportUrls } from "./pdf.js?v=2.6.1";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=2.6.1";
+} from "./routing.js?v=2.7.0";
+import { createPreferences } from "./preferences.js?v=2.7.0";
+import { exportMonthPdf, revokeAllExportUrls } from "./pdf.js?v=2.7.0";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=2.7.0";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=2.6.1";
+} from "./analytics.js?v=2.7.0";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -48,7 +57,7 @@ import {
   buildOrcaRunPrompt,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=2.6.1";
+} from "./workbench.js?v=2.7.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -93,6 +102,8 @@ function saveTimelineZoom(z) {
 const state = {
   unlocked: false,
   unlocking: false,
+  authMode: "owner_offline", // "owner_offline" | "teacher_live" | "guest_local"
+  liveSession: null,
   guestMode: false,
   unlockGeneration: 0,
   envelope: null,
@@ -200,8 +211,15 @@ let orcaPollTimer = null;
 const RAIL_ORDER_KEY = "suyue-12f-rail-order-v1";
 const MOBILE_ORDER_KEY = "suyue-12f-mobile-order-v1";
 const GUEST_STARS_KEY = "suyue-12f-guest-stars-v1";
+const LIVE_SESSION_KEY = "suyue-12f-live-session-v1";
+const LIVE_CACHE_KEY = "suyue-12f-live-cache-v1";
+const PROXY_URL_KEY = "suyue-12f-proxy-url-v1";
 const DEFAULT_RAIL_ORDER = ["schedule", "timeline", "workbench", "analytics"];
 const DEFAULT_MOBILE_ORDER = ["schedule", "timeline", "map", "workbench"];
+
+function teacherStarsKey(uid) {
+  return `suyue-12f-teacher-stars-${String(uid || "local").replace(/[^A-Za-z0-9_-]/g, "_")}`;
+}
 
 function loadNavOrder(storageKey, defaults) {
   try {
@@ -1378,6 +1396,17 @@ async function manualRefresh() {
   state.refreshing = true;
   setRefreshUiState("loading");
 
+  if (state.authMode === "teacher_live" && state.liveSession) {
+    try {
+      const ok = await refreshLiveTeacherSession({ silentToast: true });
+      if (!state.unlocked) return;
+      setRefreshUiState(ok ? "success" : "error", ok ? 1250 : 2400);
+    } finally {
+      state.refreshing = false;
+    }
+    return;
+  }
+
   if (state.guestMode) {
     try {
       const ok = await handleRefreshBridge({ silentToast: true });
@@ -1562,6 +1591,8 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   state.unlocking = false;
   state.unlocked = true;
   state.guestMode = !envelope && !aesKey;
+  state.authMode = state.guestMode ? "guest_local" : "owner_offline";
+  state.liveSession = null;
   state.envelope = envelope;
   state.aesKey = aesKey;
   state.schedule = schedule;
@@ -1739,12 +1770,112 @@ function patchLiveClockNodes(focus, nowMs) {
 
 }
 
+async function refreshLiveTeacherSession({ silentToast = false } = {}) {
+  if (!state.liveSession || state.authMode !== "teacher_live") return false;
+  const session = state.liveSession;
+  const gen = state.unlockGeneration;
+  try {
+    const { schedule, workbench } = await fetchLiveTeacherWorkspace(session, {
+      includeOccupancy: true,
+      strict12fRoom: false,
+      proxyUrl: resolveProxyUrl(PROXY_URL_KEY),
+    });
+    if (gen !== state.unlockGeneration || state.authMode !== "teacher_live") return false;
+    saveProxyCache(LIVE_CACHE_KEY, session.teacherUid, { schedule, workbench });
+    applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveSelection: true });
+    return true;
+  } catch (err) {
+    if (gen !== state.unlockGeneration) return false;
+    if (err?.code === "session_expired") {
+      await lockApp(false, "登录会话已过期，请重新登录");
+      return false;
+    }
+    if (!silentToast) showToast(err?.message || "刷新失败，已保留当前课表", true, 3400);
+    return false;
+  }
+}
+
+function applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveSelection = false } = {}) {
+  const panelScroll = preserveSelection ? dom.panelStage?.scrollTop : 0;
+  state.unlocking = false;
+  state.unlocked = true;
+  state.authMode = "teacher_live";
+  state.liveSession = session;
+  state.guestMode = false;
+  state.envelope = null;
+  state.aesKey = null;
+  state.schedule = schedule;
+  state.studentsById = new Map((schedule.students || []).map((s) => [s.id, s]));
+  state.workbenchData = workbench || schedule.workbench || null;
+  // Never connect owner's preference Worker or auto-fill owner's bridge bot name
+  preferences.disconnect();
+  state.preferenceStatus = `仅本机（${session.teacherName || session.teacherUid}）`;
+  if (!preserveSelection) {
+    state.bridgeConfig = defaultBridgeConfig({ teacherMode: true });
+    // Keep analyticsData empty until teacher explicitly imports local analytics
+    state.analyticsData = null;
+  }
+
+  occupancySchedule = null;
+  occupancyDate = null;
+  occupancyRooms.clear();
+  stayPlansSchedule = null;
+  stayPlansByDate.clear();
+
+  const todayYmd = getBjtParts().ymd;
+  state.lastKnownBjtDate = todayYmd;
+
+  const validDates = new Set(schedule.windowDays.map((d) => d.date));
+  if (!preserveSelection || !validDates.has(state.selectedDate)) {
+    state.calendarMonth = null;
+    state.occupancyMinute = null;
+    state.selectedDate = validDates.has(todayYmd) ? todayYmd : schedule.windowDays[0].date;
+    state.userSelectedDate = false;
+  }
+  if (!preserveSelection || !state.calendarMonth ||
+      state.calendarMonth < schedule.windowDays[0].date.slice(0, 7) ||
+      state.calendarMonth > schedule.windowDays.at(-1).date.slice(0, 7)) {
+    state.calendarMonth = state.selectedDate.slice(0, 7);
+  }
+  if (state.filterStudentId && !state.studentsById.has(state.filterStudentId)) {
+    state.filterStudentId = null;
+  }
+  if (state.selectedLessonUid && !schedule.lessons.some((l) => l.lessonUid === state.selectedLessonUid)) {
+    state.selectedLessonUid = null;
+    if (state.subView === "lesson") state.subView = null;
+  }
+
+  // Strictly load per-teacher isolated local favorites
+  try {
+    const saved = JSON.parse(localStorage.getItem(teacherStarsKey(session.teacherUid)));
+    favorites.clear();
+    if (Array.isArray(saved)) {
+      for (const rid of saved) if (getRoomById(rid)) favorites.add(rid);
+    }
+  } catch { favorites.clear(); }
+
+  dom.timelineKey = "";
+  dom.workbenchKey = "";
+  dom.analyticsKey = "";
+
+  if (!dom.shellEl) {
+    startTimers();
+    renderApp();
+  } else {
+    updateUI();
+  }
+  if (panelScroll && dom.panelStage) dom.panelStage.scrollTop = panelScroll;
+}
+
 async function lockApp(broadcast = true, errorMessage = "") {
+  const prevAuthMode = state.authMode;
   const wasGuest = state.guestMode;
   preferences.disconnect();
   state.unlockGeneration += 1;
   state.unlocked = false;
   state.unlocking = false;
+  state.authMode = "owner_offline";
+  state.liveSession = null;
   state.guestMode = false;
   state.aesKey = null;
   state.schedule = null;
@@ -1806,11 +1937,14 @@ async function lockApp(broadcast = true, errorMessage = "") {
   document.removeEventListener("pointerdown", handleGlobalPointerDown);
   dom = {};
   appRoot.replaceChildren();
-  if (!wasGuest) {
+  if (prevAuthMode === "teacher_live") {
+    clearProxySession(LIVE_SESSION_KEY, LIVE_CACHE_KEY);
+  } else if (!wasGuest) {
     await clearRememberedKey();
     if (broadcast && lockSync) lockSync.broadcastLock();
   }
-  renderUnlockScreen(errorMessage);
+  const nextLoginMode = errorMessage && errorMessage.includes("口令") ? "owner" : "teacher";
+  renderUnlockScreen(errorMessage, nextLoginMode);
 }
 
 function buildEmptyGuestSchedule() {
@@ -1897,20 +2031,158 @@ function enterGuestTeacherMode() {
 
 // ===== Unlock Screen =====
 
-function renderUnlockScreen(initialError = "") {
+function renderUnlockScreen(initialError = "", mode = "teacher") {
   appRoot.innerHTML = "";
   let passwordVisible = false;
 
-  const input = htmlEl("input", {
-    id: "passphrase-input",
+  if (mode === "owner") {
+    const input = htmlEl("input", {
+      id: "passphrase-input",
+      class: "unlock-input",
+      type: "password",
+      placeholder: "输入主人离线口令",
+      autocomplete: "current-password",
+      autocapitalize: "off",
+      autocorrect: "off",
+      spellcheck: "false",
+      "aria-label": "口令",
+      required: true,
+    });
+
+    const toggleBtn = htmlEl(
+      "button",
+      {
+        type: "button",
+        class: "unlock-toggle",
+        "aria-label": "显示口令",
+        "aria-pressed": "false",
+        onClick: () => {
+          passwordVisible = !passwordVisible;
+          input.type = passwordVisible ? "text" : "password";
+          toggleBtn.setAttribute("aria-label", passwordVisible ? "隐藏口令" : "显示口令");
+          toggleBtn.setAttribute("aria-pressed", String(passwordVisible));
+          toggleBtn.replaceChildren(createIconSvg(passwordVisible ? "eye-off" : "eye"));
+          input.focus();
+        },
+      },
+      [createIconSvg("eye")]
+    );
+
+    const submitBtn = bindPress(htmlEl("button", { type: "submit", class: "unlock-submit", text: "解锁离线快照" }));
+    const errorEl = htmlEl("p", { class: "unlock-error", role: "alert", "aria-live": "assertive", text: initialError });
+
+    const form = htmlEl(
+      "form",
+      {
+        class: "unlock-card",
+        "data-login-mode": "owner",
+        novalidate: true,
+        onSubmit: async (ev) => {
+          ev.preventDefault();
+          if (state.unlocking) return;
+          const passphrase = input.value;
+          if (!passphrase) {
+            errorEl.textContent = "请输入口令";
+            input.focus();
+            return;
+          }
+          const gen = ++state.unlockGeneration;
+          state.unlocking = true;
+          submitBtn.disabled = true;
+          submitBtn.textContent = "解锁中…";
+          errorEl.textContent = "";
+
+          try {
+            let envelope = state.envelope;
+            if (!envelope) {
+              try {
+                envelope = await loadStartupEnvelope();
+                state.envelope = envelope;
+              } catch {
+                if (gen !== state.unlockGeneration) return;
+                errorEl.textContent = "离线数据不可用";
+                input.focus();
+                return;
+              }
+            }
+
+            let aesKey;
+            let schedule;
+            try {
+              aesKey = await deriveAesKey(passphrase, envelope);
+              schedule = await decryptSchedule(envelope, aesKey);
+            } catch (err) {
+              if (gen !== state.unlockGeneration) return;
+              errorEl.textContent = err && err.name === "OperationError" ? "口令不正确" : "数据校验失败";
+              input.focus();
+              input.select();
+              return;
+            }
+
+            if (gen !== state.unlockGeneration) return;
+            input.value = "";
+            await saveRememberedKey(envelope, aesKey);
+            try { navigator.storage?.persist?.().catch(() => {}); } catch { /* ignore */ }
+            if (gen !== state.unlockGeneration) return;
+            applyUnlockedSchedule(schedule, envelope, aesKey, false);
+          } finally {
+            if (gen === state.unlockGeneration && !state.unlocked) {
+              state.unlocking = false;
+              submitBtn.disabled = false;
+              submitBtn.textContent = "解锁离线快照";
+            }
+          }
+        },
+      },
+      [
+        htmlEl("div", { class: "unlock-brand" }, [
+          htmlEl("h1", { class: "unlock-title", text: "苏悦 12F" }),
+          htmlEl("p", { class: "unlock-subtitle", text: "主人离线加密快照解锁" }),
+        ]),
+        htmlEl("label", { class: "sr-only", for: "passphrase-input", text: "口令" }),
+        htmlEl("div", { class: "unlock-field" }, [input, toggleBtn]),
+        submitBtn,
+        errorEl,
+        htmlEl("div", { class: "unlock-alt-row" }, [
+          htmlEl("button", {
+            type: "button",
+            class: "unlock-alt-link",
+            onClick: () => renderUnlockScreen("", "teacher"),
+            text: "← 返回教师工作台登录",
+          }),
+        ]),
+      ]
+    );
+
+    appRoot.appendChild(htmlEl("main", { class: "unlock-screen" }, [form]));
+    input.focus();
+    return;
+  }
+
+  // Default: Teacher Workbench Account + Password Login
+  const userInput = htmlEl("input", {
+    id: "teacher-username-input",
+    class: "unlock-input",
+    type: "text",
+    placeholder: "教师工作台账号",
+    autocomplete: "username",
+    autocapitalize: "off",
+    autocorrect: "off",
+    spellcheck: "false",
+    "aria-label": "教师工作台账号",
+    required: true,
+  });
+
+  const pwdInput = htmlEl("input", {
+    id: "teacher-password-input",
     class: "unlock-input",
     type: "password",
-    placeholder: "输入访问口令",
+    placeholder: "密码",
     autocomplete: "current-password",
     autocapitalize: "off",
     autocorrect: "off",
     spellcheck: "false",
-    "aria-label": "口令",
+    "aria-label": "密码",
     required: true,
   });
 
@@ -1919,81 +2191,80 @@ function renderUnlockScreen(initialError = "") {
     {
       type: "button",
       class: "unlock-toggle",
-      "aria-label": "显示口令",
+      "aria-label": "显示密码",
       "aria-pressed": "false",
       onClick: () => {
         passwordVisible = !passwordVisible;
-        input.type = passwordVisible ? "text" : "password";
-        toggleBtn.setAttribute("aria-label", passwordVisible ? "隐藏口令" : "显示口令");
+        pwdInput.type = passwordVisible ? "text" : "password";
+        toggleBtn.setAttribute("aria-label", passwordVisible ? "隐藏密码" : "显示密码");
         toggleBtn.setAttribute("aria-pressed", String(passwordVisible));
         toggleBtn.replaceChildren(createIconSvg(passwordVisible ? "eye-off" : "eye"));
-        input.focus();
+        pwdInput.focus();
       },
     },
     [createIconSvg("eye")]
   );
 
-  const submitBtn = bindPress(htmlEl("button", { type: "submit", class: "unlock-submit", text: "解锁" }));
+  const submitBtn = bindPress(htmlEl("button", {
+    type: "submit",
+    class: "unlock-submit",
+    text: "登录并拉取我的课表与工作台",
+  }));
   const errorEl = htmlEl("p", { class: "unlock-error", role: "alert", "aria-live": "assertive", text: initialError });
 
   const form = htmlEl(
     "form",
     {
       class: "unlock-card",
+      "data-login-mode": "teacher",
       novalidate: true,
       onSubmit: async (ev) => {
         ev.preventDefault();
         if (state.unlocking) return;
-        const passphrase = input.value;
-        if (!passphrase) {
-          errorEl.textContent = "请输入口令";
-          input.focus();
+        const userName = userInput.value.trim();
+        const password = pwdInput.value;
+        if (!userName || !password) {
+          errorEl.textContent = "请输入工作台账号和密码";
+          (userName ? pwdInput : userInput).focus();
           return;
         }
         const gen = ++state.unlockGeneration;
         state.unlocking = true;
         submitBtn.disabled = true;
-        submitBtn.textContent = "解锁中…";
+        submitBtn.textContent = "正在登录并拉取课表…";
         errorEl.textContent = "";
 
         try {
-          let envelope = state.envelope;
-          if (!envelope) {
-            try {
-              envelope = await loadStartupEnvelope();
-              state.envelope = envelope;
-            } catch {
-              if (gen !== state.unlockGeneration) return;
-              errorEl.textContent = "离线数据不可用";
-              input.focus();
-              return;
-            }
-          }
-
-          let aesKey;
-          let schedule;
-          try {
-            aesKey = await deriveAesKey(passphrase, envelope);
-            schedule = await decryptSchedule(envelope, aesKey);
-          } catch (err) {
-            if (gen !== state.unlockGeneration) return;
-            errorEl.textContent = err && err.name === "OperationError" ? "口令不正确" : "数据校验失败";
-            input.focus();
-            input.select();
-            return;
-          }
-
+          const proxyUrl = resolveProxyUrl(PROXY_URL_KEY);
+          const { session, initialTimetable, win } = await loginWithTeacherAccount({
+            userName,
+            password,
+            proxyUrl,
+            storageKey: LIVE_SESSION_KEY,
+          });
+          pwdInput.value = "";
           if (gen !== state.unlockGeneration) return;
-          input.value = "";
-          await saveRememberedKey(envelope, aesKey);
-          try { navigator.storage?.persist?.().catch(() => {}); } catch { /* ignore */ }
+          submitBtn.textContent = "正在同步课表、工作台与 12F 教室…";
+          const { schedule, workbench } = await fetchLiveTeacherWorkspace(session, {
+            includeOccupancy: true,
+            strict12fRoom: false,
+            proxyUrl,
+            initialTimetable,
+            win,
+          });
           if (gen !== state.unlockGeneration) return;
-          applyUnlockedSchedule(schedule, envelope, aesKey, false);
+          saveProxyCache(LIVE_CACHE_KEY, session.teacherUid, { schedule, workbench });
+          applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveSelection: false });
+        } catch (err) {
+          if (gen !== state.unlockGeneration) return;
+          errorEl.textContent = err?.message || "登录失败，请检查账号和密码";
+          pwdInput.focus();
+          pwdInput.select();
         } finally {
           if (gen === state.unlockGeneration && !state.unlocked) {
             state.unlocking = false;
             submitBtn.disabled = false;
-            submitBtn.textContent = "解锁";
+            submitBtn.textContent = "登录并拉取我的课表与工作台";
           }
         }
       },
@@ -2001,25 +2272,39 @@ function renderUnlockScreen(initialError = "") {
     [
       htmlEl("div", { class: "unlock-brand" }, [
         htmlEl("h1", { class: "unlock-title", text: "苏悦 12F" }),
-        htmlEl("p", { class: "unlock-subtitle", text: "端到端加密课表与教室导览" }),
+        htmlEl("p", { class: "unlock-subtitle", text: "教师工作台课表、待办与教室导览" }),
       ]),
-      htmlEl("label", { class: "sr-only", for: "passphrase-input", text: "口令" }),
-      htmlEl("div", { class: "unlock-field" }, [input, toggleBtn]),
+      htmlEl("div", { class: "unlock-fields-stack" }, [
+        htmlEl("label", { class: "sr-only", for: "teacher-username-input", text: "教师工作台账号" }),
+        userInput,
+        htmlEl("label", { class: "sr-only", for: "teacher-password-input", text: "密码" }),
+        htmlEl("div", { class: "unlock-field" }, [pwdInput, toggleBtn]),
+      ]),
       submitBtn,
       errorEl,
-      htmlEl("div", { class: "unlock-teacher-sep", "aria-hidden": "true" }, [
-        htmlEl("span", { text: "多教师本地工作台" }),
+      htmlEl("p", { class: "unlock-privacy-note", text: "直连工作台实时拉取，浏览器不保存明文密码" }),
+      htmlEl("div", { class: "unlock-alt-row" }, [
+        htmlEl("button", {
+          type: "button",
+          class: "unlock-alt-link",
+          "data-action": "switch-owner-passphrase",
+          onClick: () => renderUnlockScreen("", "owner"),
+          text: "主人离线口令",
+        }),
+        htmlEl("span", { class: "unlock-alt-dot", "aria-hidden": "true", text: "·" }),
+        htmlEl("button", {
+          type: "button",
+          class: "unlock-alt-link",
+          "data-action": "enter-guest-mode",
+          onClick: () => enterGuestTeacherMode(),
+          text: "本地导入 / 匿名样例",
+        }),
       ]),
-      htmlEl("button", {
-        type: "button",
-        class: "unlock-teacher-btn",
-        onClick: () => enterGuestTeacherMode(),
-      }, [createIconSvg("workbench", 16), htmlEl("span", { text: "其他教师接入自己的工作台" })]),
     ]
   );
 
   appRoot.appendChild(htmlEl("main", { class: "unlock-screen" }, [form]));
-  input.focus();
+  userInput.focus();
 }
 
 // ===== Static Architectural Floorplan SVG =====
@@ -2414,7 +2699,7 @@ function createDesktopRail() {
     onClick: () => handleExportMonth(),
   }, [createIconSvg("download", 17)]);
 
-  const lockLabel = state.guestMode ? "退出教师模式" : "锁定";
+  const lockLabel = state.authMode === "teacher_live" ? "退出登录" : state.guestMode ? "退出教师模式" : "锁定";
   const lockBtn = htmlEl("button", {
     type: "button",
     class: "rail-btn is-lock",
@@ -2933,7 +3218,7 @@ function renderMoreMenuItems() {
       class: "more-menu-item is-danger",
       role: "menuitem",
       onClick: () => { closeMoreMenu(); lockApp(true); },
-    }, [htmlEl("span", { text: state.guestMode ? "退出教师模式" : "锁定" })]),
+    }, [htmlEl("span", { text: state.authMode === "teacher_live" ? "退出登录" : state.guestMode ? "退出教师模式" : "锁定" })]),
   ];
   dom.moreMenu.replaceChildren(...menuItems.filter(Boolean));
 }
@@ -3155,7 +3440,7 @@ async function handleRunOrca({ preset, teacherNote, copyOnly }) {
 
 function getEffectiveAnalytics(nowYmd) {
   if (state.analyticsData) return state.analyticsData;
-  if (state.schedule?.students?.length) {
+  if (state.authMode === "owner_offline" && state.schedule?.students?.length) {
     return buildScheduleFallbackAnalytics(state.schedule, nowYmd);
   }
   return null;
@@ -3191,11 +3476,11 @@ function openSetupModal() {
     bridgeConfig: state.bridgeConfig || defaultBridgeConfig(),
     bridgeInfo: state.bridgeInfo,
     localFolderScan: state.localFolderScan,
-    guestMode: state.guestMode,
+    guestMode: state.guestMode || state.authMode === "teacher_live",
     nowYmd,
     onConnectBridge: async (nextCfg) => {
       if (!state.unlocked || state.unlockGeneration !== generation) return;
-      if (!state.guestMode && state.schedule.localBridge) {
+      if (state.authMode === "owner_offline" && state.schedule.localBridge) {
         nextCfg = { ...state.schedule.localBridge, botName: "白费劲" };
       }
       state.bridgeInfo = { reachable: false, authenticated: false, orcaAgents: [] };
@@ -3299,6 +3584,13 @@ function displayWorkbench(now) {
       onOpenSetup: openSetupModal,
       onLoadDemo: loadDemoDatasets,
       onJumpWorkbench: (student) => showWorkbench(student, "tasks"),
+      onImportAnalyticsFile: (parsed, fileName) => {
+        state.analyticsData = parsed;
+        dom.analyticsKey = "";
+        dom.workbenchKey = "";
+        showToast(`已导入学情 ${fileName}`, false, 2400);
+        updateUI();
+      },
     });
     const scrollEl = dom.workbenchStage.querySelector(".wb-scroll");
     if (scrollEl) scrollEl.scrollTop = top;
@@ -3343,6 +3635,13 @@ function displayAnalytics(now) {
     onOpenSetup: openSetupModal,
     onLoadDemo: loadDemoDatasets,
     onJumpWorkbench: (student) => showWorkbench(student),
+    onImportAnalyticsFile: (parsed, fileName) => {
+      state.analyticsData = parsed;
+      dom.analyticsKey = "";
+      dom.workbenchKey = "";
+      showToast(`已导入学情 ${fileName}`, false, 2400);
+      updateUI();
+    },
   });
   const scrollEl = dom.analyticsStage.querySelector(".wb-scroll");
   if (scrollEl) scrollEl.scrollTop = top;
@@ -3586,7 +3885,17 @@ function buildDayStudentInspector(container, lesson, { isMobileDrawer = false, o
     ]),
     recItems.length
       ? htmlEl("div", { class: "day-rec-list" }, recItems)
-      : htmlEl("p", { class: "day-rec-empty", text: "暂无近期学情" }),
+      : (!dataset || dataset.isFallback)
+        ? htmlEl("div", { class: "day-rec-empty-wrap" }, [
+            htmlEl("p", { class: "day-rec-empty", text: "暂无学情 · 需额外生成" }),
+            htmlEl("button", {
+              type: "button",
+              class: "day-rec-prompt-btn",
+              onClick: () => { onClose?.(); showAnalytics(); },
+              text: "获取生成 Prompt / 导入",
+            }),
+          ])
+        : htmlEl("p", { class: "day-rec-empty", text: "暂无近期学情" }),
   ]));
 
   // Footer CTA buttons
@@ -3701,7 +4010,9 @@ function showSchedule() {
 function toggleFavorite(id) {
   if (favorites.has(id)) favorites.delete(id);
   else favorites.add(id);
-  if (state.guestMode) {
+  if (state.authMode === "teacher_live" && state.liveSession) {
+    try { localStorage.setItem(teacherStarsKey(state.liveSession.teacherUid), JSON.stringify([...favorites])); } catch { /* ignore */ }
+  } else if (state.guestMode) {
     try { localStorage.setItem(GUEST_STARS_KEY, JSON.stringify([...favorites])); } catch { /* ignore */ }
   } else {
     preferences.set(id, favorites.has(id));
@@ -5475,7 +5786,7 @@ function renderMapOptionsPopover() {
       "aria-checked": String(state[key]),
       onClick: event => {
         state[key] = !state[key];
-        if (!state.guestMode) preferences.set(key, state[key]);
+        if (state.authMode === "owner_offline") preferences.set(key, state[key]);
         event.currentTarget.setAttribute("aria-checked", String(state[key]));
         applyMapDisplay();
       },
@@ -6097,43 +6408,72 @@ async function init() {
     }
   });
 
-  // Attempt auto-unlock with remembered CryptoKey
+  // 1. Attempt auto-unlock with remembered owner CryptoKey (seamless mobile reopen)
   const gen = ++state.unlockGeneration;
   let envelope = null;
   try {
     envelope = await loadStartupEnvelope();
     state.envelope = envelope;
   } catch {
-    renderUnlockScreen("离线数据不可用");
-    return;
+    envelope = null;
   }
 
   if (gen !== state.unlockGeneration) return;
-  const rememberedKey = await loadRememberedKey(envelope);
-  if (gen !== state.unlockGeneration) return;
-
-  if (rememberedKey) {
-    try {
-      const schedule = await decryptSchedule(envelope, rememberedKey);
-      if (gen !== state.unlockGeneration) return;
-      try { navigator.storage?.persist?.().catch(() => {}); } catch { /* ignore */ }
-      applyUnlockedSchedule(schedule, envelope, rememberedKey, false);
-      return;
-    } catch (err) {
-      if (err && err.name === "OperationError") {
-        await clearRememberedKey();
-      } else if (err && String(err.message || "").startsWith("invalid_")) {
-        try {
-          const reg = await navigator.serviceWorker?.getRegistration();
-          if (reg) await reg.update();
-        } catch { /* ignore */ }
-        renderUnlockScreen("发现新版本，正在更新，请重开页面");
+  if (envelope) {
+    const rememberedKey = await loadRememberedKey(envelope);
+    if (gen !== state.unlockGeneration) return;
+    if (rememberedKey) {
+      try {
+        const schedule = await decryptSchedule(envelope, rememberedKey);
+        if (gen !== state.unlockGeneration) return;
+        try { navigator.storage?.persist?.().catch(() => {}); } catch { /* ignore */ }
+        applyUnlockedSchedule(schedule, envelope, rememberedKey, false);
         return;
+      } catch (err) {
+        if (err && err.name === "OperationError") {
+          await clearRememberedKey();
+        } else if (err && String(err.message || "").startsWith("invalid_")) {
+          try {
+            const reg = await navigator.serviceWorker?.getRegistration();
+            if (reg) await reg.update();
+          } catch { /* ignore */ }
+          renderUnlockScreen("发现新版本，正在更新，请重开页面", "owner");
+          return;
+        }
       }
     }
   }
 
-  renderUnlockScreen();
+  // 2. Attempt auto-resume saved teacher live session
+  const savedLiveSession = loadProxySession(LIVE_SESSION_KEY);
+  if (gen !== state.unlockGeneration) return;
+  if (savedLiveSession) {
+    const cached = loadProxyCache(LIVE_CACHE_KEY, savedLiveSession.teacherUid);
+    if (cached?.schedule) {
+      applyLiveTeacherWorkspace(savedLiveSession, cached, { preserveSelection: false });
+      void refreshLiveTeacherSession({ silentToast: true });
+      return;
+    }
+    try {
+      const liveData = await fetchLiveTeacherWorkspace(savedLiveSession, {
+        includeOccupancy: true,
+        strict12fRoom: false,
+        proxyUrl: resolveProxyUrl(PROXY_URL_KEY),
+      });
+      if (gen !== state.unlockGeneration) return;
+      saveProxyCache(LIVE_CACHE_KEY, savedLiveSession.teacherUid, liveData);
+      applyLiveTeacherWorkspace(savedLiveSession, liveData, { preserveSelection: false });
+      return;
+    } catch (err) {
+      if (gen !== state.unlockGeneration) return;
+      clearProxySession(LIVE_SESSION_KEY, LIVE_CACHE_KEY);
+      renderUnlockScreen(err?.code === "session_expired" ? "登录会话已过期，请重新登录" : "", "teacher");
+      return;
+    }
+  }
+
+  // 3. Default login screen: Teacher Workbench Account + Password (with quiet Owner Passphrase option)
+  renderUnlockScreen("", "teacher");
 }
 
 init();

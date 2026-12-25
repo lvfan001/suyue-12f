@@ -1,4 +1,4 @@
-/* suyue-shell-v2.6.1 */
+/* suyue-shell-v2.7.0 */
 
 *,
 *::before,
@@ -6114,4 +6114,178 @@ button.detail-name-btn:hover {
   .wb-setup-fields input:nth-child(3),
   .wb-setup-fields button { grid-column: 1 / -1; }
   .ana-search { max-width: none; }
+}
+
+/* ===== Unified Teacher Account Login & Analytics Empty Prompt State (v2.7.0 / Lite) ===== */
+.unlock-fields-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.unlock-alt-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 2px;
+}
+
+.unlock-alt-link {
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  background: transparent;
+  transition: color 140ms var(--ease-out), background 140ms var(--ease-out);
+}
+
+.unlock-alt-link:hover {
+  color: var(--pine);
+  background: rgba(18, 92, 75, 0.06);
+}
+
+.unlock-alt-dot {
+  color: var(--ink-muted);
+  font-size: 11px;
+  user-select: none;
+}
+
+.unlock-privacy-note {
+  margin: 0;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.5;
+}
+
+.ana-empty-card {
+  max-width: 680px;
+  margin: 24px auto;
+  padding: 28px 26px;
+  border-radius: var(--r-xl);
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  box-shadow: var(--elev-card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ana-empty-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.ana-empty-sub {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
+.ana-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.ana-copy-prompt-btn {
+  min-width: 164px;
+  justify-content: center;
+  transition: background 150ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.ana-copy-prompt-btn[data-copied="true"] {
+  background: #1B6B56;
+}
+
+.ana-empty-status {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--low-hours, #9A5B13);
+}
+
+.ana-prompt-details {
+  margin-top: 6px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 12px;
+}
+
+.ana-prompt-details summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  user-select: none;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ana-prompt-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.ana-prompt-details summary::before {
+  content: "▸";
+  display: inline-block;
+  transition: transform 160ms var(--ease-out);
+}
+
+.ana-prompt-details[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.ana-prompt-pre {
+  margin: 10px 0 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg, #F4F2EE);
+  border: 1px solid var(--hairline);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.day-rec-empty-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.day-rec-empty-wrap .day-rec-empty {
+  margin: 0;
+}
+
+.day-rec-prompt-btn {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface);
+  color: var(--pine);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: background 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+
+.day-rec-prompt-btn:hover {
+  background: var(--pine-soft);
+  border-color: var(--pine);
 }
