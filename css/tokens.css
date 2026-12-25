@@ -1,4 +1,4 @@
-/* suyue-shell-v2.7.0 */
+/* suyue-shell-v2.8.0 */
 :root {
   color-scheme: light;
 
@@ -49,21 +49,30 @@
   --terra-ink: #8C3B1C;
   --terra-border: rgba(194, 86, 45, 0.2);
 
-  /* Mode tags (editorial palette; OMO unified with offline pine; online distinct cool sky-slate + dashed) */
-  --omo-bg: #E5F0EA;
-  --omo-ink: #1D4B3D;
-  --omo-border: #BBD6C9;
+  /* Mode tags (unified editorial geometry; distinguished purely by balanced Pine vs Ocean-Cobalt hues) */
+  --omo-bg: #EBF5F0;
+  --omo-ink: #164C3F;
+  --omo-border: #B8D5C7;
 
-  --offline-bg: #E5F0EA;
-  --offline-ink: #1D4B3D;
-  --offline-border: #BBD6C9;
-  --offline-bar: #125C4B;
+  --offline-bg: #EBF5F0;
+  --offline-bg-grad: linear-gradient(180deg, #F2F9F5 0%, #E7F2EC 100%);
+  --offline-ink: #164C3F;
+  --offline-border: #B8D5C7;
+  --offline-bar: #166552;
+  --offline-badge-bg: #166552;
+  --offline-badge-border: rgba(14, 77, 62, 0.28);
+  --offline-row-tint: rgba(22, 101, 82, 0.028);
+  --offline-row-hover: rgba(22, 101, 82, 0.068);
 
-  --online-bg: #F0F6FC;
-  --online-ink: #1E537D;
-  --online-border: #689BC4;
-  --online-bar: #3B7CB0;
-  --online-badge-bg: #E3F0FB;
+  --online-bg: #EBF4FC;
+  --online-bg-grad: linear-gradient(180deg, #F2F8FE 0%, #E6F1FB 100%);
+  --online-ink: #174B7A;
+  --online-border: #AECDE9;
+  --online-bar: #1E6FB8;
+  --online-badge-bg: #1E6FB8;
+  --online-badge-border: rgba(20, 82, 140, 0.28);
+  --online-row-tint: rgba(30, 111, 184, 0.032);
+  --online-row-hover: rgba(30, 111, 184, 0.075);
 
   /* Alert & signal semantics */
   --final: #B03A33;

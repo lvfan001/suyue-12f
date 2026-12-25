@@ -1,4 +1,4 @@
-/* suyue-shell-v2.7.0 */
+/* suyue-shell-v2.8.0 */
 const weekdays = "一二三四五六日";
 const modes = { offline: "线下", online: "线上" };
 const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
@@ -464,7 +464,6 @@ export function renderTimeline(root, {
       const ringNode = hoursRingFor ? hoursRingFor(l, { size: ringSize }) : null;
 
       const placeBadge = el("span", { class: `te-place is-${vMode}` }, [
-        isOnline ? icon("online", isUltra || isCompact ? 10 : 11) : null,
         el("span", { text: placeCode }),
       ]);
 

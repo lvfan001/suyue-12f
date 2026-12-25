@@ -1,4 +1,4 @@
-/* suyue-shell-v2.7.0 */
+/* suyue-shell-v2.8.0 */
 // Stateless VisionESchool proxy client for teacher account + password live login.
 // Security: NEVER stores plaintext passwords; stores only session token + profile.
 // Supports both Official Edition (includeOccupancy: true) and Lite Edition (includeOccupancy: false).
@@ -261,6 +261,280 @@ async function runPool(items, limit, worker) {
   }));
 }
 
+function cleanHours(v) {
+  const n = Math.max(0, Number(v) || 0);
+  const r = Math.round(n * 100) / 100;
+  return Number.isInteger(r) ? r : r;
+}
+
+function subHours(a, b) {
+  return cleanHours(Math.max(0, Math.round((Number(a) - Number(b)) * 100) / 100));
+}
+
+function addHours(a, b) {
+  return cleanHours(Math.round((Number(a) + Number(b)) * 100) / 100);
+}
+
+function isPiecewiseOrder(rawTotal, durHours, distinctClassCount) {
+  if (rawTotal === null || rawTotal === undefined || durHours <= 0) return false;
+  if (rawTotal <= durHours + 1e-6) return true;
+  if (distinctClassCount >= 2 && rawTotal <= durHours * 2 + 1e-6) return true;
+  return false;
+}
+
+const lessonMetaMap = new WeakMap();
+
+export function reconcileRealScheduleHours(schedule, {
+  studentScheduledCourses = null,
+  teacherUid = "",
+  nowMs = Date.now(),
+} = {}) {
+  const lessons = Array.isArray(schedule?.lessons) ? schedule.lessons : [];
+  const existingStudentsById = new Map((schedule?.students || []).map((s) => [s.id, s]));
+  const tid = String(teacherUid || "").trim();
+
+  // Build authoritative map (studentUid::courseUid -> { total, consumed, remaining })
+  const scMap = new Map();
+  if (studentScheduledCourses && typeof studentScheduledCourses === "object") {
+    for (const [sidRaw, entry] of Object.entries(studentScheduledCourses)) {
+      const sid = String(sidRaw || "").trim();
+      if (!sid) continue;
+      const rows = Array.isArray(entry) ? entry : (entry?.ok && Array.isArray(entry.rows) ? entry.rows : null);
+      if (!rows) continue;
+      for (const r of rows) {
+        if (!r || typeof r !== "object") continue;
+        const rTid = String(r.teacherUid || "").trim();
+        if (tid && rTid && rTid !== tid) continue;
+        const cuid = String(r.courseUid || "").trim();
+        if (!cuid) continue;
+        const tot = parseHours(r.totalCsHour);
+        const consumed = parseHours(r.scheduledConsumeCsHour);
+        let notConsumed = parseHours(r.scheduledNotConsumeCsHour);
+        if (tot === null || tot <= 0) continue;
+        if (notConsumed === null) notConsumed = subHours(tot, consumed ?? 0);
+        const consVal = consumed ?? subHours(tot, notConsumed);
+        const key = `${sid}::${cuid}`;
+        const prev = scMap.get(key);
+        if (!prev) {
+          scMap.set(key, {
+            total: cleanHours(tot),
+            consumed: cleanHours(consVal),
+            remaining: cleanHours(notConsumed),
+          });
+        } else {
+          prev.total = addHours(prev.total, tot);
+          prev.consumed = addHours(prev.consumed, consVal);
+          prev.remaining = addHours(prev.remaining, notConsumed);
+        }
+      }
+    }
+  }
+
+  const byStudentCourse = new Map();
+  const studentCourseUids = new Map();
+  const metaOf = (l) => {
+    const m = lessonMetaMap.get(l);
+    if (m) return m;
+    const dur = Math.round(((l.endMs || 0) - (l.startMs || 0)) / 3600000 * 10000) / 10000;
+    return {
+      courseUid: "",
+      lessonStatus: null,
+      durationHours: dur,
+      rawHoursArranged: parseHours(l.hoursArranged),
+      rawHoursTotal: parseHours(l.hoursTotal),
+    };
+  };
+
+  for (const l of lessons) {
+    const m = metaOf(l);
+    const ckey = m.courseUid ? `uid:${m.courseUid}` : `short:${l.courseShort}:${l.isGroup ? "g" : "s"}`;
+    for (const sid of l.studentIds || []) {
+      const k = `${sid}||${ckey}`;
+      if (!byStudentCourse.has(k)) byStudentCourse.set(k, { sid, ckey, courseUid: m.courseUid, seq: [] });
+      byStudentCourse.get(k).seq.push(l);
+      if (m.courseUid) {
+        if (!studentCourseUids.has(sid)) studentCourseUids.set(sid, new Set());
+        studentCourseUids.get(sid).add(m.courseUid);
+      }
+    }
+  }
+
+  const perStudentLesson = new Map();
+  for (const { sid, courseUid, seq } of byStudentCourse.values()) {
+    seq.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs || a.lessonUid.localeCompare(b.lessonUid));
+    const distinctClasses = new Set(seq.filter((l) => metaOf(l).rawHoursTotal !== null).map((l) => l.classUid)).size;
+    const sc = courseUid ? scMap.get(`${sid}::${courseUid}`) : null;
+
+    if (sc && sc.total > 0) {
+      const tot = sc.total;
+      const remNow = Math.min(tot, sc.remaining);
+      const consumedSeq = [];
+      const unconsumedSeq = [];
+      for (const l of seq) {
+        const m = metaOf(l);
+        const isDone = m.lessonStatus !== null ? m.lessonStatus === 2 : l.endMs <= nowMs;
+        if (isDone) consumedSeq.push(l);
+        else unconsumedSeq.push(l);
+      }
+      let cumU = 0;
+      for (const l of unconsumedSeq) {
+        const m = metaOf(l);
+        cumU = Math.round((cumU + m.durationHours) * 10000) / 10000;
+        const rem = subHours(remNow, cumU);
+        const arr = subHours(tot, rem);
+        const piecewise = isPiecewiseOrder(m.rawHoursTotal, m.durationHours, distinctClasses);
+        const isFinal = Boolean(tot > 0 && rem === 0 && tot > m.durationHours + 1e-6 && !piecewise);
+        perStudentLesson.set(`${sid}::${l.lessonUid}`, {
+          hoursTotal: tot,
+          hoursArranged: arr,
+          hoursRemaining: rem,
+          isFinal,
+        });
+      }
+      let cumC = 0;
+      for (let i = consumedSeq.length - 1; i >= 0; i--) {
+        const l = consumedSeq[i];
+        const m = metaOf(l);
+        const rem = cleanHours(Math.min(tot, remNow + cumC));
+        const arr = subHours(tot, rem);
+        const piecewise = isPiecewiseOrder(m.rawHoursTotal, m.durationHours, distinctClasses);
+        const isFinal = Boolean(tot > 0 && rem === 0 && tot > m.durationHours + 1e-6 && !piecewise);
+        perStudentLesson.set(`${sid}::${l.lessonUid}`, {
+          hoursTotal: tot,
+          hoursArranged: arr,
+          hoursRemaining: rem,
+          isFinal,
+        });
+        cumC = Math.round((cumC + m.durationHours) * 10000) / 10000;
+      }
+      continue;
+    }
+
+    const maxTotByClass = new Map();
+    for (const l of seq) {
+      const rt = metaOf(l).rawHoursTotal;
+      if (rt !== null && rt > (maxTotByClass.get(l.classUid) ?? -1)) {
+        maxTotByClass.set(l.classUid, rt);
+      }
+    }
+    for (let i = 0; i < seq.length; i++) {
+      const l = seq[i];
+      const m = metaOf(l);
+      if (m.rawHoursTotal === null || m.rawHoursArranged === null) continue;
+      const rawRem = subHours(m.rawHoursTotal, m.rawHoursArranged);
+      const laterOtherCids = new Set();
+      let extraFuture = 0;
+      for (let j = i + 1; j < seq.length; j++) {
+        const other = seq[j];
+        if (other.classUid !== l.classUid && metaOf(other).rawHoursTotal !== null) {
+          laterOtherCids.add(other.classUid);
+          extraFuture = Math.round((extraFuture + metaOf(other).durationHours) * 10000) / 10000;
+        }
+      }
+      let tot = m.rawHoursTotal;
+      let rem = rawRem;
+      if (extraFuture > 0) {
+        let otherTot = 0;
+        for (const cid of laterOtherCids) otherTot += maxTotByClass.get(cid) ?? 0;
+        tot = addHours(m.rawHoursTotal, otherTot);
+        rem = cleanHours(Math.min(tot, rawRem + extraFuture));
+      }
+      const arr = subHours(tot, rem);
+      const piecewise = isPiecewiseOrder(m.rawHoursTotal, m.durationHours, distinctClasses);
+      const isFinal = Boolean(tot > 0 && rem === 0 && tot > m.durationHours + 1e-6 && !piecewise);
+      perStudentLesson.set(`${sid}::${l.lessonUid}`, {
+        hoursTotal: tot,
+        hoursArranged: arr,
+        hoursRemaining: rem,
+        isFinal,
+      });
+    }
+  }
+
+  const studentTimeline = new Map();
+  for (const l of lessons) {
+    for (const sid of l.studentIds || []) {
+      const rec = perStudentLesson.get(`${sid}::${l.lessonUid}`);
+      if (rec) {
+        if (!studentTimeline.has(sid)) studentTimeline.set(sid, []);
+        studentTimeline.get(sid).push({ startMs: l.startMs, rec });
+      }
+    }
+  }
+  const snapshotAsOf = (sid, tsMs) => {
+    const tl = studentTimeline.get(sid);
+    if (!tl || !tl.length) return null;
+    let chosen = null;
+    for (const item of tl) {
+      if (item.startMs <= tsMs) chosen = item.rec;
+      else break;
+    }
+    return chosen || tl[0].rec;
+  };
+
+  for (const l of lessons) {
+    const m = metaOf(l);
+    if (!l.isGroup && l.studentIds.length === 1) {
+      const rec = perStudentLesson.get(`${l.studentIds[0]}::${l.lessonUid}`);
+      if (rec) {
+        l.hoursTotal = rec.hoursTotal;
+        l.hoursArranged = rec.hoursArranged;
+        l.hoursRemaining = rec.hoursRemaining;
+        l.isFinalLesson = rec.isFinal;
+      }
+      l.studentAlerts = [];
+    } else if (l.isGroup) {
+      if (m.rawHoursTotal !== null && m.rawHoursArranged !== null) {
+        const rem = subHours(m.rawHoursTotal, m.rawHoursArranged);
+        l.hoursTotal = m.rawHoursTotal;
+        l.hoursArranged = m.rawHoursArranged;
+        l.hoursRemaining = rem;
+        l.isFinalLesson = Boolean(m.rawHoursTotal > 0 && rem === 0 && m.rawHoursTotal > m.durationHours + 1e-6);
+      }
+      const alerts = [];
+      for (const sid of l.studentIds || []) {
+        const rec = perStudentLesson.get(`${sid}::${l.lessonUid}`) || snapshotAsOf(sid, l.startMs);
+        const rem = rec ? rec.hoursRemaining : null;
+        const isFinal = Boolean(rec?.isFinal);
+        if (isFinal || (rem !== null && rem <= 2)) {
+          alerts.push({ studentId: sid, hoursRemaining: rem, isFinalLesson: isFinal });
+        }
+      }
+      l.studentAlerts = alerts;
+    } else {
+      l.studentAlerts = [];
+    }
+  }
+
+  for (const stu of schedule.students || []) {
+    const cuids = [...(studentCourseUids.get(stu.id) || [])];
+    const matched = cuids.map((cid) => scMap.get(`${stu.id}::${cid}`)).filter(Boolean);
+    if (matched.length > 0) {
+      const tot = cleanHours(matched.reduce((a, x) => a + x.total, 0));
+      const rem = cleanHours(Math.min(tot, matched.reduce((a, x) => a + x.remaining, 0)));
+      const anyRealFinal = lessons.some(
+        (l) => l.studentIds.includes(stu.id) && perStudentLesson.get(`${stu.id}::${l.lessonUid}`)?.isFinal
+      );
+      stu.hoursTotal = tot;
+      stu.hoursRemaining = rem;
+      stu.hoursArranged = subHours(tot, rem);
+      stu.isFinalWarning = Boolean(tot > 0 && rem === 0 && anyRealFinal);
+    } else {
+      const snap = snapshotAsOf(stu.id, nowMs);
+      if (snap) {
+        stu.hoursTotal = snap.hoursTotal;
+        stu.hoursRemaining = snap.hoursRemaining;
+        stu.hoursArranged = snap.hoursArranged;
+        stu.isFinalWarning = Boolean(snap.isFinal);
+      } else if (existingStudentsById.has(stu.id)) {
+        stu.isFinalWarning = false;
+      }
+    }
+  }
+
+  return schedule;
+}
+
 export function buildScheduleFromTimetableList(list, win, todayYmd = getBjtParts().ymd, { strict12fRoom = false } = {}) {
   const seen = new Set();
   const lessons = [];
@@ -288,14 +562,17 @@ export function buildScheduleFromTimetableList(list, win, todayYmd = getBjtParts
     const rawRoom = mode === "online" ? null : String(r.classroomName || "").trim() || null;
     const roomId = rawRoom ? extractRoomId(rawRoom, { strict12f: strict12fRoom }) : null;
     const isGroup = /1v[2-9]/.test(cn);
+    const durHours = Math.round((endMs - startMs) / 3600000 * 10000) / 10000;
 
     const hoursArranged = parseHours(r.arrangeClassHourNum);
     const hoursTotal = parseHours(r.totalClassHourNum);
     let hoursRemaining = null;
     if (hoursArranged !== null && hoursTotal !== null) {
-      hoursRemaining = Math.max(0, Math.round((hoursTotal - hoursArranged) * 100) / 100);
+      hoursRemaining = subHours(hoursTotal, hoursArranged);
     }
-    const isFinalLesson = Boolean(hoursTotal !== null && hoursTotal > 0 && hoursRemaining === 0);
+    const isFinalLesson = Boolean(
+      hoursTotal !== null && hoursTotal > 0 && hoursRemaining === 0 && hoursTotal > durHours + 1e-6
+    );
 
     // Fallback synthetic student entry until /course/students enriches exact UIDs
     const fallbackStuId = `cls:${classUid}`;
@@ -305,15 +582,15 @@ export function buildScheduleFromTimetableList(list, win, todayYmd = getBjtParts
         id: fallbackStuId,
         name: cleanStuName,
         shortName: cleanStuName,
-        hoursArranged: hoursArranged ?? 0,
-        hoursTotal: hoursTotal ?? 0,
-        hoursRemaining: hoursRemaining ?? 0,
+        hoursArranged: hoursArranged ?? null,
+        hoursTotal: hoursTotal ?? null,
+        hoursRemaining: hoursRemaining ?? null,
         isFinalWarning: isFinalLesson,
       });
     }
 
     seen.add(lessonUid);
-    lessons.push({
+    const lessonObj = {
       lessonUid,
       classUid,
       date: sp.ymd,
@@ -328,14 +605,25 @@ export function buildScheduleFromTimetableList(list, win, todayYmd = getBjtParts
       courseShort: extractCourseShort(r.courseName, cn),
       studentIds: isGroup ? [] : [fallbackStuId],
       isGroup,
-      hoursArranged: hoursArranged ?? 0,
-      hoursTotal: hoursTotal ?? 0,
-      hoursRemaining: hoursRemaining ?? 0,
+      hoursArranged: hoursArranged ?? null,
+      hoursTotal: hoursTotal ?? null,
+      hoursRemaining: hoursRemaining ?? null,
       isFinalLesson,
       studentAlerts: [],
       lastTopic: null,
       signals: { submitted: null, pendingMark: false, pendingFeedback: false, pendingMock: false },
+    };
+    const lsRaw = r.lessonStatus;
+    const lsNum = lsRaw !== null && lsRaw !== undefined && lsRaw !== "" && Number.isFinite(Number(lsRaw))
+      ? Number(lsRaw) : null;
+    lessonMetaMap.set(lessonObj, {
+      courseUid: String(r.courseUid || "").trim(),
+      lessonStatus: lsNum,
+      durationHours: durHours,
+      rawHoursArranged: hoursArranged,
+      rawHoursTotal: hoursTotal,
     });
+    lessons.push(lessonObj);
   }
 
   lessons.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs || a.lessonUid.localeCompare(b.lessonUid));
@@ -350,7 +638,7 @@ export function buildScheduleFromTimetableList(list, win, todayYmd = getBjtParts
     cur = addDaysYmd(cur, 1);
   }
 
-  return {
+  const schedule = {
     version: 1,
     generatedAt: `${todayYmd}T${getBjtParts().hhmm}:00+08:00`,
     timezone: "Asia/Shanghai",
@@ -358,6 +646,7 @@ export function buildScheduleFromTimetableList(list, win, todayYmd = getBjtParts
     students: [...studentsMap.values()],
     lessons,
   };
+  return reconcileRealScheduleHours(schedule, { nowMs: Date.parse(`${todayYmd}T12:00:00+08:00`) });
 }
 
 export function normalizeClassroomOccupancy(roomsRaw, schedulesRaw, windowDatesSet) {
@@ -742,19 +1031,15 @@ export async function fetchLiveTeacherWorkspace(session, {
             if (!sid || !sname) continue;
             ids.push(sid);
             names.push(sname);
-            const prev = stuMap.get(sid);
-            const hRem = lesson.hoursRemaining;
-            const hTot = lesson.hoursTotal;
-            const hArr = lesson.hoursArranged;
-            if (!prev || (hTot > 0 && hRem <= prev.hoursRemaining)) {
+            if (!stuMap.has(sid)) {
               stuMap.set(sid, {
                 id: sid,
                 name: sname,
                 shortName: sname,
-                hoursArranged: hArr,
-                hoursTotal: hTot,
-                hoursRemaining: hRem,
-                isFinalWarning: lesson.isFinalLesson,
+                hoursArranged: lesson.hoursArranged,
+                hoursTotal: lesson.hoursTotal,
+                hoursRemaining: lesson.hoursRemaining,
+                isFinalWarning: false,
               });
             }
           }
@@ -762,11 +1047,6 @@ export async function fetchLiveTeacherWorkspace(session, {
             lesson.studentIds = ids;
             lesson.isGroup = ids.length > 1 || lesson.isGroup;
             if (!lesson.isGroup && names.length === 1) lesson.displayName = names[0];
-            lesson.studentAlerts = ids.map((id) => ({
-              studentId: id,
-              hoursRemaining: stuMap.get(id)?.hoursRemaining ?? lesson.hoursRemaining,
-              isFinalLesson: Boolean(stuMap.get(id)?.isFinalWarning ?? lesson.isFinalLesson),
-            }));
           }
         }
       } catch { /* non-fatal per-lesson enrichment */ }
@@ -781,6 +1061,31 @@ export async function fetchLiveTeacherWorkspace(session, {
       }
       schedule.students = [...merged.values()];
     }
+
+    // Fetch real cross-order remaining hours per unique student via /course/student-hours
+    const studentScheduledCourses = {};
+    const realSids = [...stuMap.keys()];
+    if (session.contracts?.["va.study.service.course"] && realSids.length) {
+      await runPool(realSids, 6, async (sid) => {
+        try {
+          const hr = await proxyPost(
+            "/course/student-hours",
+            { studentUid: sid, pageNumber: 1, pageSize: 50 },
+            session,
+            { proxyUrl, timeoutMs: 8000, fetcher }
+          );
+          const list = hr?.data?.data?.dataList || hr?.data?.data?.records;
+          if (hr?.ok && Array.isArray(list)) {
+            studentScheduledCourses[sid] = { ok: true, rows: list };
+          }
+        } catch { /* non-fatal fallback to cross-classUid timetable hours */ }
+      });
+    }
+    reconcileRealScheduleHours(schedule, {
+      studentScheduledCourses,
+      teacherUid: session.teacherUid,
+      nowMs: Date.now(),
+    });
   })();
 
   // Concurrently fetch workbench tasks (all read-only endpoints)

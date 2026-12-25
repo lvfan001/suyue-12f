@@ -1,4 +1,4 @@
-/* suyue-shell-v2.7.0 */
+/* suyue-shell-v2.8.0 */
 // Workbench Tasks cockpit, One-Click Orca runner, local 127.0.0.1 bridge client,
 // and multi-teacher onboarding / File System Access directory & file importer.
 
@@ -6,7 +6,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=2.7.0";
+} from "./analytics.js?v=2.8.0";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = "suyue-12f-teacher-bot-v1";

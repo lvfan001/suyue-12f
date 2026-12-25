@@ -1,4 +1,4 @@
-/* suyue-shell-v2.7.0 */
+/* suyue-shell-v2.8.0 */
 const DB_NAME = "suyue-12f-auth";
 const DB_VERSION = 1;
 const STORE_NAME = "keys";

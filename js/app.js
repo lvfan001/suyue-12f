@@ -1,4 +1,4 @@
-/* suyue-shell-v2.7.0 */
+/* suyue-shell-v2.8.0 */
 import {
   viewBox,
   shell,
@@ -8,7 +8,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=2.7.0";
+} from "./floorplan-data.js?v=2.8.0";
 import {
   validateEnvelope,
   validateSchedule,
@@ -18,7 +18,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=2.7.0";
+} from "./crypto.js?v=2.8.0";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -27,7 +27,7 @@ import {
   saveProxyCache,
   loginWithTeacherAccount,
   fetchLiveTeacherWorkspace,
-} from "./proxy-client.js?v=2.7.0";
+} from "./proxy-client.js?v=2.8.0";
 import {
   getRoomById,
   findShortestPath,
@@ -36,16 +36,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=2.7.0";
-import { createPreferences } from "./preferences.js?v=2.7.0";
-import { exportMonthPdf, revokeAllExportUrls } from "./pdf.js?v=2.7.0";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=2.7.0";
+} from "./routing.js?v=2.8.0";
+import { createPreferences } from "./preferences.js?v=2.8.0";
+import { exportMonthPdf, revokeAllExportUrls } from "./pdf.js?v=2.8.0";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=2.8.0";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=2.7.0";
+} from "./analytics.js?v=2.8.0";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -57,7 +57,7 @@ import {
   buildOrcaRunPrompt,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=2.7.0";
+} from "./workbench.js?v=2.8.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -576,96 +576,155 @@ function lessonPrimaryName(lesson) {
 
 function formatHoursNum(val) {
   if (!Number.isFinite(val)) return "—";
-  const rounded = Math.round(val * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  const rounded = Math.round(val * 100) / 100;
+  return String(rounded);
+}
+
+function buildHoursRingDescriptor(rem, tot, isFinal, { label = "", durHours = 0 } = {}) {
+  if (rem === null && !isFinal) return null;
+  const isPiecewiseDone = !isFinal && rem !== null && rem <= 0;
+  const isSingleLessonOrder = isPiecewiseDone && tot !== null && durHours > 0 && tot <= durHours + 1e-6;
+  const ratio = isFinal
+    ? 0
+    : isPiecewiseDone
+      ? 1
+      : tot
+        ? Math.max(0, Math.min(1, (rem ?? 0) / tot))
+        : 0.5;
+  const tone = isFinal
+    ? "final"
+    : isPiecewiseDone
+      ? "pending"
+      : (rem !== null && rem <= 2)
+        ? "low"
+        : "normal";
+
+  let text;
+  let shortText;
+  if (isFinal) {
+    text = tot ? `剩余 0h / 共 ${formatHoursNum(tot)}h · 末次课` : "末次课";
+    shortText = tot ? `末次 · 共 ${formatHoursNum(tot)}h` : "末次课";
+  } else if (isSingleLessonOrder) {
+    text = `按次排课 ${formatHoursNum(tot)}h（非结课末节）`;
+    shortText = `单次 ${formatHoursNum(tot)}h`;
+  } else if (isPiecewiseDone) {
+    text = tot ? `已排 ${formatHoursNum(tot)}h 均已上完（待续排）` : "当前排课已完（待续排）";
+    shortText = tot ? `待续排 · 已排 ${formatHoursNum(tot)}h` : "待续排";
+  } else if (tot) {
+    text = `剩余 ${formatHoursNum(rem ?? 0)}h / 已排共 ${formatHoursNum(tot)}h`;
+    shortText = `剩 ${formatHoursNum(rem ?? 0)}h / 共 ${formatHoursNum(tot)}h`;
+  } else {
+    text = `剩余 ${formatHoursNum(rem)}h`;
+    shortText = `剩 ${formatHoursNum(rem)}h`;
+  }
+  return { rem, tot, ratio, tone, isFinal, isPiecewiseDone, text, shortText, name: label };
 }
 
 function getStudentHoursRingInfo(student) {
   if (!student) return null;
   const rem = Number.isFinite(student.hoursRemaining) ? student.hoursRemaining : null;
   const tot = Number.isFinite(student.hoursTotal) && student.hoursTotal > 0 ? student.hoursTotal : null;
-  const isFinal = Boolean(student.isFinalWarning || (rem !== null && rem <= 0));
-  if (rem === null && !isFinal) return null;
-  const ratio = tot ? Math.max(0, Math.min(1, (rem ?? 0) / tot)) : (isFinal ? 0 : 0.5);
-  const tone = isFinal || (rem !== null && rem <= 0) ? "final" : (rem !== null && rem <= 2) ? "low" : "normal";
-  const summary = tot
-    ? `剩余 ${formatHoursNum(rem ?? 0)}h / 共 ${formatHoursNum(tot)}h${isFinal ? " · 末次课" : ""}`
-    : isFinal
-      ? "末次课"
-      : `剩余 ${formatHoursNum(rem)}h`;
+  const isFinal = Boolean(student.isFinalWarning);
+  const desc = buildHoursRingDescriptor(rem, tot, isFinal, { label: student.name });
+  if (!desc) return null;
   return {
-    rem,
-    tot,
-    ratio,
-    tone,
-    isFinal,
+    rem: desc.rem,
+    tot: desc.tot,
+    ratio: desc.ratio,
+    tone: desc.tone,
+    isFinal: desc.isFinal,
+    isPiecewiseDone: desc.isPiecewiseDone,
     title: student.name,
-    shortText: tot ? `剩 ${formatHoursNum(rem ?? 0)}h / 共 ${formatHoursNum(tot)}h` : (isFinal ? "末次课" : `剩 ${formatHoursNum(rem)}h`),
-    lines: [{ name: student.name, text: summary, tone }],
+    shortText: desc.shortText,
+    lines: [{ name: student.name, text: desc.text, tone: desc.tone }],
   };
 }
 
 function getLessonHoursRingInfo(lesson) {
   if (!lesson) return null;
+  const durHours = (lesson.endMs && lesson.startMs)
+    ? Math.max(0, (lesson.endMs - lesson.startMs) / 3600000)
+    : 0;
   const alertsBySid = new Map((lesson.studentAlerts || []).map(a => [a.studentId, a]));
+  const lessonRem = Number.isFinite(lesson.hoursRemaining) ? lesson.hoursRemaining : null;
+  const lessonTot = Number.isFinite(lesson.hoursTotal) && lesson.hoursTotal > 0 ? lesson.hoursTotal : null;
+  const lessonFinal = Boolean(lesson.isFinalLesson);
 
   if (lesson.isGroup || lesson.studentIds.length > 1) {
-    const members = [];
-    for (const sid of lesson.studentIds) {
-      const st = state.studentsById.get(sid);
-      const alert = alertsBySid.get(sid);
-      const rem = Number.isFinite(alert?.hoursRemaining) ? alert.hoursRemaining
-        : Number.isFinite(st?.hoursRemaining) ? st.hoursRemaining : null;
-      const tot = Number.isFinite(st?.hoursTotal) && st.hoursTotal > 0 ? st.hoursTotal
-        : (Number.isFinite(lesson.hoursTotal) && lesson.hoursTotal > 0 ? lesson.hoursTotal : null);
-      const isFinal = Boolean(alert?.isFinalLesson || st?.isFinalWarning || (rem !== null && rem <= 0));
-      if (rem === null && !isFinal) continue;
-      const ratio = tot ? Math.max(0, Math.min(1, (rem ?? 0) / tot)) : (isFinal ? 0 : 0.5);
-      const tone = isFinal || (rem !== null && rem <= 0) ? "final" : (rem !== null && rem <= 2) ? "low" : "normal";
-      const label = tot
-        ? `剩余 ${formatHoursNum(rem ?? 0)}h / 共 ${formatHoursNum(tot)}h${isFinal ? "（末次课）" : ""}`
-        : isFinal ? "末次课" : `剩余 ${formatHoursNum(rem)}h`;
-      members.push({ name: st?.name || sid, rem: rem ?? 0, tot, ratio, tone, isFinal, text: label });
+    // If specific members have per-lesson alerts, show the per-member breakdown.
+    // Otherwise prefer this group lesson's own real remaining/total hours (avoid mixing separate 1v1 packages).
+    if (alertsBySid.size > 0) {
+      const members = [];
+      for (const sid of lesson.studentIds) {
+        const st = state.studentsById.get(sid);
+        const alert = alertsBySid.get(sid);
+        const rem = Number.isFinite(alert?.hoursRemaining)
+          ? alert.hoursRemaining
+          : (lessonRem !== null ? lessonRem : (Number.isFinite(st?.hoursRemaining) ? st.hoursRemaining : null));
+        const tot = lessonTot ?? (Number.isFinite(st?.hoursTotal) && st.hoursTotal > 0 ? st.hoursTotal : null);
+        const isFinal = alert ? Boolean(alert.isFinalLesson) : lessonFinal;
+        const desc = buildHoursRingDescriptor(rem, tot, isFinal, { label: st?.name || sid, durHours });
+        if (!desc) continue;
+        members.push(desc);
+      }
+      if (members.length) {
+        const toneRank = { final: 0, low: 1, normal: 2, pending: 3 };
+        const sorted = [...members].sort((a, b) =>
+          (toneRank[a.tone] ?? 9) - (toneRank[b.tone] ?? 9) ||
+          (a.rem ?? 999) - (b.rem ?? 999) ||
+          a.ratio - b.ratio
+        );
+        const urgent = sorted[0];
+        return {
+          rem: urgent.rem,
+          tot: urgent.tot,
+          ratio: urgent.ratio,
+          tone: urgent.tone,
+          isFinal: urgent.isFinal,
+          isPiecewiseDone: urgent.isPiecewiseDone,
+          title: `${lesson.displayName} · 成员课时`,
+          shortText: urgent.shortText,
+          lines: members.map(m => ({ name: m.name, text: m.text, tone: m.tone })),
+        };
+      }
     }
-    if (members.length) {
-      const sorted = [...members].sort((a, b) =>
-        (b.isFinal ? 1 : 0) - (a.isFinal ? 1 : 0) || a.rem - b.rem || a.ratio - b.ratio
-      );
-      const urgent = sorted[0];
-      return {
-        rem: urgent.rem,
-        tot: urgent.tot,
-        ratio: urgent.ratio,
-        tone: urgent.tone,
-        isFinal: urgent.isFinal,
-        title: `${lesson.displayName} · 成员课时`,
-        shortText: urgent.text,
-        lines: members.map(m => ({ name: m.name, text: m.text, tone: m.tone })),
-      };
+    if (lessonRem !== null || lessonFinal) {
+      const desc = buildHoursRingDescriptor(lessonRem, lessonTot, lessonFinal, { label: "", durHours });
+      if (desc) {
+        return {
+          rem: desc.rem,
+          tot: desc.tot,
+          ratio: desc.ratio,
+          tone: desc.tone,
+          isFinal: desc.isFinal,
+          isPiecewiseDone: desc.isPiecewiseDone,
+          title: lesson.displayName,
+          shortText: desc.shortText,
+          lines: [{ name: "", text: desc.text, tone: desc.tone }],
+        };
+      }
     }
   }
 
   const st = lesson.studentIds.length === 1 ? state.studentsById.get(lesson.studentIds[0]) : null;
-  const rem = Number.isFinite(lesson.hoursRemaining) ? lesson.hoursRemaining
-    : Number.isFinite(st?.hoursRemaining) ? st.hoursRemaining : null;
-  const tot = Number.isFinite(lesson.hoursTotal) && lesson.hoursTotal > 0 ? lesson.hoursTotal
-    : (Number.isFinite(st?.hoursTotal) && st.hoursTotal > 0 ? st.hoursTotal : null);
-  const isFinal = Boolean(lesson.isFinalLesson || st?.isFinalWarning || (rem !== null && rem <= 0));
-  if (rem === null && !isFinal) return null;
-  const ratio = tot ? Math.max(0, Math.min(1, (rem ?? 0) / tot)) : (isFinal ? 0 : 0.5);
-  const tone = isFinal || (rem !== null && rem <= 0) ? "final" : (rem !== null && rem <= 2) ? "low" : "normal";
-  const summary = tot
-    ? `剩余 ${formatHoursNum(rem ?? 0)}h / 共 ${formatHoursNum(tot)}h${isFinal ? " · 末次课" : ""}`
-    : isFinal ? "末次课" : `剩余 ${formatHoursNum(rem)}h`;
+  const rem = lessonRem !== null
+    ? lessonRem
+    : (Number.isFinite(st?.hoursRemaining) ? st.hoursRemaining : null);
+  const tot = lessonTot ?? (Number.isFinite(st?.hoursTotal) && st.hoursTotal > 0 ? st.hoursTotal : null);
+  // Strict per-lesson final basis: never let a future student snapshot override a non-final lesson.
+  const isFinal = lessonRem !== null ? lessonFinal : Boolean(lessonFinal || st?.isFinalWarning);
+  const desc = buildHoursRingDescriptor(rem, tot, isFinal, { label: st?.name || "", durHours });
+  if (!desc) return null;
   return {
-    rem,
-    tot,
-    ratio,
-    tone,
-    isFinal,
+    rem: desc.rem,
+    tot: desc.tot,
+    ratio: desc.ratio,
+    tone: desc.tone,
+    isFinal: desc.isFinal,
+    isPiecewiseDone: desc.isPiecewiseDone,
     title: st?.name || lesson.displayName,
-    shortText: tot ? `剩 ${formatHoursNum(rem ?? 0)}h / 共 ${formatHoursNum(tot)}h` : (isFinal ? "末次课" : `剩 ${formatHoursNum(rem)}h`),
-    lines: [{ name: st?.name || "", text: summary, tone }],
+    shortText: desc.shortText,
+    lines: [{ name: st?.name || "", text: desc.text, tone: desc.tone }],
   };
 }
 
@@ -3709,17 +3768,19 @@ function buildDayStudentInspector(container, lesson, { isMobileDrawer = false, o
     ));
   }
 
-  // Real hours info for the focused student (prefer student-specific alert on this lesson if present)
-  let ringInfo = student ? getStudentHoursRingInfo(student) : getLessonHoursRingInfo(lesson);
+  // Real hours info for the focused student (prefer per-lesson data; never let stale future warning override)
+  let ringInfo = null;
   const lessonAlert = (lesson.studentAlerts || []).find(a => a.studentId === activeSid);
   if (lessonAlert && student) {
     ringInfo = getStudentHoursRingInfo({
       ...student,
       hoursRemaining: Number.isFinite(lessonAlert.hoursRemaining) ? lessonAlert.hoursRemaining : student.hoursRemaining,
-      isFinalWarning: Boolean(lessonAlert.isFinalLesson || student.isFinalWarning),
+      isFinalWarning: Boolean(lessonAlert.isFinalLesson),
     });
-  } else if (!lesson.isGroup && !ringInfo) {
-    ringInfo = getLessonHoursRingInfo(lesson);
+  } else if (!lesson.isGroup) {
+    ringInfo = getLessonHoursRingInfo(lesson) || (student ? getStudentHoursRingInfo(student) : null);
+  } else {
+    ringInfo = student ? getStudentHoursRingInfo(student) : getLessonHoursRingInfo(lesson);
   }
 
   // 1. Top Summary Block
@@ -3730,11 +3791,13 @@ function buildDayStudentInspector(container, lesson, { isMobileDrawer = false, o
           htmlEl("strong", {
             text: ringInfo.isFinal && (ringInfo.rem === null || ringInfo.rem <= 0)
               ? "末次课"
-              : `剩 ${formatHoursNum(ringInfo.rem)}h`,
+              : ringInfo.isPiecewiseDone
+                ? "待续排"
+                : `剩 ${formatHoursNum(ringInfo.rem)}h`,
           }),
           htmlEl("span", {
             text: ringInfo.tot
-              ? `共 ${formatHoursNum(ringInfo.tot)}h${ringInfo.isFinal && ringInfo.rem > 0 ? " · 末次" : ""}`
+              ? `已排共 ${formatHoursNum(ringInfo.tot)}h${ringInfo.isFinal && ringInfo.rem > 0 ? " · 末次" : ""}`
               : (ringInfo.isFinal ? "课时将清零" : "真实课时"),
           }),
         ]),
@@ -3750,7 +3813,6 @@ function buildDayStudentInspector(container, lesson, { isMobileDrawer = false, o
         htmlEl("span", { class: "day-insp-course", text: lesson.courseShort }),
         htmlEl("span", { class: "day-insp-type", text: lesson.isGroup ? `班课(${studentIds.length}人)` : "1v1" }),
         htmlEl("span", { class: `te-place is-${vMode}` }, [
-          vMode === "online" ? createIconSvg("online", 10) : null,
           htmlEl("span", { text: lesson.roomId || "线上" }),
         ]),
       ]),
@@ -3799,7 +3861,6 @@ function buildDayStudentInspector(container, lesson, { isMobileDrawer = false, o
         ]),
         htmlEl("div", { class: "day-prog-sub" }, [
           htmlEl("span", { class: `te-place is-${lm}` }, [
-            lm === "online" ? createIconSvg("online", 10) : null,
             htmlEl("span", { text: l.roomId || "线上" }),
           ]),
           htmlEl("span", { class: "day-prog-course", text: l.courseShort }),
@@ -4898,7 +4959,6 @@ function buildLessonList(itinerary, visibleDayLessons, focusInfo) {
 
     // Tempo-inspired 2-tier row: tabular time | vertical mode bar | student + course / room + online | 360° hours ring
     const placeBadge = htmlEl("span", { class: `te-place is-${modeClass}` }, [
-      isOnline ? createIconSvg("online", 10) : null,
       htmlEl("span", { text: placeCode }),
     ]);
 
@@ -5029,7 +5089,7 @@ function buildLessonDetailView(itinerary, { compact = false } = {}) {
       const info = getStudentHoursRingInfo({
         ...st,
         hoursRemaining: Number.isFinite(alert?.hoursRemaining) ? alert.hoursRemaining : st.hoursRemaining,
-        isFinalWarning: Boolean(alert?.isFinalLesson || st.isFinalWarning),
+        isFinalWarning: alert ? Boolean(alert.isFinalLesson) : Boolean(st.isFinalWarning),
       });
       return htmlEl("button", {
         type: "button",
