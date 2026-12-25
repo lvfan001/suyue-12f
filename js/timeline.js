@@ -1,4 +1,4 @@
-/* suyue-shell-v2.9.0 */
+/* suyue-shell-v3.0.0 */
 const weekdays = "一二三四五六日";
 const modes = { offline: "线下", online: "线上" };
 const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
@@ -51,13 +51,24 @@ export function layoutLessons(lessons) {
   return events;
 }
 
+export function isPastLessonSlot(day, endMin, now) {
+  if (!day || !now?.ymd) return false;
+  if (day < now.ymd) return true;
+  if (day > now.ymd) return false;
+  return Number(endMin) <= minute(now.hhmm || "00:00");
+}
+
 export function updateTimelineClock(root, now) {
+  const min = minute(now.hhmm);
+  root.querySelectorAll("[data-day][data-end-min]").forEach((node) => {
+    const past = isPastLessonSlot(node.dataset.day, Number(node.dataset.endMin), now);
+    node.classList.toggle("is-past", past);
+  });
   const marker = root.querySelector(".time-now");
   if (!marker) return;
   const start = Number(marker.dataset.start);
   const end = Number(marker.dataset.end);
   const { today } = marker.dataset;
-  const min = minute(now.hhmm);
   marker.hidden = now.ymd !== today || min < start || min >= end;
   marker.style.top = `${(min - start) * 100 / (end - start)}%`;
   const clock = root.querySelector(".time-clock");
@@ -286,10 +297,13 @@ export function renderTimeline(root, {
           const who = namesFor(l) || l.displayName || l.courseShort;
           const topPct = Math.max(0, (from - mStart) / mSpan * 100);
           const heightPct = Math.min(100 - topPct, (to - from) / mSpan * 100);
+          const isPast = isPastLessonSlot(day, to, now);
           const tip = `${l.startTime}–${l.endTime} · ${roomCode} · ${modes[vMode]} · ${who} (${l.courseShort})`;
           return el("span", {
-            class: `time-month-bar is-${vMode}`,
+            class: `time-month-bar is-${vMode}${isPast ? " is-past" : ""}`,
             "data-lesson-uid": l.lessonUid,
+            "data-day": day,
+            "data-end-min": String(to),
             title: tip,
             style: `top:${topPct.toFixed(2)}%;height:${heightPct.toFixed(2)}%;left:${(lane / n * 100).toFixed(2)}%;width:${(100 / n).toFixed(2)}%`,
           }, [
@@ -504,13 +518,16 @@ export function renderTimeline(root, {
         }
       };
 
+      const isPast = isPastLessonSlot(day, to, now);
       col.append(button(
-        `time-event is-${vMode}${size}${isSelectedDayCard ? " is-day-selected" : ""}`,
+        `time-event is-${vMode}${size}${isPast ? " is-past" : ""}${isSelectedDayCard ? " is-day-selected" : ""}`,
         info,
         handleClick,
         cardChildren,
         {
           "data-lesson-uid": l.lessonUid,
+          "data-day": day,
+          "data-end-min": String(to),
           "aria-current": isSelectedDayCard ? "true" : null,
           title: info,
           style: `top:${(from - start) / span * 100}%;height:${(to - from) / span * 100}%;left:${lane / n * 100}%;width:${100 / n}%`,

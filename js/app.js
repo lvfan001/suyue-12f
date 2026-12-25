@@ -1,4 +1,4 @@
-/* suyue-shell-v2.9.0 */
+/* suyue-shell-v3.0.0 */
 import {
   viewBox,
   shell,
@@ -8,7 +8,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=2.9.0";
+} from "./floorplan-data.js?v=3.0.0";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -20,7 +20,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=2.9.0";
+} from "./crypto.js?v=3.0.0";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -29,7 +29,12 @@ import {
   saveProxyCache,
   loginWithTeacherAccount,
   fetchLiveTeacherWorkspace,
-} from "./proxy-client.js?v=2.9.0";
+  fetchFeedbackDetail,
+  fetchHomeworkQuizAnswers,
+  fetchMockVolDetail,
+  fetchMockReportDetail,
+  clearWorkbenchDetailCache,
+} from "./proxy-client.js?v=3.0.0";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -42,28 +47,33 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=2.9.0";
-import { createPreferences } from "./preferences.js?v=2.9.0";
-import { exportMonthPdf, revokeAllExportUrls } from "./pdf.js?v=2.9.0";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=2.9.0";
+} from "./routing.js?v=3.0.0";
+import { createPreferences } from "./preferences.js?v=3.0.0";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=3.0.0";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=3.0.0";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=2.9.0";
+} from "./analytics.js?v=3.0.0";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
   probeLocalBridge,
   fetchBridgeState,
+  fetchBridgeDetail,
   triggerBridgeOrcaRun,
   buildWorkbenchFromSources,
   createDemoWorkbenchDataset,
+  getDemoWorkbenchDetail,
   buildOrcaRunPrompt,
+  createPureActionButton,
+  openEditorialReviewDrawer,
+  closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=2.9.0";
+} from "./workbench.js?v=3.0.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -134,7 +144,7 @@ const state = {
   bridgeCooldownUntil: 0,
   envelopeSha256: "",
   analyticsUi: { selectedStudent: "__ALL__", classFilter: "ALL", activeTab: "roster", searchText: "" },
-  workbenchUi: { preset: "daily_all", sectionTab: "all", selectedKeys: new Set(), teacherNote: "", noteOpen: false, running: false, refreshing: false, lastRunReceipt: "" },
+  workbenchUi: { preset: "daily_all", sectionTab: "all", selectedKeys: new Set(), teacherNote: "", noteOpen: false, running: false, refreshing: false, lastRunReceipt: "", historyExpanded: {} },
 
   selectedDate: null,
   calendarMonth: null,
@@ -2092,8 +2102,10 @@ async function lockApp(broadcast = true, errorMessage = "") {
   state.bridgeConfig = defaultBridgeConfig();
   bridgeRequest = null;
   state.bridgeInfo = { reachable: false, authenticated: false, orcaAgents: [] };
-  state.workbenchUi = { preset: "daily_all", sectionTab: "all", selectedKeys: new Set(), teacherNote: "", noteOpen: false, running: false, refreshing: false, lastRunReceipt: "" };
+  state.workbenchUi = { preset: "daily_all", sectionTab: "all", selectedKeys: new Set(), teacherNote: "", noteOpen: false, running: false, refreshing: false, lastRunReceipt: "", historyExpanded: {} };
   state.analyticsUi = { selectedStudent: "__ALL__", classFilter: "ALL", activeTab: "roster", searchText: "" };
+  closeEditorialReviewDrawer(appRoot);
+  clearWorkbenchDetailCache();
   hideHoursPopover();
   state.selectedDate = null;
   state.calendarMonth = null;
@@ -3417,6 +3429,7 @@ function renderMoreMenuItems() {
 
 function showTimeline() {
   stopSheetSpring();
+  closeEditorialReviewDrawer(appRoot);
   state.activeStage = null;
   state.timelineOpen = true;
   state.mobileMapOpen = state.mapOptionsOpen = state.monthOpen = false;
@@ -3428,6 +3441,7 @@ function showTimeline() {
 function showWorkbench(focusStudent = null, mobileTab = "tasks") {
   stopSheetSpring();
   hideHoursPopover();
+  closeEditorialReviewDrawer(appRoot);
   state.activeStage = "workbench";
   state.mobileWorkbenchTab = mobileTab;
   state.timelineOpen = false;
@@ -3444,6 +3458,7 @@ function showWorkbench(focusStudent = null, mobileTab = "tasks") {
 function showAnalytics(focusStudent = null) {
   stopSheetSpring();
   hideHoursPopover();
+  closeEditorialReviewDrawer(appRoot);
   state.timelineOpen = false;
   state.mobileMapOpen = state.mapOptionsOpen = state.monthOpen = false;
   state.subView = state.roomOpenedFrom = null;
@@ -3576,6 +3591,28 @@ function startOrcaStatusPolling() {
   }, 5000);
 }
 
+async function copyTextSafe(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* fallback below */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
+
 async function handleRunOrca({ preset, teacherNote, copyOnly }) {
   const nowYmd = getBjtParts().ymd;
   const wb = getEffectiveWorkbench(nowYmd);
@@ -3587,21 +3624,24 @@ async function handleRunOrca({ preset, teacherNote, copyOnly }) {
     nowYmd,
   });
 
-  if (!prompt) return showToast("请先勾选仍待处理的任务", true);
-  if (!copyOnly && (!wb || wb.isDemo || state.workbenchUi.running)) return;
+  if (!prompt) {
+    showToast("请先勾选仍待处理的任务", true);
+    return { ok: false, mode: "empty" };
+  }
+  if (!copyOnly && state.workbenchUi.running) {
+    return { ok: false, mode: "running" };
+  }
   if (copyOnly) {
-    try {
-      await navigator.clipboard.writeText(prompt);
-      showToast("已复制发给白费劲的工作台指令", false, 2400);
-    } catch {
-      showToast("浏览器未授权剪贴板写入", true, 2400);
-    }
-    return;
+    const copied = await copyTextSafe(prompt);
+    showToast(copied ? "已复制发给白费劲的工作台指令" : "浏览器未授权剪贴板写入", !copied, 2400);
+    return { ok: copied, mode: copied ? "copied" : "copy_failed" };
   }
 
-  if (!state.bridgeConfig?.token || !state.bridgeInfo.authenticated) {
-    openSetupModal();
-    return;
+  // When local bridge is unavailable (mobile / pure web login / demo), gracefully copy full Run command in-place
+  if (!state.bridgeConfig?.token || !state.bridgeInfo.authenticated || !wb || wb.isDemo) {
+    const copied = await copyTextSafe(prompt);
+    if (!copied) showToast("浏览器未授权剪贴板写入", true, 2400);
+    return { ok: copied, mode: copied ? "copied" : "copy_failed" };
   }
   state.workbenchUi.running = true;
   dom.workbenchKey = "";
@@ -3614,7 +3654,7 @@ async function handleRunOrca({ preset, teacherNote, copyOnly }) {
     prompt,
     preset,
   });
-  if (!state.unlocked || cfg !== state.bridgeConfig) return;
+  if (!state.unlocked || cfg !== state.bridgeConfig) return { ok: false, mode: "aborted" };
   state.workbenchUi.running = false;
   dom.workbenchKey = "";
 
@@ -3623,12 +3663,13 @@ async function handleRunOrca({ preset, teacherNote, copyOnly }) {
     showToast(state.workbenchUi.lastRunReceipt, false, 3200);
     startOrcaStatusPolling();
     updateUI();
-    return;
+    return { ok: true, mode: "dispatched" };
   }
 
   state.workbenchUi.lastRunReceipt = res.message || "未收到投递确认，请在 Orca 核对任务状态后再试。";
   showToast(state.workbenchUi.lastRunReceipt, false, 4200);
   updateUI();
+  return { ok: false, mode: "failed" };
 }
 
 function getEffectiveAnalytics(nowYmd) {
@@ -3738,7 +3779,7 @@ function buildMobileWorkbenchTopSlot() {
             updateUI();
           }
         },
-        text: "待办",
+        text: "工作台",
       }),
       htmlEl("button", {
         type: "button",
@@ -3758,6 +3799,136 @@ function buildMobileWorkbenchTopSlot() {
   ]);
 }
 
+async function loadDetailViaActiveChannel(kind, params) {
+  const isDemo = Boolean(state.workbenchData?.isDemo || state.analyticsData?.isDemo);
+  if (isDemo || String(params.feedbackId || params.homeworkUid || params.mockExamUid || params.uid || "").startsWith("demo-")) {
+    return getDemoWorkbenchDetail(kind, params.feedbackId || params.homeworkUid || params.mockExamUid || params.uid);
+  }
+  const session = state.liveSession || loadProxySession(TEACHER_SESSION_KEY);
+  const proxyUrl = resolveProxyUrl(TEACHER_PROXY_URL_KEY);
+  if (session) {
+    if (kind === "feedback") return await fetchFeedbackDetail(session, { feedbackId: params.feedbackId }, { proxyUrl });
+    if (kind === "homework") return await fetchHomeworkQuizAnswers(session, { homeworkUid: params.homeworkUid }, { proxyUrl });
+    if (kind === "mock") return await fetchMockVolDetail(session, { mockExamUid: params.mockExamUid }, { proxyUrl });
+    if (kind === "report") return await fetchMockReportDetail(session, { uid: params.uid, studentUid: params.studentUid, mockUid: params.mockUid }, { proxyUrl });
+  }
+  if (state.bridgeConfig?.token && state.bridgeInfo?.authenticated) {
+    const map = {
+      feedback: ["/api/workbench/feedback-detail", { feedbackId: params.feedbackId }],
+      homework: ["/api/workbench/homework-quiz-answers", { homeworkUid: params.homeworkUid }],
+      mock: ["/api/workbench/mock-vol-detail", { mockExamUid: params.mockExamUid }],
+      report: ["/api/workbench/mock-report-detail", { uid: params.uid, studentUid: params.studentUid, mockUid: params.mockUid }],
+    };
+    const [path, body] = map[kind];
+    return await fetchBridgeDetail({ port: state.bridgeConfig.port, token: state.bridgeConfig.token, path, body });
+  }
+  throw new Error("请先使用教师账号登录或连接本机桥接以查看完整详情");
+}
+
+function handleViewFeedback(item, siblings = []) {
+  if (!item?.feedbackId) return;
+  openEditorialReviewDrawer({
+    appRoot,
+    el: htmlEl,
+    icon: createIconSvg,
+    kind: "feedback",
+    meta: item,
+    siblings: (siblings || []).filter(x => x?.feedbackId),
+    onSelectSibling: (next) => handleViewFeedback(next, siblings),
+    loadDetail: () => loadDetailViaActiveChannel("feedback", { feedbackId: item.feedbackId }),
+  });
+}
+
+function handleViewMockReport(item, siblings = []) {
+  const uid = item?.reportUid || item?.uid;
+  const studentUid = item?.studentUid;
+  const mockUid = item?.mockUid;
+  if (!uid || !studentUid || !mockUid) return;
+  openEditorialReviewDrawer({
+    appRoot,
+    el: htmlEl,
+    icon: createIconSvg,
+    kind: "report",
+    meta: item,
+    siblings: (siblings || []).filter(x => (x?.reportUid || x?.uid) && x?.studentUid && x?.mockUid),
+    onSelectSibling: (next) => handleViewMockReport(next, siblings),
+    loadDetail: () => loadDetailViaActiveChannel("report", { uid, studentUid, mockUid }),
+  });
+}
+
+async function handleDownloadPaper({ source, kind, item }) {
+  if (!item) return { ok: false, message: "缺少试卷信息" };
+  const bizType = Number(item.bizType || 1);
+  const title = item.volName || item.name || (source === "mock" ? "阶段模考" : "课后作业");
+  const ownerLabel = item.student || item.className || "";
+  const date = item.date || "";
+  const totalScore = item.totalScore ?? item.total ?? null;
+  const examHour = item.examHour ?? null;
+
+  if (bizType === 3 && (item.examPaperFile || item.examPaperFileList?.length || item.fileDTOS?.length)) {
+    const res = await downloadPaperPdf({ kind, bizType: 3, fileMeta: item, title, ownerLabel, date, totalScore, examHour });
+    if (!res.ok && res.message) showToast(res.message, false, 2400);
+    return res;
+  }
+
+  let quizList = null;
+  let fileMeta = item;
+  if (source === "mock") {
+    const detail = await loadDetailViaActiveChannel("mock", { mockExamUid: item.mockUid });
+    quizList = detail?.quizs || detail?.homeworkQuizList || [];
+    if (Number(detail?.bizType) === 3 || detail?.examPaperFile) fileMeta = { ...item, ...detail };
+  } else {
+    const detail = await loadDetailViaActiveChannel("homework", { homeworkUid: item.homeworkUid });
+    quizList = detail?.homeworkQuizList || detail?.quizs || [];
+  }
+
+  const res = await downloadPaperPdf({
+    kind,
+    bizType: fileMeta?.bizType ?? bizType,
+    quizList,
+    fileMeta,
+    title,
+    ownerLabel,
+    date,
+    totalScore,
+    examHour,
+  });
+  if (!res.ok && res.message) showToast(res.message, false, 2400);
+  return res;
+}
+
+function renderAnalyticsRowActions(type, row, siblings = []) {
+  if (!row) return [];
+  if (type === "feedback") {
+    if (!row.feedbackId || row.status !== "已提交") return [];
+    const sibs = (siblings || []).filter(x => x?.feedbackId && x.status === "已提交");
+    return [createPureActionButton(htmlEl, { kind: "feedback", onTrigger: () => handleViewFeedback(row, sibs) })];
+  }
+  if (type === "homework") {
+    if (!row.homeworkUid) return [];
+    return [
+      createPureActionButton(htmlEl, { kind: "qp", onTrigger: () => handleDownloadPaper({ source: "homework", kind: "qp", item: row }) }),
+      createPureActionButton(htmlEl, { kind: "ms", onTrigger: () => handleDownloadPaper({ source: "homework", kind: "ms", item: row }) }),
+    ];
+  }
+  if (type === "mock") {
+    const btns = [];
+    if (row.mockUid) {
+      btns.push(
+        createPureActionButton(htmlEl, { kind: "qp", onTrigger: () => handleDownloadPaper({ source: "mock", kind: "qp", item: row }) }),
+        createPureActionButton(htmlEl, { kind: "ms", onTrigger: () => handleDownloadPaper({ source: "mock", kind: "ms", item: row }) }),
+      );
+    }
+    const done = String(row.reportStatus || "").includes("已提交") || String(row.reportStatus || "").includes("正常");
+    if (done && row.reportUid && row.studentUid && row.mockUid) {
+      const sibs = (siblings || []).filter(x => x?.reportUid && x?.studentUid && x?.mockUid);
+      btns.push(createPureActionButton(htmlEl, { kind: "report", onTrigger: () => handleViewMockReport(row, sibs) }));
+    }
+    return btns;
+  }
+  return [];
+}
+
 function displayWorkbench(now) {
   const isMobile = !desktopLayout.matches;
   const topSlot = isMobile ? buildMobileWorkbenchTopSlot() : null;
@@ -3772,6 +3943,7 @@ function displayWorkbench(now) {
       viewState: state.analyticsUi,
       topSlot,
       embedded: true,
+      renderRowActions: renderAnalyticsRowActions,
       onUpdateState: (patch) => {
         Object.assign(state.analyticsUi, patch);
         updateUI();
@@ -3810,6 +3982,9 @@ function displayWorkbench(now) {
     onOpenSetup: openSetupModal,
     onLoadDemo: loadDemoDatasets,
     onOpenStudentAnalytics: (studentName) => showAnalytics(studentName),
+    onViewFeedback: handleViewFeedback,
+    onDownloadPaper: handleDownloadPaper,
+    onViewMockReport: handleViewMockReport,
   });
   const scrollEl = dom.workbenchStage.querySelector(".wb-scroll");
   if (scrollEl) scrollEl.scrollTop = top;
@@ -3823,6 +3998,7 @@ function displayAnalytics(now) {
     icon: createIconSvg,
     dataset,
     viewState: state.analyticsUi,
+    renderRowActions: renderAnalyticsRowActions,
     onUpdateState: (patch) => {
       Object.assign(state.analyticsUi, patch);
       updateUI();
@@ -4077,51 +4253,31 @@ function buildDayStudentInspector(container, lesson, { isMobileDrawer = false, o
 
   container.append(htmlEl("section", { class: "day-insp-sec" }, [
     htmlEl("div", { class: "day-insp-sec-head" }, [
-      htmlEl("h3", { text: "最近学情" }),
+      htmlEl("h3", { text: "近期记录" }),
       statChips.length ? htmlEl("div", { class: "day-stat-chips" }, statChips) : null,
     ]),
     recItems.length
       ? htmlEl("div", { class: "day-rec-list" }, recItems)
-      : (!dataset || dataset.isFallback)
-        ? htmlEl("div", { class: "day-rec-empty-wrap" }, [
-            htmlEl("p", { class: "day-rec-empty", text: "暂无学情 · 需额外生成" }),
-            htmlEl("button", {
-              type: "button",
-              class: "day-rec-prompt-btn",
-              onClick: () => { onClose?.(); showAnalytics(); },
-              text: "获取生成 Prompt / 导入",
-            }),
-          ])
-        : htmlEl("p", { class: "day-rec-empty", text: "暂无近期学情" }),
+      : htmlEl("p", { class: "day-rec-empty", text: "暂无近期记录" }),
   ]));
 
-  // Footer CTA buttons
-  const footBtns = [
-    htmlEl("button", {
-      type: "button",
-      class: "day-insp-cta",
-      onClick: () => {
-        onClose?.();
-        showAnalytics(studentName);
-      },
-      text: "查看完整学情 →",
-    }),
-  ];
+  // Footer CTA: locate room only (学情 entry removed per spec)
   const inspectorRoom = getEffectivePhysicalRoomForLesson(lesson.lessonUid, lesson.date);
   if (inspectorRoom) {
-    footBtns.push(htmlEl("button", {
-      type: "button",
-      class: "day-insp-sub-btn",
-      onClick: () => {
-        onClose?.();
-        state.timelineOpen = false;
-        selectDate(lesson.date);
-        openLessonDetail(lesson.lessonUid, { openMapOnMobile: !desktopLayout.matches });
-      },
-      text: `定位 ${inspectorRoom}`,
-    }));
+    container.append(htmlEl("div", { class: "day-insp-foot" }, [
+      htmlEl("button", {
+        type: "button",
+        class: "day-insp-sub-btn",
+        onClick: () => {
+          onClose?.();
+          state.timelineOpen = false;
+          selectDate(lesson.date);
+          openLessonDetail(lesson.lessonUid, { openMapOnMobile: !desktopLayout.matches });
+        },
+        text: `定位 ${inspectorRoom}`,
+      }),
+    ]));
   }
-  container.append(htmlEl("div", { class: "day-insp-foot" }, footBtns));
 }
 
 function displayTimeline(now) {
@@ -4195,6 +4351,7 @@ function displayTimeline(now) {
 
 function showSchedule() {
   hideHoursPopover();
+  closeEditorialReviewDrawer(appRoot);
   state.activeStage = null;
   state.timelineOpen = false;
   state.mobileMapOpen = false;
@@ -5134,9 +5291,10 @@ function buildLessonList(itinerary, visibleDayLessons, focusInfo) {
       htmlEl("span", { text: placeCode }),
     ]);
 
+    const isPast = Boolean(lesson.endMs && lesson.endMs <= Date.now());
     const row = htmlEl("button", {
       type: "button",
-      class: `lesson-row is-${modeClass}`,
+      class: `lesson-row is-${modeClass}${isPast ? " is-past" : ""}`,
       "data-lesson-uid": lesson.lessonUid,
       "aria-current": isCurrent ? "true" : null,
       "aria-selected": isSelected ? "true" : null,

@@ -1,4 +1,4 @@
-/* suyue-shell-v2.9.0 */
+/* suyue-shell-v3.0.0 */
 // Student learning analytics view: unified Quiet-Luxury Warm-Paper / Pine / Slate
 // editorial format compatible with encrypted snapshots, local 127.0.0.1 bridge,
 // raw full_student_data.json, existing dashboard HTML exports, and built-in AI prompt import.
@@ -279,6 +279,12 @@ export function normalizeAnalyticsDataset(input, folderNames = null) {
         hwList.push({
           date: dt,
           student: stu.studentName,
+          studentUid: String(suid),
+          homeworkUid: String(h.homeworkUid || ""),
+          bizType: Number(h.bizType || 1),
+          examPaperFile: h.examPaperFile || null,
+          examPaperFileList: Array.isArray(h.examPaperFileList) ? h.examPaperFileList : null,
+          fileDTOS: Array.isArray(h.fileDTOS) ? h.fileDTOS : null,
           classType: classTypeLabel(stu.classType, stu.className),
           name: String(h.volName || h.homeworkName || ""),
           formal,
@@ -309,6 +315,13 @@ export function normalizeAnalyticsDataset(input, folderNames = null) {
       mockMap.set(`${muid}::${suid}`, {
         date: dt || String(meta.publishTime || "").slice(0, 10),
         student: studentName,
+        studentUid: suid,
+        mockUid: muid,
+        reportUid: String(mr.uid || ""),
+        bizType: Number(mr.bizType || meta.bizType || 1),
+        examPaperFile: meta.examPaperFile || null,
+        examPaperFileList: Array.isArray(meta.examPaperFileList) ? meta.examPaperFileList : null,
+        fileDTOS: Array.isArray(meta.fileDTOS) ? meta.fileDTOS : null,
         name: String(mr.name || mr.volName || ""),
         examHour: mr.examHour || meta.examHour || "",
         score: sc !== null && (!tot || sc <= tot) ? sc : null,
@@ -332,6 +345,13 @@ export function normalizeAnalyticsDataset(input, folderNames = null) {
         mockMap.set(`${muid}::${suid}`, {
           date: String(c.submitTime || pubDt).slice(0, 10),
           student: studentName,
+          studentUid: suid,
+          mockUid: muid,
+          reportUid: "",
+          bizType: Number(meta.bizType || 1),
+          examPaperFile: meta.examPaperFile || null,
+          examPaperFileList: Array.isArray(meta.examPaperFileList) ? meta.examPaperFileList : null,
+          fileDTOS: Array.isArray(meta.fileDTOS) ? meta.fileDTOS : null,
           name: String(c.volName || meta.name || ""),
           examHour: meta.examHour || "",
           score: sc,
@@ -366,6 +386,9 @@ export function normalizeAnalyticsDataset(input, folderNames = null) {
       fbList.push({
         date: dt,
         student: nm,
+        studentUid: String(fb.studentUid || ""),
+        feedbackId: String(fb.feedbackId || ""),
+        classTypeCode: Number(fb.classType || 1),
         classType: classTypeLabel(fb.classType, fb.className),
         course: String(fb.courseName || ""),
         status: del === 0 ? "已删除" : Number(fb.feedbackType) === 1 ? "已提交" : "待提交",
@@ -487,7 +510,7 @@ export function buildScheduleFallbackAnalytics(schedule, nowYmd) {
 
   return {
     updatedAt: String(schedule.generatedAt || "").slice(0, 16).replace("T", " "),
-    sourceLabel: "课表信号概览（接入完整学情可看得分率曲线）",
+    sourceLabel: "课表概览",
     isFallback: true,
     roster,
     homeworks,
@@ -521,23 +544,23 @@ export function createDemoAnalyticsDataset() {
       },
     ],
     homeworks: [
-      { date: "2026-12-23", student: "样例学员甲", classType: "1v1", name: "Ch15 卤代烃机理专项", formal: true, score: 45, total: 50, acc: 90.0, submitted: true, graded: true, remark: "亲核取代立体化学步骤清晰，注意条件书写完整。" },
-      { date: "2026-12-19", student: "样例学员甲", classType: "1v1", name: "Ch14 烯烃加成反应", formal: true, score: 42, total: 50, acc: 84.0, submitted: true, graded: true, remark: "马氏规则判断准确，偶有键线式漏氢。" },
-      { date: "2026-12-12", student: "样例学员甲", classType: "1v1", name: "Ch13 有机同分异构体", formal: true, score: 34, total: 40, acc: 85.0, submitted: true, graded: true, remark: "手性碳识别稳健。" },
-      { date: "2026-12-24", student: "样例学员乙", classType: "1v1", name: "U4 动力学速率方程", formal: true, score: 33, total: 40, acc: 82.5, submitted: true, graded: true, remark: "半衰期推导正确，注意速率常数单位。" },
-      { date: "2026-12-17", student: "样例学员乙", classType: "1v1", name: "U4 熵与吉布斯自由能", formal: true, score: 37, total: 50, acc: 74.0, submitted: true, graded: true, remark: "温度单位 K 与 °C 换算需留意。" },
-      { date: "2026-12-22", student: "样例学员丙", classType: "小班(1v3)", name: "IG 酸碱滴定与摩尔计算", formal: true, score: 37, total: 50, acc: 74.0, submitted: true, graded: true, remark: "有效数字保留有进步。" },
+      { date: "2026-12-23", student: "样例学员甲", homeworkUid: "demo-hw-1", bizType: 1, classType: "1v1", name: "Ch15 卤代烃机理专项", formal: true, score: 45, total: 50, acc: 90.0, submitted: true, graded: true, remark: "亲核取代立体化学步骤清晰，注意条件书写完整。" },
+      { date: "2026-12-19", student: "样例学员甲", homeworkUid: "demo-hw-1", bizType: 1, classType: "1v1", name: "Ch14 烯烃加成反应", formal: true, score: 42, total: 50, acc: 84.0, submitted: true, graded: true, remark: "马氏规则判断准确，偶有键线式漏氢。" },
+      { date: "2026-12-12", student: "样例学员甲", homeworkUid: "demo-hw-1", bizType: 1, classType: "1v1", name: "Ch13 有机同分异构体", formal: true, score: 34, total: 40, acc: 85.0, submitted: true, graded: true, remark: "手性碳识别稳健。" },
+      { date: "2026-12-24", student: "样例学员乙", homeworkUid: "demo-hw-2", bizType: 1, classType: "1v1", name: "U4 动力学速率方程", formal: true, score: 33, total: 40, acc: 82.5, submitted: true, graded: true, remark: "半衰期推导正确，注意速率常数单位。" },
+      { date: "2026-12-17", student: "样例学员乙", homeworkUid: "demo-hw-2", bizType: 1, classType: "1v1", name: "U4 熵与吉布斯自由能", formal: true, score: 37, total: 50, acc: 74.0, submitted: true, graded: true, remark: "温度单位 K 与 °C 换算需留意。" },
+      { date: "2026-12-22", student: "样例学员丙", homeworkUid: "demo-hw-1", bizType: 1, classType: "小班(1v3)", name: "IG 酸碱滴定与摩尔计算", formal: true, score: 37, total: 50, acc: 74.0, submitted: true, graded: true, remark: "有效数字保留有进步。" },
     ],
     mocks: [
-      { date: "2026-12-20", student: "样例学员甲", name: "AS 有机阶段模考", examHour: 75, score: 44, total: 50, acc: 88.0, reportStatus: "已提交" },
-      { date: "2026-11-28", student: "样例学员甲", name: "AS 期中综合模考", examHour: 75, score: 41, total: 50, acc: 82.0, reportStatus: "已提交" },
-      { date: "2026-12-18", student: "样例学员乙", name: "IAL U4 阶段模考", examHour: 60, score: 39, total: 50, acc: 78.0, reportStatus: "待填写" },
-      { date: "2026-12-15", student: "样例学员丙", name: "IGCSE 阶段测验", examHour: 60, score: 33, total: 50, acc: 66.0, reportStatus: "已提交" },
+      { date: "2026-12-20", student: "样例学员甲", studentUid: "S_DEMO_1", mockUid: "demo-mk-1", reportUid: "demo-rep-1", bizType: 1, name: "AS 有机阶段模考", examHour: 75, score: 44, total: 50, acc: 88.0, reportStatus: "已提交" },
+      { date: "2026-11-28", student: "样例学员甲", studentUid: "S_DEMO_1", mockUid: "demo-mk-1", reportUid: "demo-rep-1", bizType: 1, name: "AS 期中综合模考", examHour: 75, score: 41, total: 50, acc: 82.0, reportStatus: "已提交" },
+      { date: "2026-12-18", student: "样例学员乙", studentUid: "S_DEMO_2", mockUid: "demo-mk-2", reportUid: "", bizType: 1, name: "IAL U4 阶段模考", examHour: 60, score: 39, total: 50, acc: 78.0, reportStatus: "待填写" },
+      { date: "2026-12-15", student: "样例学员丙", studentUid: "S_DEMO_3", mockUid: "demo-mk-1", reportUid: "demo-rep-1", bizType: 1, name: "IGCSE 阶段测验", examHour: 60, score: 33, total: 50, acc: 66.0, reportStatus: "已提交" },
     ],
     feedbacks: [
-      { date: "2026-12-24", student: "样例学员乙", classType: "1v1", course: "Edexcel IAL", status: "待提交", assistant: "示例助教" },
-      { date: "2026-12-23", student: "样例学员甲", classType: "1v1", course: "CAIE A-Level", status: "已提交", assistant: "示例助教" },
-      { date: "2026-12-22", student: "样例学员丙", classType: "小班(1v3)", course: "CAIE IGCSE", status: "已提交", assistant: "示例助教" },
+      { date: "2026-12-24", student: "样例学员乙", feedbackId: "", classTypeCode: 1, classType: "1v1", course: "Edexcel IAL", status: "待提交", assistant: "示例助教" },
+      { date: "2026-12-23", student: "样例学员甲", feedbackId: "demo-fb-1v1", classTypeCode: 1, classType: "1v1", course: "CAIE A-Level", status: "已提交", assistant: "示例助教" },
+      { date: "2026-12-22", student: "样例学员丙", feedbackId: "demo-fb-grp", classTypeCode: 4, classType: "小班(1v3)", course: "CAIE IGCSE", status: "已提交", assistant: "示例助教" },
     ],
     waitAlerts: [
       { student: "样例学员乙", due: "2026-12-28 20:00", className: "IAL U4 模考待布置" },
@@ -688,6 +711,7 @@ function drawBarChart(container, el, items, showTip, hideTip, onSelectItem) {
 export function renderAnalyticsView(root, {
   el, icon, dataset, viewState, topSlot = null, embedded = false,
   onUpdateState, onOpenSetup, onLoadDemo, onJumpWorkbench, onImportAnalyticsFile,
+  renderRowActions = null,
 }) {
   const ui = viewState;
   root.replaceChildren();
@@ -706,21 +730,20 @@ export function renderAnalyticsView(root, {
   };
   const hideTip = () => { tipEl.hidden = true; };
 
+  const hasLoadedData = Boolean(dataset && dataset.roster?.length && !dataset.isFallback);
   const header = embedded ? null : el("header", { class: "wb-header" }, [
     el("div", { class: "wb-title-block" }, [
       el("h1", { text: "学生学情统计" }),
-      el("span", {
-        class: "wb-source-pill",
-        text: dataset && !dataset.isFallback
-          ? `${dataset.sourceLabel || "已同步学情"}${dataset.updatedAt ? " · " + dataset.updatedAt : ""}`
-          : "暂无学情数据",
-      }),
+      hasLoadedData && dataset.updatedAt ? el("span", {
+        class: "wb-source-pill tabular",
+        text: dataset.updatedAt,
+      }) : null,
     ]),
     el("div", { class: "wb-header-actions" }, [
       el("button", {
         type: "button", class: "wb-ghost-btn",
         onClick: onOpenSetup,
-      }, [icon("upload", 15), "接入数据源"]),
+      }, [icon("upload", 15), "数据源"]),
       onJumpWorkbench ? el("button", {
         type: "button", class: "wb-ghost-btn",
         onClick: () => onJumpWorkbench(ui.selectedStudent !== "__ALL__" ? ui.selectedStudent : null),
@@ -731,7 +754,7 @@ export function renderAnalyticsView(root, {
   const scroll = el("div", { class: "wb-scroll" });
   root.append(...[topSlot, header, scroll, tipEl].filter(Boolean));
 
-  if (!dataset || !dataset.roster?.length || dataset.isFallback) {
+  if (!hasLoadedData) {
     const fileInput = el("input", {
       type: "file",
       accept: ".json,.html",
@@ -748,10 +771,10 @@ export function renderAnalyticsView(root, {
                 return obj?.analytics || obj;
               })());
           if (!parsed || !parsed.roster?.length) throw new Error("invalid_analytics_file");
-          parsed.sourceLabel = `本地导入 (${f.name})`;
+          parsed.sourceLabel = f.name;
           onImportAnalyticsFile(parsed, f.name);
         } catch {
-          statusLine.textContent = "未能识别该文件，请导入符合 Prompt 规范的学情 JSON 或学情看板 HTML。";
+          statusLine.textContent = "无法解析该文件";
           statusLine.hidden = false;
         }
         fileInput.value = "";
@@ -759,7 +782,7 @@ export function renderAnalyticsView(root, {
     });
     const statusLine = el("p", { class: "ana-empty-status", role: "status", hidden: true });
     let copyTimer = null;
-    const copyLabel = el("span", { text: "复制生成学情 Prompt" });
+    const copyLabel = el("span", { text: "复制 Prompt" });
     const copyBtn = el("button", {
       type: "button",
       class: "wb-primary-btn ana-copy-prompt-btn",
@@ -787,36 +810,37 @@ export function renderAnalyticsView(root, {
           copyLabel.textContent = "已复制 ✓";
           copyTimer = setTimeout(() => {
             copyBtn.dataset.copied = "false";
-            copyLabel.textContent = "复制生成学情 Prompt";
+            copyLabel.textContent = "复制 Prompt";
           }, 1500);
         } else {
-          statusLine.textContent = "浏览器未授权自动复制，可展开下方预览区手动全选复制。";
+          statusLine.textContent = "复制失败";
           statusLine.hidden = false;
         }
       },
     }, [copyLabel]);
 
+    const emptyGlyph = svgNode("svg", {
+      viewBox: "0 0 28 28", width: "26", height: "26", fill: "none",
+      stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round",
+      class: "ana-empty-glyph", "aria-hidden": "true",
+    });
+    emptyGlyph.appendChild(svgNode("rect", { x: "3.5", y: "4", width: "21", height: "20", rx: "4" }));
+    emptyGlyph.appendChild(svgNode("path", { d: "M9 18.5v-4.5M14 18.5v-7.5M19 18.5v-10" }));
+
     scroll.append(
-      el("section", { class: "ana-empty-card", "aria-label": "暂无学生学情数据" }, [
-        el("h2", { class: "ana-empty-title", text: "暂无学生学情数据" }),
-        el("p", {
-          class: "ana-empty-sub",
-          text: "课表与工作台待办已实时同步，历史成绩曲线与学情需借助 AI 整理后导入。",
-        }),
+      el("section", { class: "ana-empty-card is-minimal", "aria-label": "暂无学情数据" }, [
+        emptyGlyph,
+        el("h2", { class: "ana-empty-title", text: "暂无学情数据" }),
         el("div", { class: "ana-empty-actions" }, [
           copyBtn,
           el("button", {
             type: "button",
             class: "wb-ghost-btn",
             onClick: () => (onImportAnalyticsFile ? fileInput.click() : onOpenSetup?.()),
-            text: "导入学情 JSON / 看板",
+            text: "导入 JSON",
           }),
         ]),
         statusLine,
-        el("details", { class: "ana-prompt-details" }, [
-          el("summary", { text: "预览完整生成学情 Prompt" }),
-          el("pre", { class: "ana-prompt-pre", text: ANALYTICS_GENERATION_PROMPT }),
-        ]),
         fileInput,
       ])
     );
@@ -824,9 +848,9 @@ export function renderAnalyticsView(root, {
   }
 
   if (dataset.isDemo) {
-    scroll.append(el("div", { class: "ana-notice-bar" }, [
-      el("span", { text: "当前显示匿名演示样例数据，仅供体验筛选与图表联动。" }),
-      el("button", { type: "button", class: "wb-inline-link", onClick: onOpenSetup }, ["切换为真实工作台数据"]),
+    scroll.append(el("div", { class: "wb-micro-meta" }, [
+      el("span", { class: "wb-meta-tag", text: "演示样例" }),
+      el("button", { type: "button", class: "wb-inline-link", onClick: onOpenSetup, text: "接入真实数据" }),
     ]));
   }
 
@@ -923,25 +947,25 @@ export function renderAnalyticsView(root, {
     const mksScored = mks.filter(m => m.acc !== null);
 
     kpiGrid.append(
-      kpiCard("在读学生数", `${r.length} 人`, "点击下方任意学生聚焦个人长期曲线"),
-      kpiCard("正式小测提交率", subRate, `已提交 ${sub.length} / 共 ${fhw.length} 次`),
-      kpiCard("整体作业平均正确率", avgAcc, `基于 ${grd.length} 次已批改小测`),
-      kpiCard("累计模考记录", `${mks.length} 场`, `已出分 ${mksScored.length} 场 · 待布置 ${dataset.waitAlerts.length} 项`),
-      kpiCard("授课反馈完成率", fbRate, `已提交 ${fbDone} / 有效 ${fbValid} 节`),
+      kpiCard("在读学生", `${r.length} 人`, classFilter === "ALL" ? "全员" : classFilter === "1v1" ? "1v1" : "班课"),
+      kpiCard("小测提交率", subRate, `${sub.length} / ${fhw.length}`),
+      kpiCard("作业均分", avgAcc, `${grd.length} 次`),
+      kpiCard("模考记录", `${mks.length} 场`, `${mksScored.length} 已出分`),
+      kpiCard("反馈完成率", fbRate, `${fbDone} / ${fbValid}`),
     );
   } else {
     const s = dataset.roster.find(x => x.name === selectedStudent) || {};
     kpiGrid.append(
-      kpiCard("当前聚焦学生", s.name || selectedStudent, [s.classType, s.system, s.school].filter(Boolean).join(" · ")),
-      kpiCard("作业提交率", s.subRate !== null && s.subRate !== undefined ? `${s.subRate}%` : "—", `已交 ${s.hwSubmitted || 0} / 共 ${s.hwAssigned || 0} 次小测`),
-      kpiCard("作业平均正确率", s.avgAcc !== null && s.avgAcc !== undefined ? `${s.avgAcc}%` : "—", `最近一次：${s.lastAcc !== null && s.lastAcc !== undefined ? s.lastAcc + "%" : "—"}`),
-      kpiCard("模考平均得分率", s.mockAvg !== null && s.mockAvg !== undefined ? `${s.mockAvg}%` : "暂无", `已记录 ${s.mockCount || 0} 场模考`),
-      kpiCard("近期课次 / 待交反馈", `${s.lessons || 0} 节 / ${s.pendingFb || 0}`, `最近上课：${s.lastLesson || "—"}`),
+      kpiCard("学生", s.name || selectedStudent, [s.classType, s.system].filter(Boolean).join(" · ")),
+      kpiCard("作业提交率", s.subRate !== null && s.subRate !== undefined ? `${s.subRate}%` : "—", `${s.hwSubmitted || 0} / ${s.hwAssigned || 0}`),
+      kpiCard("作业均分", s.avgAcc !== null && s.avgAcc !== undefined ? `${s.avgAcc}%` : "—", s.lastAcc !== null && s.lastAcc !== undefined ? `最近 ${s.lastAcc}%` : "—"),
+      kpiCard("模考均分", s.mockAvg !== null && s.mockAvg !== undefined ? `${s.mockAvg}%` : "—", `${s.mockCount || 0} 场`),
+      kpiCard("课次 / 待交", `${s.lessons || 0} / ${s.pendingFb || 0}`, s.lastLesson || "—"),
     );
   }
   scroll.append(kpiGrid);
 
-  // Dual Interactive Charts
+  // Dual Interactive Charts (zero explanatory hint sentences)
   const chartsGrid = el("div", { class: "ana-charts-grid" });
   const chartBox1 = el("div", { class: "ana-chart-stage" });
   const chartBox2 = el("div", { class: "ana-chart-stage" });
@@ -958,13 +982,11 @@ export function renderAnalyticsView(root, {
 
     chartsGrid.append(
       el("section", { class: "ana-card" }, [
-        el("h2", { text: `${selectedStudent} · 历次作业正确率趋势` }),
-        el("p", { class: "ana-card-hint", text: "按时间顺序展示已批改正式小测，悬停或点击圆点查看分数与批改简评" }),
+        el("h2", { text: `${selectedStudent} · 作业正确率` }),
         chartBox1,
       ]),
       el("section", { class: "ana-card" }, [
-        el("h2", { text: `${selectedStudent} · 历次模考得分率` }),
-        el("p", { class: "ana-card-hint", text: "悬停或点击柱体查看模考名称、时长与报告状态" }),
+        el("h2", { text: `${selectedStudent} · 模考得分率` }),
         chartBox2,
       ]),
     );
@@ -1009,8 +1031,7 @@ export function renderAnalyticsView(root, {
       : aggregateMonthly(dataset.homeworks.filter(h => names.has(h.student)));
     chartsGrid.append(
       el("section", { class: "ana-card" }, [
-        el("h2", { text: "整体月度 · 作业提交率与平均正确率" }),
-        el("p", { class: "ana-card-hint", text: "悬停或点击圆点查看各月布置次数、提交率与平均正确率" }),
+        el("h2", { text: "月度趋势 · 提交率与正确率" }),
         chartBox1,
         el("div", { class: "ana-legend" }, [
           el("span", { class: "ana-legend-item is-pine", text: "平均正确率" }),
@@ -1018,8 +1039,7 @@ export function renderAnalyticsView(root, {
         ]),
       ]),
       el("section", { class: "ana-card" }, [
-        el("h2", { text: "近期阶段模考 · 得分率分布" }),
-        el("p", { class: "ana-card-hint", text: "松绿 ≥80% · 灰蓝 60–79% · 陶土 <60%（点击柱体可聚焦该学生）" }),
+        el("h2", { text: "阶段模考 · 得分率分布" }),
         chartBox2,
       ]),
     );
@@ -1071,7 +1091,7 @@ export function renderAnalyticsView(root, {
   // 4-Tab Detail Table Card
   const tableWrap = el("div", { class: "ana-table-wrap" });
   const tabDefs = [
-    ["roster", "学生总览（点行聚焦曲线）"],
+    ["roster", "学生总览"],
     ["hw", "作业明细"],
     ["mock", "模考与报告"],
     ["fb", "课堂与反馈"],
@@ -1127,9 +1147,9 @@ export function renderAnalyticsView(root, {
         ]));
       }
     } else if (activeTab === "hw") {
-      thead.append(el("tr", {}, [
-        "日期", "学生", "班型", "作业名称", "类型", "得分/满分", "正确率", "状态", "批改简评",
-      ].map((h, idx) => el("th", { class: idx === 3 || idx === 8 ? "is-left" : "", text: h }))));
+      const cols = ["日期", "学生", "班型", "作业名称", "类型", "得分/满分", "正确率", "状态", "批改简评"];
+      if (renderRowActions) cols.push("");
+      thead.append(el("tr", {}, cols.map((h, idx) => el("th", { class: idx === 3 || idx === 8 ? "is-left" : "", text: h }))));
 
       const rows = dataset.homeworks.filter(h =>
         (selectedStudent === "__ALL__" || h.student === selectedStudent) &&
@@ -1142,6 +1162,7 @@ export function renderAnalyticsView(root, {
           : h.submitted
             ? el("span", { class: "ana-badge is-good", text: h.graded ? "已批改" : "待批改" })
             : el("span", { class: "ana-badge is-warn", text: "未提交" });
+        const actNodes = renderRowActions ? renderRowActions("homework", h, rows) : [];
         tbody.append(el("tr", {}, [
           el("td", { text: h.date }),
           el("td", {}, [el("strong", { text: h.student })]),
@@ -1152,12 +1173,13 @@ export function renderAnalyticsView(root, {
           el("td", {}, [renderBadge(el, h.acc, 80, 60)]),
           el("td", {}, [statusBadge]),
           el("td", { class: "is-left ana-remark-cell", text: h.remark || "" }),
+          renderRowActions ? el("td", { class: "ana-act-cell" }, actNodes.length ? [el("div", { class: "wb-act-cluster" }, actNodes)] : []) : null,
         ]));
       }
     } else if (activeTab === "mock") {
-      thead.append(el("tr", {}, [
-        "日期", "学生", "模考名称", "时长(分)", "得分/满分", "得分率", "报告状态",
-      ].map((h, idx) => el("th", { class: idx === 2 ? "is-left" : "", text: h }))));
+      const cols = ["日期", "学生", "模考名称", "时长(分)", "得分/满分", "得分率", "报告状态"];
+      if (renderRowActions) cols.push("");
+      thead.append(el("tr", {}, cols.map((h, idx) => el("th", { class: idx === 2 ? "is-left" : "", text: h }))));
 
       const rows = dataset.mocks.filter(m =>
         (selectedStudent === "__ALL__" || m.student === selectedStudent) &&
@@ -1165,6 +1187,7 @@ export function renderAnalyticsView(root, {
       );
       for (const m of rows) {
         const done = String(m.reportStatus || "").includes("已提交") || String(m.reportStatus || "").includes("正常");
+        const actNodes = renderRowActions ? renderRowActions("mock", m, rows) : [];
         tbody.append(el("tr", {}, [
           el("td", { text: m.date || "—" }),
           el("td", {}, [el("strong", { text: m.student })]),
@@ -1173,12 +1196,13 @@ export function renderAnalyticsView(root, {
           el("td", { text: m.score !== null ? `${m.score} / ${m.total}` : m.total ? `— / ${m.total}` : "—" }),
           el("td", {}, [renderBadge(el, m.acc, 80, 60)]),
           el("td", {}, [el("span", { class: `ana-badge ${done ? "is-good" : "is-mid"}`, text: m.reportStatus || "—" })]),
+          renderRowActions ? el("td", { class: "ana-act-cell" }, actNodes.length ? [el("div", { class: "wb-act-cluster" }, actNodes)] : []) : null,
         ]));
       }
     } else {
-      thead.append(el("tr", {}, [
-        "上课日期", "学生", "班型", "课程", "反馈状态", "助教",
-      ].map((h, idx) => el("th", { class: idx === 3 ? "is-left" : "", text: h }))));
+      const cols = ["上课日期", "学生", "班型", "课程", "反馈状态", "助教"];
+      if (renderRowActions) cols.push("");
+      thead.append(el("tr", {}, cols.map((h, idx) => el("th", { class: idx === 3 ? "is-left" : "", text: h }))));
 
       const rows = dataset.feedbacks.filter(f =>
         (selectedStudent === "__ALL__" || f.student === selectedStudent) &&
@@ -1187,6 +1211,7 @@ export function renderAnalyticsView(root, {
       ).slice(0, 160);
       for (const f of rows) {
         const tone = f.status === "已提交" ? "is-good" : f.status === "已删除" ? "is-muted" : "is-mid";
+        const actNodes = renderRowActions ? renderRowActions("feedback", f, rows) : [];
         tbody.append(el("tr", {}, [
           el("td", { text: f.date }),
           el("td", {}, [el("strong", { text: f.student })]),
@@ -1194,6 +1219,7 @@ export function renderAnalyticsView(root, {
           el("td", { class: "is-left", text: f.course || "—" }),
           el("td", {}, [el("span", { class: `ana-badge ${tone}`, text: f.status })]),
           el("td", { class: "ana-cell-muted", text: f.assistant || "—" }),
+          renderRowActions ? el("td", { class: "ana-act-cell" }, actNodes.length ? [el("div", { class: "wb-act-cluster" }, actNodes)] : []) : null,
         ]));
       }
     }

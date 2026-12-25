@@ -1,4 +1,4 @@
-/* suyue-shell-v2.9.0 */
+/* suyue-shell-v3.0.0 */
 // Stateless VisionESchool proxy client for teacher account + password live login.
 // Security: NEVER stores plaintext passwords; stores only session token + profile.
 // Supports both Official Edition (includeOccupancy: true) and Lite Edition (includeOccupancy: false).
@@ -194,6 +194,9 @@ function extractCourseShort(courseName, className) {
 }
 
 function contractKeyForPath(path) {
+  if (path.includes("/workbench/feedback-detail")) {
+    return "va.study.service.appraise";
+  }
   if (
     path.includes("/students") ||
     path.includes("/workbench/homework") ||
@@ -700,12 +703,28 @@ function fmtEpochYmd(val, fallback) {
   return fallback;
 }
 
+function shortClassStudentName(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  return s.split(/[-–—_\s(（]/)[0].trim() || s;
+}
+
+function isSubmittedMockReport(row) {
+  if (!row || typeof row !== "object") return false;
+  const title = String(row.reportSubmitStatusTitle || "").trim();
+  const statusNum = Number(row.reportSubmitStatus);
+  if (title.includes("正常提交") || title.includes("已提交")) return true;
+  if (title.includes("待") || title.includes("未")) return false;
+  return statusNum === 1 || statusNum === 3;
+}
+
 export function buildWorkbenchFromLiveResponses({
   schedule,
   feedbacks = [],
   homeworks = [],
   preCorrectHomework = [],
   preCorrectMocks = [],
+  mockExams = [],
   mockReports = [],
   mockWait = [],
   nowYmd = getBjtParts().ymd,
@@ -713,42 +732,106 @@ export function buildWorkbenchFromLiveResponses({
 }) {
   const stuById = new Map((schedule?.students || []).map((s) => [s.id, s.name]));
   const lessonByUid = new Map((schedule?.lessons || []).map((l) => [l.lessonUid, l]));
+  const classStudentsByClassUid = new Map();
+  for (const l of schedule?.lessons || []) {
+    if (!l.classUid) continue;
+    const names = (l.studentIds || []).map(id => stuById.get(id)).filter(Boolean);
+    if (names.length && !classStudentsByClassUid.has(l.classUid)) {
+      classStudentsByClassUid.set(l.classUid, names.join("、"));
+    }
+  }
 
   const pendingFb = [];
-  const recentFb = [];
+  const completedFb = [];
   const fbPendingLessonUids = new Set();
+  const seenCompletedFb = new Set();
 
   for (const r of feedbacks || []) {
     if (!r || typeof r !== "object") continue;
-    const isPending = Number(r.feedbackType) === 4 && String(r.delFeedback) !== "0";
+    const cname = String(r.className || "").trim();
+    if (cname && RECORDING_MARKERS.some(m => cname.includes(m))) continue;
+    if (r.delFeedback !== undefined && r.delFeedback !== null && Number(r.delFeedback) === 0) continue;
+    const fbType = Number(r.feedbackType);
+    const isPending = fbType === 4;
+    const isSubmitted = fbType === 1 || fbType === 2 || fbType === 3;
     const luid = String(r.lessonUid || "");
     const lesson = lessonByUid.get(luid);
     const sname = String(r.studentName || stuById.get(String(r.studentUid || "")) || lesson?.displayName || "").trim();
     if (!sname) continue;
     const dateStr = lesson?.date || fmtEpochYmd(r.startTime, nowYmd);
     const timeStr = lesson ? `${lesson.startTime}–${lesson.endTime}` : "";
+    const fbId = r.feedbackId != null && String(r.feedbackId).trim() ? String(r.feedbackId).trim() : "";
+    const ctNum = Number(r.classType);
+    const ctLabel = ctNum === 1 ? "1v1" : ctNum === 3 ? "小班(1v3)" : ctNum === 4 ? "班课" : (lesson?.isGroup ? "班课" : "1v1");
     const item = {
-      key: `fb:${luid || `${dateStr}:${sname}`}`,
+      key: `fb:${fbId || luid || `${dateStr}:${sname}`}`,
+      feedbackId: fbId,
+      lessonUid: luid,
+      studentUid: String(r.studentUid || "").trim(),
+      classTypeCode: Number.isFinite(ctNum) ? ctNum : (lesson?.isGroup ? 4 : 1),
+      className: cname,
       date: dateStr,
       time: timeStr,
       student: sname,
-      classType: lesson?.isGroup ? "班课" : "1v1",
-      course: lesson?.courseShort || "课程",
+      classType: ctLabel,
+      course: String(r.courseName || lesson?.courseShort || "课程"),
       hasWhiteboard: false,
       status: isPending ? "待提交" : "已提交",
     };
     if (isPending) {
       if (luid) fbPendingLessonUids.add(luid);
       if (!pendingFb.some((x) => x.key === item.key)) pendingFb.push(item);
-    } else if (Number(r.feedbackType) === 2 || Number(r.feedbackType) === 3) {
-      recentFb.push(item);
+    } else if (isSubmitted) {
+      const dedupKey = fbId || `${dateStr}:${sname}:${luid}`;
+      if (!seenCompletedFb.has(dedupKey)) {
+        seenCompletedFb.add(dedupKey);
+        completedFb.push(item);
+      }
     }
   }
+  completedFb.sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.time || "").localeCompare(a.time || ""));
 
   const assignedLessonUids = new Set();
+  const hwPublished = [];
+  const seenHwUids = new Set();
   for (const h of homeworks || []) {
-    if (h && h.lessonUid) assignedLessonUids.add(String(h.lessonUid));
+    if (!h || typeof h !== "object") continue;
+    const cname = String(h.className || "").trim();
+    if (cname && RECORDING_MARKERS.some(m => cname.includes(m))) continue;
+    if (h.lessonUid) assignedLessonUids.add(String(h.lessonUid));
+    const hwUid = String(h.homeworkUid || "").trim();
+    if (!hwUid || seenHwUids.has(hwUid)) continue;
+    seenHwUids.add(hwUid);
+    const lesson = h.lessonUid ? lessonByUid.get(String(h.lessonUid)) : null;
+    const studentLabel =
+      (lesson ? (lesson.studentIds.map(id => stuById.get(id)).filter(Boolean).join("、") || lesson.displayName) : "") ||
+      classStudentsByClassUid.get(String(h.classUid || "")) ||
+      shortClassStudentName(cname) ||
+      "班级作业";
+    const dateStr = lesson?.date || fmtEpochYmd(h.publishTime || h.createTime || h.startTime, nowYmd);
+    const title = String(h.volName || h.homeworkName || "课后作业").trim();
+    hwPublished.push({
+      key: `hwp:${hwUid}`,
+      homeworkUid: hwUid,
+      lessonUid: String(h.lessonUid || ""),
+      classUid: String(h.classUid || ""),
+      className: cname,
+      student: studentLabel,
+      name: title,
+      volName: title,
+      course: String(h.courseName || lesson?.courseShort || ""),
+      date: dateStr,
+      bizType: Number(h.bizType || 1),
+      quizCount: Number(h.quizCount || 0),
+      totalScore: parseHours(h.totalScore),
+      studentCount: Number(h.studentCount || 0),
+      submittedCount: Number(h.submittedCount || 0),
+      examPaperFile: h.examPaperFile || null,
+      examPaperFileList: Array.isArray(h.examPaperFileList) ? h.examPaperFileList : null,
+      fileDTOS: Array.isArray(h.fileDTOS) ? h.fileDTOS : null,
+    });
   }
+  hwPublished.sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.homeworkUid.localeCompare(a.homeworkUid));
 
   const hwToAssign = [];
   for (const l of schedule?.lessons || []) {
@@ -759,6 +842,7 @@ export function buildWorkbenchFromLiveResponses({
       const names = l.studentIds.map((id) => stuById.get(id)).filter(Boolean).join("、") || l.displayName;
       hwToAssign.push({
         key: `hwa:${l.lessonUid}`,
+        lessonUid: l.lessonUid,
         date: l.date,
         time: `${l.startTime}–${l.endTime}`,
         student: names,
@@ -780,12 +864,20 @@ export function buildWorkbenchFromLiveResponses({
     }
     if (!sname) continue;
     pendingMarkStudentNames.add(sname);
+    const hwUid = String(row.homeworkUid || "").trim();
+    const matchedPub = hwUid ? hwPublished.find(x => x.homeworkUid === hwUid) : null;
     hwToGrade.push({
-      key: `hwg:${row.homeworkUid || i}:${sname}`,
+      key: `hwg:${hwUid || i}:${sname}`,
+      homeworkUid: hwUid,
+      bizType: matchedPub?.bizType ?? Number(row.bizType || 1),
+      totalScore: matchedPub?.totalScore ?? parseHours(row.totalScore),
+      examPaperFile: matchedPub?.examPaperFile ?? row.examPaperFile ?? null,
+      examPaperFileList: matchedPub?.examPaperFileList ?? row.examPaperFileList ?? null,
+      fileDTOS: matchedPub?.fileDTOS ?? row.fileDTOS ?? null,
       date: fmtEpochYmd(row.submitTime || row.startTime, nowYmd),
       student: sname,
       classType: "课后作业",
-      name: String(row.homeworkName || row.name || "待批改学生答卷").slice(0, 40),
+      name: String(row.volName || row.homeworkName || row.name || matchedPub?.name || "待批改学生答卷").slice(0, 60),
     });
   }
 
@@ -801,38 +893,134 @@ export function buildWorkbenchFromLiveResponses({
     if (!sname) continue;
     pendingMockStudentNames.add(sname);
     mkToGrade.push({
-      key: `mkg:${row.mockUid || i}:${sname}`,
+      key: `mkg:${row.mockUid || row.mockExamUid || i}:${sname}`,
+      mockUid: String(row.mockUid || row.mockExamUid || "").trim(),
       date: fmtEpochYmd(row.submitTime, nowYmd),
       student: sname,
-      name: String(row.volName || row.name || "待批改阶段模考").slice(0, 40),
-      examHour: "",
+      name: String(row.volName || row.name || "待批改阶段模考").slice(0, 60),
+      examHour: row.examHour || "",
     });
   }
 
   const mkToReport = [];
+  const reportsByMockUid = new Map();
+  const normalizedReports = [];
   for (let i = 0; i < (mockReports || []).length; i++) {
     const row = mockReports[i];
     if (!row) continue;
-    const statusTitle = String(row.reportSubmitStatusTitle || "");
-    const statusNum = Number(row.reportSubmitStatus);
-    const needsReport = statusTitle.includes("待") || statusTitle.includes("未") || statusNum === 0 || statusNum === 1;
-    if (!needsReport) continue;
+    const submitted = isSubmittedMockReport(row);
     const sname = String(row.studentName || stuById.get(String(row.studentUid || "")) || "").trim();
     if (!sname) continue;
-    pendingMockStudentNames.add(sname);
     const score = Number(row.score);
     const total = Number(row.totalScore);
     const scoreText = Number.isFinite(score) && Number.isFinite(total) && total > 0
       ? `${score}/${total} (${Math.round((score / total) * 100)}%)`
       : "";
-    mkToReport.push({
-      key: `mkr:${row.mockUid || i}:${sname}`,
-      date: fmtEpochYmd(row.studentSubmitTime || row.submitTime, nowYmd),
+    const muid = String(row.mockUid || "").trim();
+    const repObj = {
+      uid: String(row.uid || "").trim(),
+      mockUid: muid,
+      studentUid: String(row.studentUid || "").trim(),
       student: sname,
-      name: String(row.volName || row.name || "阶段模考报告").slice(0, 40),
+      name: String(row.volName || row.name || "阶段模考报告").slice(0, 60),
+      date: fmtEpochYmd(row.studentSubmitTime || row.submitTime, nowYmd),
+      score: Number.isFinite(score) ? score : null,
+      totalScore: Number.isFinite(total) && total > 0 ? total : null,
       scoreText,
+      examHour: row.examHour || "",
+      bizType: Number(row.bizType || 1),
+      submitted,
+      reportSubmitStatus: Number(row.reportSubmitStatus ?? (submitted ? 1 : 0)),
+      reportSubmitStatusTitle: String(row.reportSubmitStatusTitle || (submitted ? "已提交" : "待填写")),
+    };
+    normalizedReports.push(repObj);
+    if (muid) {
+      if (!reportsByMockUid.has(muid)) reportsByMockUid.set(muid, []);
+      reportsByMockUid.get(muid).push(repObj);
+    }
+    if (!submitted) {
+      pendingMockStudentNames.add(sname);
+      mkToReport.push({
+        key: `mkr:${muid || i}:${sname}`,
+        reportUid: repObj.uid,
+        mockUid: muid,
+        studentUid: repObj.studentUid,
+        date: repObj.date,
+        student: sname,
+        name: repObj.name,
+        scoreText,
+        examHour: repObj.examHour,
+        bizType: repObj.bizType,
+      });
+    }
+  }
+
+  // Merge published mock exams (listTeacherMockExam) with mock reports
+  const mkPublished = [];
+  const seenMockUids = new Set();
+  for (const m of mockExams || []) {
+    if (!m || typeof m !== "object") continue;
+    const muid = String(m.uid || m.mockExamUid || "").trim();
+    if (!muid || seenMockUids.has(muid)) continue;
+    seenMockUids.add(muid);
+    const reps = reportsByMockUid.get(muid) || [];
+    const submittedRep = reps.find(r => r.submitted) || null;
+    const classList = Array.isArray(m.classNameList) ? m.classNameList : [];
+    const stuFromClass = classList.map(shortClassStudentName).filter(Boolean).join("、");
+    const studentLabel = reps.map(r => r.student).filter(Boolean).join("、") || stuFromClass || "阶段模考";
+    const dateStr = fmtEpochYmd(m.publishTime || submittedRep?.date || reps[0]?.date, nowYmd);
+    mkPublished.push({
+      key: `mkp:${muid}`,
+      mockUid: muid,
+      name: String(m.name || m.volName || "阶段模考").trim(),
+      volName: String(m.volName || m.name || "阶段模考").trim(),
+      student: studentLabel,
+      className: classList[0] || "",
+      date: dateStr,
+      bizType: Number(m.bizType || 1),
+      quizCount: Number(m.quizCount || 0),
+      totalScore: parseHours(m.totalScore),
+      examHour: Number(m.examHour || 0) || null,
+      submittedCount: Number(m.submittedCount || 0),
+      studentCount: Number(m.studentCount || 0),
+      examPaperFile: m.examPaperFile || null,
+      examPaperFileList: Array.isArray(m.examPaperFileList) ? m.examPaperFileList : null,
+      fileDTOS: Array.isArray(m.fileDTOS) ? m.fileDTOS : null,
+      reportUid: submittedRep?.uid || "",
+      studentUid: submittedRep?.studentUid || "",
+      scoreText: submittedRep?.scoreText || reps[0]?.scoreText || "",
+      reportStatus: submittedRep ? "已提交" : reps.length ? "待填写" : "",
+      reports: reps,
     });
   }
+  for (const rep of normalizedReports) {
+    if (rep.mockUid && seenMockUids.has(rep.mockUid)) continue;
+    if (rep.mockUid) seenMockUids.add(rep.mockUid);
+    mkPublished.push({
+      key: `mkp:${rep.mockUid || rep.uid}:${rep.student}`,
+      mockUid: rep.mockUid,
+      name: rep.name,
+      volName: rep.name,
+      student: rep.student,
+      className: "",
+      date: rep.date,
+      bizType: rep.bizType,
+      quizCount: 0,
+      totalScore: rep.totalScore,
+      examHour: rep.examHour || null,
+      submittedCount: 1,
+      studentCount: 1,
+      examPaperFile: null,
+      examPaperFileList: null,
+      fileDTOS: null,
+      reportUid: rep.submitted ? rep.uid : "",
+      studentUid: rep.studentUid,
+      scoreText: rep.scoreText,
+      reportStatus: rep.submitted ? "已提交" : "待填写",
+      reports: [rep],
+    });
+  }
+  mkPublished.sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.mockUid || "").localeCompare(a.mockUid || ""));
 
   const mkToAssign = [];
   for (let i = 0; i < (mockWait || []).length; i++) {
@@ -848,8 +1036,8 @@ export function buildWorkbenchFromLiveResponses({
     mkToAssign.push({
       key: `mka:${row.uid || i}:${sname}`,
       student: sname,
-      due: fmtEpochYmd(row.deadlineTime || row.endTime, "待安排"),
-      className: String(row.className || row.mockName || "阶段模考").slice(0, 40),
+      due: fmtEpochYmd(row.deadlineTime || row.endTime || row.pubEndTime, "待安排"),
+      className: String(row.className || row.mockName || "阶段模考").slice(0, 60),
     });
   }
 
@@ -911,9 +1099,10 @@ export function buildWorkbenchFromLiveResponses({
     sourceLabel: "教学工作台实时同步",
     isDemo: false,
     pendingFeedbacks: pendingFb,
-    recentFeedbacks: recentFb.slice(0, 12),
-    homeworks: { toAssign: hwToAssign, toGrade: hwToGrade, unsubmitted: [] },
-    mocks: { toAssign: mkToAssign, toGrade: mkToGrade, toReport: mkToReport },
+    completedFeedbacks: completedFb,
+    recentFeedbacks: completedFb.slice(0, 12),
+    homeworks: { toAssign: hwToAssign, toGrade: hwToGrade, unsubmitted: [], published: hwPublished },
+    mocks: { toAssign: mkToAssign, toGrade: mkToGrade, toReport: mkToReport, published: mkPublished },
     studentMatrix,
   };
 }
@@ -1163,20 +1352,22 @@ export async function fetchLiveTeacherWorkspace(session, {
   const runStage2 = async () => {
     const fullRowsPromise = fetchFullTimetableRows();
 
-    // Concurrently fetch workbench tasks (feedbacks filtered to pending feedbackType=4 with safe fallback)
+    // Concurrently fetch workbench tasks (pending + recent historical feedbacks, homeworks, mock list & reports)
     const workbenchPromise = (async () => {
       const requests = [
-        { path: "/workbench/feedbacks", body: { pageSize: 80, teacherUid: session.teacherUid, feedbackType: 4, pageNumber: 1 } },
+        { path: "/workbench/feedbacks", body: { pageSize: 80, teacherUid: session.teacherUid, pageNumber: 1 } },
         { path: "/workbench/homeworks", body: { pageSize: 150, bizType: 2, pageNumber: 1 } },
         { path: "/workbench/homework-pre-correct", body: { pageSize: 50, pageNumber: 1 } },
         { path: "/workbench/mock-pre-correct", body: { pageSize: 50, pageNumber: 1 } },
         { path: "/workbench/mock-reports", body: { systemType: 0, pageSize: 80, pageNumber: 1 } },
         { path: "/workbench/mock-wait", body: { pageSize: 50, pageNumber: 1 } },
+        { path: "/workbench/mock-list", body: { systemType: 0, pageSize: 80, pageNumber: 1 }, optional: true },
       ];
       const wbBatch = await proxyBatch(requests, session, callOpts);
+      const fbCutoffYmd = addDaysYmd(todayYmd, -60);
       async function readAll(req, first) {
         const rows = readPage(first);
-        if (!rows) return null;
+        if (!rows) return req.optional ? [] : null;
         const data = first.data.data;
         const total = Number(data.totalCount ?? data.total ?? rows.length);
         const pageSize = Number(data.pageSize) || req.body.pageSize;
@@ -1186,27 +1377,31 @@ export async function fetchLiveTeacherWorkspace(session, {
           if (dates.every((t, i) => t > 1e11 && (!i || dates[i - 1] >= t)) &&
               dates.at(-1) < windowInfo.startMs - 14 * 86400000) return rows;
         }
+        if (req.path === "/workbench/feedbacks" && rows.length) {
+          const lastYmd = fmtEpochYmd(rows.at(-1)?.startTime, todayYmd);
+          if (lastYmd < fbCutoffYmd) return rows;
+          // Cap eager feedback hydration at 3 pages (240 records) to keep refresh fast
+          const cap = Math.min(3, Math.ceil(total / pageSize));
+          if (cap <= 1) return rows;
+          const more = await proxyBatch(Array.from({ length: cap - 1 }, (_, i) => ({
+            path: req.path, body: { ...req.body, pageNumber: i + 2 },
+          })), session, callOpts);
+          const pages = more.map(readPage).filter(Boolean);
+          return rows.concat(...pages);
+        }
         const count = Math.ceil(total / pageSize);
-        if (!rows.length || !Number.isSafeInteger(count) || count > 80) return null;
+        if (!rows.length || !Number.isSafeInteger(count) || count > 80) return req.optional ? rows : null;
         const more = await proxyBatch(Array.from({ length: count - 1 }, (_, i) => ({
           path: req.path, body: { ...req.body, pageNumber: i + 2 },
         })), session, callOpts);
         const pages = more.map(readPage);
-        if (pages.some(p => !p)) return null;
+        if (pages.some(p => !p)) return req.optional ? rows : null;
         const all = rows.concat(...pages);
-        return all.length >= total ? all : null;
+        return all.length >= total ? all : (req.optional ? all : null);
       }
-      const [feedbacks, homeworks, preCorrectHomework, preCorrectMocks, mockReports, mockWait] =
-        await Promise.all(requests.map(async (req, i) => {
-          let rows = await readAll(req, wbBatch[i]);
-          if (i === 0 && (!rows || rows.some(r => Number(r?.feedbackType) !== 4))) {
-            const body = { pageSize: 80, teacherUid: session.teacherUid, pageNumber: 1 };
-            const first = await proxyPost(req.path, body, session, callOpts).catch(() => null);
-            rows = await readAll({ ...req, body }, first);
-          }
-          return rows;
-        }));
-      return { feedbacks, homeworks, preCorrectHomework, preCorrectMocks, mockReports, mockWait };
+      const [feedbacks, homeworks, preCorrectHomework, preCorrectMocks, mockReports, mockWait, mockExams] =
+        await Promise.all(requests.map((req, i) => readAll(req, wbBatch[i])));
+      return { feedbacks, homeworks, preCorrectHomework, preCorrectMocks, mockReports, mockWait, mockExams };
     })().catch(() => null);
 
     // ONLY fetch 12F classroom occupancy in Official Edition (NEVER in Lite!)
@@ -1355,13 +1550,16 @@ export async function fetchLiveTeacherWorkspace(session, {
       delete schedule.classroomOccupancy;
     }
 
-    if (!wbData || Object.values(wbData).some(rows => !rows)) throw new Error("工作台数据不完整，请稍后重试");
+    if (!wbData || !wbData.feedbacks || !wbData.homeworks || !wbData.preCorrectHomework || !wbData.preCorrectMocks || !wbData.mockReports || !wbData.mockWait) {
+      throw new Error("工作台数据不完整，请稍后重试");
+    }
     const workbench = buildWorkbenchFromLiveResponses({
       schedule,
       feedbacks: wbData.feedbacks,
       homeworks: wbData.homeworks,
       preCorrectHomework: wbData.preCorrectHomework,
       preCorrectMocks: wbData.preCorrectMocks,
+      mockExams: wbData.mockExams || [],
       mockReports: wbData.mockReports,
       mockWait: wbData.mockWait,
       nowYmd: todayYmd,
@@ -1385,4 +1583,68 @@ export async function fetchLiveTeacherWorkspace(session, {
     };
   }
   return runStage2();
+}
+
+const detailCache = new Map();
+
+export function clearWorkbenchDetailCache() {
+  detailCache.clear();
+}
+
+function unwrapUpstreamData(res) {
+  const raw = res?.data;
+  if (!res?.ok || !raw) return null;
+  if (raw.success === false) return null;
+  if (raw.code != null && !["success", "0", "200"].includes(String(raw.code))) return null;
+  return raw.data !== undefined ? raw.data : raw;
+}
+
+export async function fetchFeedbackDetail(session, { feedbackId }, { proxyUrl = DEFAULT_PROXY_URL, fetcher = fetch } = {}) {
+  const id = String(feedbackId || "").trim();
+  if (!id) throw new Error("missing_feedback_id");
+  const key = `fb:${id}`;
+  if (detailCache.has(key)) return detailCache.get(key);
+  const res = await proxyPost("/workbench/feedback-detail", { feedbackId: id }, session, { proxyUrl, timeoutMs: 15000, fetcher });
+  const data = unwrapUpstreamData(res);
+  if (!data) throw new Error(res?.data?.message || "feedback_detail_failed");
+  detailCache.set(key, data);
+  return data;
+}
+
+export async function fetchHomeworkQuizAnswers(session, { homeworkUid }, { proxyUrl = DEFAULT_PROXY_URL, fetcher = fetch } = {}) {
+  const uid = String(homeworkUid || "").trim();
+  if (!uid) throw new Error("missing_homework_uid");
+  const key = `hw:${uid}`;
+  if (detailCache.has(key)) return detailCache.get(key);
+  const res = await proxyPost("/workbench/homework-quiz-answers", { homeworkUid: uid }, session, { proxyUrl, timeoutMs: 18000, fetcher });
+  const data = unwrapUpstreamData(res);
+  if (!data) throw new Error(res?.data?.message || "homework_detail_failed");
+  detailCache.set(key, data);
+  return data;
+}
+
+export async function fetchMockVolDetail(session, { mockExamUid }, { proxyUrl = DEFAULT_PROXY_URL, fetcher = fetch } = {}) {
+  const uid = String(mockExamUid || "").trim();
+  if (!uid) throw new Error("missing_mock_uid");
+  const key = `mkvol:${uid}`;
+  if (detailCache.has(key)) return detailCache.get(key);
+  const res = await proxyPost("/workbench/mock-vol-detail", { mockExamUid: uid }, session, { proxyUrl, timeoutMs: 18000, fetcher });
+  const data = unwrapUpstreamData(res);
+  if (!data) throw new Error(res?.data?.message || "mock_vol_detail_failed");
+  detailCache.set(key, data);
+  return data;
+}
+
+export async function fetchMockReportDetail(session, { uid, studentUid, mockUid }, { proxyUrl = DEFAULT_PROXY_URL, fetcher = fetch } = {}) {
+  const rUid = String(uid || "").trim();
+  const sUid = String(studentUid || "").trim();
+  const mUid = String(mockUid || "").trim();
+  if (!rUid || !sUid || !mUid) throw new Error("missing_report_params");
+  const key = `mkrep:${rUid}:${sUid}:${mUid}`;
+  if (detailCache.has(key)) return detailCache.get(key);
+  const res = await proxyPost("/workbench/mock-report-detail", { uid: rUid, studentUid: sUid, mockUid: mUid }, session, { proxyUrl, timeoutMs: 15000, fetcher });
+  const data = unwrapUpstreamData(res);
+  if (!data) throw new Error(res?.data?.message || "mock_report_detail_failed");
+  detailCache.set(key, data);
+  return data;
 }
