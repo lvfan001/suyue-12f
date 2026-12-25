@@ -1,4 +1,4 @@
-/* suyue-shell-v2.6.0 */
+/* suyue-shell-v2.6.1 */
 const weekdays = "一二三四五六日";
 const modes = { offline: "线下", online: "线上" };
 const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));

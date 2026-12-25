@@ -1,4 +1,4 @@
-/* suyue-shell-v2.6.0 */
+/* suyue-shell-v2.6.1 */
 import {
   viewBox,
   shell,
@@ -8,7 +8,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=2.6.0";
+} from "./floorplan-data.js?v=2.6.1";
 import {
   validateEnvelope,
   validateSchedule,
@@ -18,7 +18,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=2.6.0";
+} from "./crypto.js?v=2.6.1";
 import {
   getRoomById,
   findShortestPath,
@@ -27,16 +27,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=2.6.0";
-import { createPreferences } from "./preferences.js?v=2.6.0";
-import { exportMonthPdf, revokeAllExportUrls } from "./pdf.js?v=2.6.0";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=2.6.0";
+} from "./routing.js?v=2.6.1";
+import { createPreferences } from "./preferences.js?v=2.6.1";
+import { exportMonthPdf, revokeAllExportUrls } from "./pdf.js?v=2.6.1";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=2.6.1";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=2.6.0";
+} from "./analytics.js?v=2.6.1";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -48,7 +48,7 @@ import {
   buildOrcaRunPrompt,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=2.6.0";
+} from "./workbench.js?v=2.6.1";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -1297,13 +1297,13 @@ function showToast(msg, isError = false, ms = 2800) {
 }
 
 function formatUpdatedShort() {
-  const ts = state.envelope?.updated_at || state.schedule?.generatedAt || "";
+  const ts = state.schedule?.generatedAt || state.envelope?.updated_at || "";
   const m = ts.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
   return m ? `${m[2]}-${m[3]} ${m[4]}:${m[5]}` : "--";
 }
 
 function formatUpdatedClock() {
-  const ts = state.envelope?.updated_at || state.schedule?.generatedAt || "";
+  const ts = state.schedule?.generatedAt || state.envelope?.updated_at || "";
   const m = ts.match(/T(\d{2}):(\d{2})/);
   return m ? `${m[1]}:${m[2]}` : "--:--";
 }
@@ -1390,7 +1390,6 @@ async function manualRefresh() {
   }
 
   void preferences.sync();
-  if (desktopLayout.matches && navigator.onLine) void probeAndSyncLocalBridge(false);
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     reg?.update?.().catch(() => {});
@@ -1401,7 +1400,21 @@ async function manualRefresh() {
   const previousNotice = state.stayNotice;
   const previousAlert = state.stayAlert;
   try {
-    result = await refreshCiphertextInBackground();
+    // On desktop with an authenticated local bridge, trigger a live VisionESchool refresh first
+    // so cancelled/added lessons and 63-room occupancy update immediately without waiting for Pages.
+    let usedLiveBridge = false;
+    const cfg = state.bridgeConfig;
+    if (desktopLayout.matches && navigator.onLine && cfg?.token && Number.isInteger(cfg.port)) {
+      const health = await probeLocalBridge(cfg.port, cfg.token);
+      if (state.unlocked && health.reachable && health.mode === "owner") {
+        usedLiveBridge = await probeAndSyncLocalBridge(true);
+        if (usedLiveBridge) result = "updated";
+      }
+    }
+    if (!usedLiveBridge) {
+      if (desktopLayout.matches && navigator.onLine) void probeAndSyncLocalBridge(false);
+      result = await refreshCiphertextInBackground();
+    }
   } finally {
     state.refreshing = false;
     if (!state.unlocked) return;
@@ -1447,6 +1460,12 @@ async function checkPublishedSchedule(gen) {
     }
     state.refreshError = "";
     if (state.envelope && freshEnv.updated_at === state.envelope.updated_at && freshEnv.ct_b64 === state.envelope.ct_b64) {
+      state.usedCacheFallback = false;
+      state.updateAvailable = false;
+      state.isOffline = typeof navigator !== "undefined" ? !navigator.onLine : false;
+      return "unchanged";
+    }
+    if (state.schedule?.generatedAt && freshEnv.updated_at < state.schedule.generatedAt) {
       state.usedCacheFallback = false;
       state.updateAvailable = false;
       state.isOffline = typeof navigator !== "undefined" ? !navigator.onLine : false;
@@ -1819,20 +1838,50 @@ function buildEmptyGuestSchedule() {
   };
 }
 
-function importGuestSchedule(raw) {
-  if (!state.guestMode || !raw) return;
+function applyBridgeSchedule(raw, { force = false } = {}) {
+  if (!raw) return false;
   const { localBridge, preferenceSync, ...schedule } = raw;
   validateSchedule(schedule, schedule.generatedAt);
+  if (!state.guestMode && !force && state.schedule?.generatedAt && schedule.generatedAt <= state.schedule.generatedAt) {
+    return false;
+  }
+  if (!state.guestMode && state.schedule) {
+    const previousAlert = state.stayAlert;
+    const routeChanges = getRouteChanges(schedule);
+    const conflictDetected = state.stayAlert && state.stayAlert !== previousAlert;
+    const messages = conflictDetected ? [] : routeChanges;
+    if (conflictDetected) state.stayNotice = null;
+    if (messages.length) state.stayNotice = { date: state.selectedDate, messages };
+  }
   state.schedule = schedule;
   state.studentsById = new Map(schedule.students.map(s => [s.id, s]));
+  occupancySchedule = null;
+  occupancyDate = null;
+  occupancyRooms.clear();
+  stayPlansSchedule = null;
+  stayPlansByDate.clear();
   if (!schedule.windowDays.some(day => day.date === state.selectedDate)) {
     state.selectedDate = schedule.windowDays[0].date;
   }
   state.calendarMonth = state.selectedDate.slice(0, 7);
-  state.filterStudentId = null;
-  state.workbenchData = schedule.workbench || null;
-  state.analyticsData = normalizeAnalyticsDataset(schedule.analytics) || (state.analyticsData?.isDemo ? null : state.analyticsData);
+  if (state.filterStudentId && !state.studentsById.has(state.filterStudentId)) {
+    state.filterStudentId = null;
+  }
+  if (state.selectedLessonUid && !schedule.lessons.some(l => l.lessonUid === state.selectedLessonUid)) {
+    state.selectedLessonUid = null;
+    if (state.subView === "lesson") state.subView = null;
+  }
+  if (state.guestMode) {
+    state.workbenchData = schedule.workbench || null;
+    state.analyticsData = normalizeAnalyticsDataset(schedule.analytics) || (state.analyticsData?.isDemo ? null : state.analyticsData);
+  }
   dom.timelineKey = "";
+  return true;
+}
+
+function importGuestSchedule(raw) {
+  if (!state.guestMode || !raw) return;
+  applyBridgeSchedule(raw, { force: true });
 }
 
 function enterGuestTeacherMode() {
@@ -2994,7 +3043,13 @@ async function readBridge(request) {
       whiteboardByStudent: resp.whiteboardByStudent || {},
     };
   }
-  try { importGuestSchedule(resp.schedule); } catch { return false; }
+  try {
+    if (resp.schedule) {
+      applyBridgeSchedule(resp.schedule, { force: Boolean(forceRefresh || state.guestMode) });
+    }
+  } catch {
+    return false;
+  }
   if (resp.analytics) {
     const norm = normalizeAnalyticsDataset(resp.analytics, health.mode === "owner" ? null : resp.folderNames);
     if (norm) {

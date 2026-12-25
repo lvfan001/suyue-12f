@@ -1,4 +1,4 @@
-/* suyue-shell-v2.6.0 */
+/* suyue-shell-v2.6.1 */
 // Workbench Tasks cockpit, One-Click Orca ("白费劲") runner, local 127.0.0.1 bridge client,
 // and multi-teacher onboarding / File System Access directory & file importer.
 
@@ -6,7 +6,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=2.6.0";
+} from "./analytics.js?v=2.6.1";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 export function defaultBridgeConfig() {

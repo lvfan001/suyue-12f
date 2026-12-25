@@ -1,4 +1,4 @@
-/* suyue-shell-v2.6.0 */
+/* suyue-shell-v2.6.1 */
 // Student learning analytics view: unified Quiet-Luxury Warm-Paper / Pine / Slate
 // editorial format compatible with encrypted snapshots, local 127.0.0.1 bridge,
 // raw full_student_data.json, existing dashboard HTML exports, and schedule fallbacks.
