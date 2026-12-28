@@ -1,4 +1,6 @@
-/* suyue-shell-v3.0.1 */
+/* suyue-shell-v4.0.0 */
+import { createStudio, landscape } from "./studio.js?v=4.0.0";
+import { receipts, mode as siteMode } from "./receipts.js?v=4.0.0";
 import {
   viewBox,
   shell,
@@ -8,7 +10,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=3.0.1";
+} from "./floorplan-data.js?v=4.0.0";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -20,7 +22,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=3.0.1";
+} from "./crypto.js?v=4.0.0";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -34,7 +36,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=3.0.1";
+} from "./proxy-client.js?v=4.0.0";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -47,23 +49,22 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=3.0.1";
-import { createPreferences } from "./preferences.js?v=3.0.1";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=3.0.1";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=3.0.1";
+} from "./routing.js?v=4.0.0";
+import { createPreferences } from "./preferences.js?v=4.0.0";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=4.0.0";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=4.0.0";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=3.0.1";
+} from "./analytics.js?v=4.0.0";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
   probeLocalBridge,
   fetchBridgeState,
   fetchBridgeDetail,
-  triggerBridgeOrcaRun,
   buildWorkbenchFromSources,
   createDemoWorkbenchDataset,
   getDemoWorkbenchDetail,
@@ -73,7 +74,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=3.0.1";
+} from "./workbench.js?v=4.0.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -133,8 +134,7 @@ const state = {
   timelineZoom: loadSavedTimelineZoom(),
   dayFocusLessonUid: null,
   dayFocusStudentId: null,
-  activeStage: null, // null | "workbench" | "analytics"
-  mobileWorkbenchTab: "tasks", // "tasks" | "analytics"
+  activeStage: null, // null | "workbench" | "homework" | "analytics" | "settings"
 
   analyticsData: null,
   workbenchData: null,
@@ -203,6 +203,46 @@ const state = {
 };
 
 let dom = {};
+function applyReceipt(keys) {
+  const work=state.workbenchData;
+  if(!work) return;
+  const done = new Set(keys);
+  const lists=[work.pendingFeedbacks,work.homeworks.toAssign,work.homeworks.toGrade,
+               work.mocks.toAssign,work.mocks.toGrade,work.mocks.toReport];
+  let changed=false;
+  for (const rows of lists) {
+    for (let i=rows.length-1;i>=0;i--) {
+      if (!done.has(rows[i].key)) continue;
+      state.workbenchUi.selectedKeys.delete(rows[i].key);
+      rows.splice(i,1);changed=true;
+    }
+  }
+  if(!changed) return;
+  for(const row of work.studentMatrix) {
+    const counts=lists.map(rows=>rows.filter(t=>t.student.split("、").includes(row.name)).length);
+    [row.pendingFb,row.pendingHwAssign,row.pendingHwGrade]=counts;
+    row.pendingMock=counts[3]+counts[4]+counts[5];
+    row.totalPending=counts.reduce((a,b)=>a+b,0);
+  }
+  if(state.activeStage==="workbench") updateUI();
+}
+const runs = receipts({el:htmlEl,onComplete:applyReceipt,token:()=>state.authMode==="owner_offline" && state.unlocked && state.schedule?.localBridge?.token});
+async function requestPaper(route, body) {
+  if (siteMode) return runs.request(route, body);
+  if (route === "paper" && state.authMode === "owner_offline" && state.unlocked && state.bridgeConfig?.token) {
+    const {port, token}=state.bridgeConfig;
+    try {
+      return await fetchBridgeDetail({port,token,path:"/api/workbench/paper",body});
+    } catch (error) {
+      if (error.message === "invalid_target") throw new Error("未找到对应记录");
+    }
+  }
+  throw new Error("请连接本机桥接或打开个人私网");
+}
+const studio = createStudio({el:htmlEl, request:requestPaper, download:handleDownloadPaper,
+  setup:openSetupModal, lock:()=>lockApp(true), mode:siteMode});
+const studioStages = {settings:"设置"};
+const navTitles = {schedule:"课表", timeline:"时间轴", workbench:"工作台", analytics:"学情", ...studioStages};
 const preferences = createPreferences(
   rooms.map(room => room.id), layerOptions.map(([key]) => key),
   values => {
@@ -226,7 +266,6 @@ let toastTimer = null;
 let refreshFeedbackTimer = null;
 let scheduleRefresh = null;
 let stayPollTimer = null;
-let orcaPollTimer = null;
 
 const RAIL_ORDER_KEY = "suyue-12f-rail-order-v1";
 const MOBILE_ORDER_KEY = "suyue-12f-mobile-order-v1";
@@ -234,8 +273,8 @@ const GUEST_STARS_KEY = "suyue-12f-guest-stars-v1";
 const LIVE_SESSION_KEY = "suyue-12f-live-session-v1";
 const LIVE_CACHE_KEY = "suyue-12f-live-cache-v1";
 const PROXY_URL_KEY = "suyue-12f-proxy-url-v1";
-const DEFAULT_RAIL_ORDER = ["schedule", "timeline", "workbench", "analytics"];
-const DEFAULT_MOBILE_ORDER = ["schedule", "timeline", "map", "workbench"];
+const DEFAULT_RAIL_ORDER = ["schedule", "timeline", "workbench", "analytics", "settings"];
+const DEFAULT_MOBILE_ORDER = ["schedule", "map", "workbench", "settings"];
 
 function teacherStarsKey(uid) {
   return `suyue-12f-teacher-stars-${String(uid || "local").replace(/[^A-Za-z0-9_-]/g, "_")}`;
@@ -435,7 +474,12 @@ function createIconSvg(name, size = 18) {
     "stroke-linejoin": "round",
     "aria-hidden": "true",
   });
-  if (name === "eye") {
+  if (name === "homework") {
+    svg.appendChild(svgEl("path",{d:"M12 6Q8 3 2 5v15q6-2 10 1q4-3 10-1V5q-6-2-10 1v15M6 10h2.5m-2.5 4h2.5m7-4H18"}));
+  } else if (name === "settings") {
+    svg.appendChild(svgEl("circle",{cx:12,cy:12,r:3.3}));
+    svg.appendChild(svgEl("path",{d:"M9.4 4.7 10.2 2h3.6l.8 2.7 2 .9 2.5-1.2 2.2 3.1-1.8 2.1.3 2.2 2.1 1.9-1.3 3.5-2.9-.2-1.8 1.5-.3 2.9-3.6.7-1.4-2.4L8 19l-2.3 1.4-2.6-2.8 1.1-2.5-.7-2.1L1 11.4l1-3.5 2.9-.1L6.7 6l-.1-2.5Z"}));
+  } else if (name === "eye") {
     svg.appendChild(svgEl("path", { d: "M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z" }));
     svg.appendChild(svgEl("circle", { cx: 12, cy: 12, r: 3 }));
   } else if (name === "eye-off") {
@@ -576,11 +620,12 @@ async function fetchEnvelope() {
 
 async function loadStartupEnvelope() {
   try {
-    if (!navigator.onLine) throw new Error("offline");
+    if (!siteMode && !navigator.onLine) throw new Error("offline");
     const envelope = await fetchEnvelope();
     state.usedCacheFallback = false;
     return envelope;
   } catch (err) {
+    if (["sample", "local"].includes(siteMode)) throw err;
     const cached = await window.caches?.match(DATA_URL, { cacheName: DATA_CACHE });
     if (!cached) throw err;
     const envelope = await cached.json();
@@ -1554,9 +1599,10 @@ async function manualRefresh() {
   try {
     // On desktop with an authenticated local bridge, trigger a live VisionESchool refresh first
     // so cancelled/added lessons and 63-room occupancy update immediately without waiting for Pages.
-    let usedLiveBridge = false;
+    let usedLiveBridge = siteMode && await probeAndSyncLocalBridge(true);
+    if(usedLiveBridge) result="updated";
     const cfg = state.bridgeConfig;
-    const bridgeAllowed = desktopLayout.matches && navigator.onLine && cfg?.token && Number.isInteger(cfg.port) &&
+    const bridgeAllowed = !siteMode && desktopLayout.matches && navigator.onLine && cfg?.token && Number.isInteger(cfg.port) &&
       Date.now() >= state.bridgeCooldownUntil;
     if (bridgeAllowed) {
       const health = await probeLocalBridge(cfg.port, cfg.token);
@@ -1568,8 +1614,10 @@ async function manualRefresh() {
         state.bridgeCooldownUntil = Date.now() + BRIDGE_COOLDOWN_MS;
       }
     }
-    if (!usedLiveBridge) {
+    if (!usedLiveBridge && !siteMode) {
       result = await refreshCiphertextInBackground();
+    } else if (siteMode && !usedLiveBridge) {
+      state.refreshError = "未能连接 Mac 或读取 VA，已保留上次数据";
     }
   } finally {
     state.refreshing = false;
@@ -1733,7 +1781,7 @@ async function handleExportMonth() {
 
 function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = false) {
   const panelScroll = preserveSelection ? dom.panelStage?.scrollTop : 0;
-  if (envelope && "caches" in window) {
+  if (envelope && !["local", "sample"].includes(siteMode) && "caches" in window) {
     caches.open(DATA_CACHE)
       .then((cache) => cache.put(
         new URL(DATA_URL, location.href),
@@ -1757,7 +1805,12 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   state.schedule = schedule;
   state.studentsById = new Map(schedule.students.map((s) => [s.id, s]));
 
-  if (schedule.localBridge?.token) {
+  if (!preserveSelection && location.hash === "#homework") state.activeStage = "homework";
+  if (!preserveSelection && location.hash === "#run") state.activeStage = "workbench";
+  if (siteMode) {
+    state.bridgeConfig={port:0,token:"",botName:"蟹蟹你"};
+    state.bridgeInfo={botName:"蟹蟹你",reachable:true,authenticated:true,orcaAgents:[]};
+  } else if (schedule.localBridge?.token) {
     state.bridgeConfig = {
       port: schedule.localBridge.port || DEFAULT_BRIDGE_PORT,
       token: schedule.localBridge.token,
@@ -1811,14 +1864,13 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   } else {
     preferences.connect(schedule.preferenceSync);
   }
-  if (desktopLayout.matches && navigator.onLine) void probeAndSyncLocalBridge(false);
+  if (!siteMode && desktopLayout.matches && navigator.onLine) void probeAndSyncLocalBridge(false);
   if (panelScroll && dom.panelStage) dom.panelStage.scrollTop = panelScroll;
 }
 
 function stopTimers() {
   if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
   if (stayPollTimer) { clearInterval(stayPollTimer); stayPollTimer = null; }
-  if (orcaPollTimer) { clearInterval(orcaPollTimer); orcaPollTimer = null; }
   if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
   if (refreshFeedbackTimer) { clearTimeout(refreshFeedbackTimer); refreshFeedbackTimer = null; }
   if (mapResizeObserver) { mapResizeObserver.disconnect(); mapResizeObserver = null; }
@@ -2077,6 +2129,7 @@ function applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveS
 }
 
 async function lockApp(broadcast = true, errorMessage = "") {
+  studio.clear();runs.reset();
   const prevAuthMode = state.authMode;
   const wasGuest = state.guestMode;
   preferences.disconnect();
@@ -2094,7 +2147,7 @@ async function lockApp(broadcast = true, errorMessage = "") {
   state.dayFocusLessonUid = null;
   state.dayFocusStudentId = null;
   state.activeStage = null;
-  state.mobileWorkbenchTab = "tasks";
+
   state.refreshUiState = "idle";
   state.analyticsData = null;
   state.workbenchData = null;
@@ -2155,7 +2208,7 @@ async function lockApp(broadcast = true, errorMessage = "") {
     if (broadcast && lockSync) lockSync.broadcastLock();
   }
   const nextLoginMode = errorMessage && errorMessage.includes("口令") ? "owner" : "teacher";
-  renderUnlockScreen(errorMessage, nextLoginMode);
+  renderUnlockScreen(errorMessage, siteMode ? "owner" : nextLoginMode);
 }
 
 function buildEmptyGuestSchedule() {
@@ -2365,7 +2418,11 @@ function renderUnlockScreen(initialError = "", mode = "teacher") {
       ]
     );
 
-    appRoot.appendChild(htmlEl("main", { class: "unlock-screen" }, [form]));
+    if (siteMode) {
+      form.querySelector(".unlock-alt-row")?.remove();
+      form.querySelector(".unlock-subtitle").textContent=siteMode==="local"?"个人课表 · 本机只读":siteMode==="sample"?"样例 · 刷新重新打开":"个人课表";
+    }
+    appRoot.appendChild(htmlEl("main", { class: "unlock-screen" }, [landscape(),form]));
     input.focus();
     return;
   }
@@ -2505,7 +2562,7 @@ function renderUnlockScreen(initialError = "", mode = "teacher") {
     ]
   );
 
-  appRoot.appendChild(htmlEl("main", { class: "unlock-screen" }, [form]));
+  appRoot.appendChild(htmlEl("main", { class: "unlock-screen" }, [landscape(),form]));
   userInput.focus();
 }
 
@@ -2836,6 +2893,21 @@ function wrapRailIcon(node) {
   return htmlEl("span", { class: "rail-icon-core", "aria-hidden": "true" }, [node]);
 }
 
+function studioButtons(desktop) {
+  return Object.fromEntries(Object.entries(studioStages).map(([id,title])=>[id,htmlEl("button",{
+    type:"button",class:desktop?"rail-btn":"", "data-nav-id":id, "aria-label":title,
+    "data-rail-id":desktop?id:null,onClick:()=>showStudio(id)
+  },desktop?[wrapRailIcon(createIconSvg(id,19))]:[createIconSvg(id,18),title])]));
+}
+function showStudio(id) {
+  stopSheetSpring();
+  hideHoursPopover();
+  closeEditorialReviewDrawer(appRoot);
+  state.activeStage=id;
+  state.timelineOpen=state.mobileMapOpen=state.mapOptionsOpen=state.monthOpen=false;
+  state.subView=state.roomOpenedFrom=null;
+  updateUI();
+}
 function createDesktopRail() {
   const scheduleBtn = htmlEl("button", {
     type: "button",
@@ -2913,11 +2985,14 @@ function createDesktopRail() {
   }, [createIconSvg("lock", 17)]);
 
   const navMap = {
+    ...studioButtons(true),
     schedule: scheduleBtn,
     timeline: timelineBtn,
     workbench: workbenchBtn,
     analytics: analyticsBtn,
   };
+  for (const [name, button] of Object.entries(navMap)) button.append(htmlEl("span",{class:"rail-caption",text:navTitles[name]}));
+  railRefreshBtn.prepend(htmlEl("span",{class:"mark"},["12",htmlEl("sup",{text:"F"})]));
   const activePill = htmlEl("div", { class: "rail-active-pill", "aria-hidden": "true" });
   const orderedBtns = loadNavOrder(RAIL_ORDER_KEY, DEFAULT_RAIL_ORDER).map(id => navMap[id]).filter(Boolean);
   const navGroup = htmlEl("div", { class: "rail-group rail-nav-group" }, [activePill, ...orderedBtns]);
@@ -2942,6 +3017,7 @@ function createDesktopRail() {
     activePill,
     refreshBtn: railRefreshBtn,
     buttons: {
+      ...navMap,
       schedule: scheduleBtn,
       timeline: timelineBtn,
       workbench: workbenchBtn,
@@ -2984,10 +3060,7 @@ function syncDesktopOnlyDom() {
 }
 
 function updateNavigation() {
-  if (!desktopLayout.matches && state.activeStage === "analytics") {
-    state.activeStage = "workbench";
-    state.mobileWorkbenchTab = "analytics";
-  }
+
   const stage = state.activeStage;
   const timeline = !stage && state.timelineOpen;
   const showMap = !stage && !timeline && !desktopLayout.matches && state.mobileMapOpen;
@@ -3000,14 +3073,18 @@ function updateNavigation() {
   dom.timeline.hidden = !timeline;
   dom.workbenchStage.hidden = !workbenchActive;
   dom.analyticsStage.hidden = !analyticsActive;
+  dom.libraryStage.hidden = stage !== "homework";
+  dom.settingsStage.hidden = stage !== "settings";
+  for (const name of Object.keys(studioStages)) {
+    dom.mobileNav.querySelector('[data-nav-id="'+name+'"]').setAttribute("aria-pressed",String(stage===name));
+  }
   dom.workspaceStage.inert = Boolean(stage) || timeline || (!desktopLayout.matches && !showMap);
   dom.sidePanel.inert = Boolean(stage) || timeline || showMap;
   dom.mapResetBtn.textContent = desktopLayout.matches ? "复位" : "全图";
 
   dom.mobileMapBtn.setAttribute("aria-pressed", String(showMap));
-  dom.mobileScheduleBtn.setAttribute("aria-pressed", String(scheduleActive));
-  dom.mobileTimelineBtn.setAttribute("aria-pressed", String(timeline));
-  dom.mobileWorkbenchBtn.setAttribute("aria-pressed", String(workbenchActive));
+  dom.mobileScheduleBtn.setAttribute("aria-pressed", String(scheduleActive || timeline));
+  dom.mobileWorkbenchBtn.setAttribute("aria-pressed", String(workbenchActive || analyticsActive || stage === "homework"));
 
   syncRefreshButtons();
 
@@ -3015,8 +3092,9 @@ function updateNavigation() {
   const activeStates = {
     schedule: scheduleActive,
     timeline,
-    workbench: workbenchActive,
+    workbench: workbenchActive || stage === "homework",
     analytics: analyticsActive,
+    settings: stage==="settings",
   };
   for (const [name, active] of Object.entries(activeStates)) {
     dom.railButtons[name].classList.toggle("is-active", active);
@@ -3076,6 +3154,7 @@ function renderApp() {
     onClick: (ev) => toggleMoreMenu(ev.currentTarget),
   }, [createIconSvg("more", 19)]);
 
+  const dayHeading = htmlEl("button",{type:"button",class:"day-heading",onClick:()=>monthTrigger.click()});
   const topbar = htmlEl("header", { class: "topbar" }, [
     topbarLeft,
     htmlEl("div", { class: "topbar-right" }, [todayPill, studentFilterSlot, moreBtn]),
@@ -3125,6 +3204,7 @@ function renderApp() {
 
   const sidePanel = htmlEl("aside", { class: "side-panel", "aria-label": "课表与教室导航" }, [
     topbar,
+    dayHeading,
     monthPopover,
     weekStripWrap,
     routeAlertWrap,
@@ -3135,9 +3215,7 @@ function renderApp() {
   const mobileScheduleBtn = htmlEl("button", {
     type: "button", "data-nav-id": "schedule", onClick: showSchedule,
   }, [createIconSvg("schedule", 17), "课表"]);
-  const mobileTimelineBtn = htmlEl("button", {
-    type: "button", "data-nav-id": "timeline", "aria-label": "时间轴", onClick: showTimeline,
-  }, [createIconSvg("timeline", 17), "时间轴"]);
+
   const mobileMapBtn = htmlEl("button", {
     type: "button", "data-nav-id": "map", "aria-label": "打开 12F 平面图", onClick: openMobileMap,
   }, [createIconSvg("map", 17), "地图"]);
@@ -3145,8 +3223,9 @@ function renderApp() {
     type: "button", "data-nav-id": "workbench", "aria-label": "工作台", onClick: () => showWorkbench(),
   }, [createIconSvg("workbench", 17), "工作台"]);
   const mobileBtnMap = {
+    ...studioButtons(false),
     schedule: mobileScheduleBtn,
-    timeline: mobileTimelineBtn,
+
     map: mobileMapBtn,
     workbench: mobileWorkbenchBtn,
   };
@@ -3257,12 +3336,15 @@ function renderApp() {
   const timeline = htmlEl("main", { class: "timeline", hidden: true, "aria-label": "课表时间轴" });
   const workbenchStage = htmlEl("main", { class: "workbench-stage", hidden: true, "aria-label": "工作台任务" });
   const analyticsStage = htmlEl("main", { class: "analytics-stage", hidden: true, "aria-label": "学生学情统计" });
+  const libraryStage = htmlEl("main",{class:"studio-stage",hidden:true,"aria-label":"作业"});
+  const settingsStage = htmlEl("main",{class:"studio-stage",hidden:true,"aria-label":"设置"});
   const timelineToast = htmlEl("div", { class: "timeline-toast", role: "status" });
   const shellEl = htmlEl("div", {
     class: "app-shell",
     "data-mobile-map": String(state.mobileMapOpen),
-  }, [sidePanel, mobileNav, workspaceStage, timeline, workbenchStage, analyticsStage, timelineToast, moreMenu]);
+  }, [sidePanel, mobileNav, workspaceStage, timeline, workbenchStage, analyticsStage, libraryStage, settingsStage, timelineToast, moreMenu]);
 
+  sidePanel.prepend(landscape());
   appRoot.appendChild(shellEl);
 
   dom = {
@@ -3275,6 +3357,7 @@ function renderApp() {
     sidePanel,
     mobileRefreshBtn,
     monthTrigger,
+    dayHeading,
     monthLabel,
     todayPill,
     studentFilterSlot,
@@ -3291,11 +3374,12 @@ function renderApp() {
     panelStage,
     mobileNav,
     mobileScheduleBtn,
-    mobileTimelineBtn,
+
     mobileWorkbenchBtn,
     timeline,
     workbenchStage,
     analyticsStage,
+    libraryStage,settingsStage,
     timelineToast,
     mobileMapBtn,
     occupancy,
@@ -3438,12 +3522,12 @@ function showTimeline() {
   updateUI();
 }
 
-function showWorkbench(focusStudent = null, mobileTab = "tasks") {
+function showWorkbench(focusStudent = null) {
   stopSheetSpring();
   hideHoursPopover();
   closeEditorialReviewDrawer(appRoot);
   state.activeStage = "workbench";
-  state.mobileWorkbenchTab = mobileTab;
+
   state.timelineOpen = false;
   state.mobileMapOpen = state.mapOptionsOpen = state.monthOpen = false;
   state.subView = state.roomOpenedFrom = null;
@@ -3467,19 +3551,25 @@ function showAnalytics(focusStudent = null) {
     state.analyticsUi.searchText = "";
     state.analyticsUi.selectedStudent = focusStudent;
   }
-  if (!desktopLayout.matches) {
-    state.activeStage = "workbench";
-    state.mobileWorkbenchTab = "analytics";
-    dom.workbenchKey = "";
-  } else {
-    state.activeStage = "analytics";
-    dom.analyticsKey = "";
-  }
+  state.activeStage = "analytics";
+  dom.analyticsKey = "";
   updateUI();
 }
 
 let bridgeRequest;
 function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null) {
+  if (siteMode) {
+    if(!forceRefresh) return Promise.resolve(false);
+    const gen=state.unlockGeneration;
+    return runs.request("refresh").then(async()=>{
+      if(!state.unlocked || gen!==state.unlockGeneration) return false;
+      const env=await fetchEnvelope();
+      const data=await decryptSchedule(env,state.aesKey);
+      if(!state.unlocked || gen!==state.unlockGeneration) return false;
+      applyUnlockedSchedule(data,env,state.aesKey,true);
+      return true;
+    }).catch(()=>false);
+  }
   const cfg = state.bridgeConfig;
   if (bridgeRequest?.cfg === cfg && (!forceRefresh || bridgeRequest.forceRefresh)) return bridgeRequest.promise;
   const request = { cfg, forceRefresh, precheckedHealth };
@@ -3577,20 +3667,6 @@ async function handleRefreshBridge({ silentToast = false } = {}) {
   return ok;
 }
 
-function startOrcaStatusPolling() {
-  if (orcaPollTimer) clearInterval(orcaPollTimer);
-  let rounds = 0;
-  orcaPollTimer = setInterval(async () => {
-    rounds += 1;
-    await probeAndSyncLocalBridge(false);
-    const working = (state.bridgeInfo.orcaAgents || []).some(a => a.state === "working");
-    if ((!working && rounds >= 3) || rounds >= 24) {
-      clearInterval(orcaPollTimer);
-      orcaPollTimer = null;
-    }
-  }, 5000);
-}
-
 async function copyTextSafe(text) {
   try {
     if (navigator.clipboard?.writeText) {
@@ -3633,43 +3709,21 @@ async function handleRunOrca({ preset, teacherNote, copyOnly }) {
   }
   if (copyOnly) {
     const copied = await copyTextSafe(prompt);
-    showToast(copied ? "已复制发给白费劲的工作台指令" : "浏览器未授权剪贴板写入", !copied, 2400);
+    showToast(copied ? "已复制工作台指令" : "浏览器未授权剪贴板写入", !copied, 2400);
     return { ok: copied, mode: copied ? "copied" : "copy_failed" };
   }
 
-  // When local bridge is unavailable (mobile / pure web login / demo), gracefully copy full Run command in-place
-  if (!state.bridgeConfig?.token || !state.bridgeInfo.authenticated || !wb || wb.isDemo) {
-    const copied = await copyTextSafe(prompt);
-    if (!copied) showToast("浏览器未授权剪贴板写入", true, 2400);
-    return { ok: copied, mode: copied ? "copied" : "copy_failed" };
+  if (siteMode && !state.guestMode && !wb?.isDemo) {
+    await runs.run(preset,teacherNote || "",[...state.workbenchUi.selectedKeys]);
+    return {ok:true,mode:"receipt"};
   }
-  state.workbenchUi.running = true;
-  dom.workbenchKey = "";
-  updateUI();
-  const cfg = state.bridgeConfig || defaultBridgeConfig();
-  const res = await triggerBridgeOrcaRun({
-    port: cfg.port,
-    token: cfg.token,
-    botName: cfg.botName || "白费劲",
-    prompt,
-    preset,
-  });
-  if (!state.unlocked || cfg !== state.bridgeConfig) return { ok: false, mode: "aborted" };
-  state.workbenchUi.running = false;
-  dom.workbenchKey = "";
-
-  if (res.ok) {
-    state.workbenchUi.lastRunReceipt = res.message || `已打开 Orca「${cfg.botName || "白费劲"}」并投递任务`;
-    showToast(state.workbenchUi.lastRunReceipt, false, 3200);
-    startOrcaStatusPolling();
-    updateUI();
-    return { ok: true, mode: "dispatched" };
+  if (!state.guestMode && !wb?.isDemo) {
+    showToast("请使用个人版 Mac 私网入口", true);
+    return {ok:false,mode:"unavailable"};
   }
-
-  state.workbenchUi.lastRunReceipt = res.message || "未收到投递确认，请在 Orca 核对任务状态后再试。";
-  showToast(state.workbenchUi.lastRunReceipt, false, 4200);
-  updateUI();
-  return { ok: false, mode: "failed" };
+  const copied = await copyTextSafe(prompt);
+  if (!copied) showToast("浏览器未授权剪贴板写入", true, 2400);
+  return { ok: copied, mode: copied ? "copied" : "copy_failed" };
 }
 
 function getEffectiveAnalytics(nowYmd) {
@@ -3701,11 +3755,13 @@ function loadDemoDatasets() {
 }
 
 function openSetupModal() {
+  if (siteMode==="private") {runs.pair();return;}
   const nowYmd = getBjtParts().ymd;
   const generation = state.unlockGeneration;
   state.bridgeCooldownUntil = 0;
   openTeacherSetupDialog({
     appRoot,
+    localOnly: Boolean(siteMode),
     el: htmlEl,
     icon: createIconSvg,
     bridgeConfig: state.bridgeConfig || defaultBridgeConfig(),
@@ -3716,6 +3772,7 @@ function openSetupModal() {
     onConnectBridge: async (nextCfg) => {
       if (!state.unlocked || state.unlockGeneration !== generation) return;
       state.bridgeCooldownUntil = 0;
+      if (siteMode) return false;
       if (state.authMode === "owner_offline" && state.schedule.localBridge) {
         nextCfg = { ...state.schedule.localBridge, botName: "白费劲" };
       }
@@ -3763,39 +3820,21 @@ function openSetupModal() {
   });
 }
 
-function buildMobileWorkbenchTopSlot() {
-  const active = state.mobileWorkbenchTab === "analytics" ? "analytics" : "tasks";
-  return htmlEl("div", { class: "wb-mobile-top" }, [
-    htmlEl("div", { class: "wb-mobile-seg", role: "tablist", "aria-label": "工作台与学情切换" }, [
-      htmlEl("button", {
-        type: "button",
-        role: "tab",
-        class: "wb-mobile-seg-btn" + (active === "tasks" ? " is-active" : ""),
-        "aria-selected": String(active === "tasks"),
-        "data-mobile-wb-tab": "tasks",
-        onClick: () => {
-          if (state.mobileWorkbenchTab !== "tasks") {
-            state.mobileWorkbenchTab = "tasks";
-            updateUI();
-          }
-        },
-        text: "工作台",
-      }),
-      htmlEl("button", {
-        type: "button",
-        role: "tab",
-        class: "wb-mobile-seg-btn" + (active === "analytics" ? " is-active" : ""),
-        "aria-selected": String(active === "analytics"),
-        "data-mobile-wb-tab": "analytics",
-        onClick: () => {
-          if (state.mobileWorkbenchTab !== "analytics") {
-            state.mobileWorkbenchTab = "analytics";
-            updateUI();
-          }
-        },
-        text: "学情",
-      }),
-    ]),
+function workbenchTabs() {
+  const tabs = [
+    ["tasks", "待办", "workbench", () => showWorkbench()],
+    ["homework", "作业", "homework", () => showStudio("homework")],
+    ["analytics", "学情", "analytics", () => showAnalytics()],
+  ];
+  return htmlEl("div", {class:"wb-mobile-top"}, [
+    htmlEl("div", {class:"wb-mobile-seg", role:"tablist", "aria-label":"工作台"}, tabs.map(([id,text,stage,open]) => {
+      const active = state.activeStage === stage;
+      return htmlEl("button", {
+        type:"button", role:"tab", text, "data-mobile-wb-tab":id, "aria-selected":String(active),
+        class:"wb-mobile-seg-btn" + (active ? " is-active" : ""),
+        onClick:() => { if (!active) open(); }
+      });
+    }))
   ]);
 }
 
@@ -3803,6 +3842,14 @@ async function loadDetailViaActiveChannel(kind, params) {
   const isDemo = Boolean(state.workbenchData?.isDemo || state.analyticsData?.isDemo);
   if (isDemo || String(params.feedbackId || params.homeworkUid || params.mockExamUid || params.uid || "").startsWith("demo-")) {
     return getDemoWorkbenchDetail(kind, params.feedbackId || params.homeworkUid || params.mockExamUid || params.uid);
+  }
+  if (siteMode) {
+    return runs.request("detail",{kind:({homework:"homeworkQP",mock:"mockQP"})[kind]||kind,params});
+  }
+  if (Object.values(params).some(v=>String(v).startsWith("offline_"))) {
+    if (!state.bridgeConfig?.token || !state.bridgeInfo?.authenticated) throw new Error("私课资料仅限本机");
+    return fetchBridgeDetail({port:state.bridgeConfig.port,token:state.bridgeConfig.token,
+      path:kind==="report"?"/api/workbench/mock-report-detail":"/api/workbench/mock-vol-detail",body:params});
   }
   const session = state.liveSession || loadProxySession(LIVE_SESSION_KEY);
   const proxyUrl = resolveProxyUrl(PROXY_URL_KEY);
@@ -3858,6 +3905,9 @@ function handleViewMockReport(item, siblings = []) {
 
 async function handleDownloadPaper({ source, kind, item }) {
   if (!item) return { ok: false, message: "缺少试卷信息" };
+  if (item.isOfflinePrivate || [item.studentUid, item.mockUid, item.homeworkUid].some(v=>String(v).startsWith("offline_"))) {
+    return {ok:false, message:"私课资料保留在本机"};
+  }
   const bizType = Number(item.bizType || 1);
   const title = item.volName || item.name || (source === "mock" ? "阶段模考" : "课后作业");
   const ownerLabel = item.student || item.className || "";
@@ -3930,40 +3980,8 @@ function renderAnalyticsRowActions(type, row, siblings = []) {
 }
 
 function displayWorkbench(now) {
-  const isMobile = !desktopLayout.matches;
-  const topSlot = isMobile ? buildMobileWorkbenchTopSlot() : null;
+  const topSlot = workbenchTabs();
   const top = dom.workbenchStage.querySelector(".wb-scroll")?.scrollTop || 0;
-
-  if (isMobile && state.mobileWorkbenchTab === "analytics") {
-    const dataset = getEffectiveAnalytics(now.ymd);
-    renderAnalyticsView(dom.workbenchStage, {
-      el: htmlEl,
-      icon: createIconSvg,
-      dataset,
-      viewState: state.analyticsUi,
-      topSlot,
-      embedded: true,
-      renderRowActions: renderAnalyticsRowActions,
-      onUpdateState: (patch) => {
-        Object.assign(state.analyticsUi, patch);
-        updateUI();
-      },
-      onOpenSetup: openSetupModal,
-      onLoadDemo: loadDemoDatasets,
-      onJumpWorkbench: (student) => showWorkbench(student, "tasks"),
-      onImportAnalyticsFile: (parsed, fileName) => {
-        state.analyticsData = parsed;
-        dom.analyticsKey = "";
-        dom.workbenchKey = "";
-        showToast(`已导入学情 ${fileName}`, false, 2400);
-        updateUI();
-      },
-    });
-    const scrollEl = dom.workbenchStage.querySelector(".wb-scroll");
-    if (scrollEl) scrollEl.scrollTop = top;
-    return;
-  }
-
   const wb = getEffectiveWorkbench(now.ymd);
   renderWorkbenchView(dom.workbenchStage, {
     el: htmlEl,
@@ -3986,6 +4004,13 @@ function displayWorkbench(now) {
     onDownloadPaper: handleDownloadPaper,
     onViewMockReport: handleViewMockReport,
   });
+  if (!siteMode && !state.guestMode && !wb?.isDemo) {
+    const run = dom.workbenchStage.querySelector(".wb-run-btn");
+    run.disabled = true;
+    run.classList.remove("is-live");
+    run.title = run.ariaLabel = "请使用个人版 Mac 私网入口";
+    run.querySelector(".wb-run-text").textContent = "私网 Run";
+  } else if (!wb?.isDemo) runs.mount(dom.workbenchStage);
   const scrollEl = dom.workbenchStage.querySelector(".wb-scroll");
   if (scrollEl) scrollEl.scrollTop = top;
 }
@@ -3998,7 +4023,10 @@ function displayAnalytics(now) {
     icon: createIconSvg,
     dataset,
     viewState: state.analyticsUi,
+    topSlot: workbenchTabs(),
+    embedded: !desktopLayout.matches,
     renderRowActions: renderAnalyticsRowActions,
+    onReview: studio.review,
     onUpdateState: (patch) => {
       Object.assign(state.analyticsUi, patch);
       updateUI();
@@ -4209,7 +4237,7 @@ function buildDayStudentInspector(container, lesson, { isMobileDrawer = false, o
     const tone = h.acc !== null && h.acc !== undefined
       ? (h.acc >= 80 ? "is-good" : h.acc >= 60 ? "is-mid" : "is-warn")
       : h.submitted ? "is-mid" : "is-warn";
-    recItems.push(htmlEl("div", { class: "day-rec-row" }, [
+    recItems.push(htmlEl("button", { type:"button", class: "day-rec-row",onClick:()=>studio.review(h) }, [
       htmlEl("div", { class: "day-rec-main" }, [
         htmlEl("span", { class: "day-rec-kind", text: "作业" }),
         htmlEl("strong", { text: h.name || "课后作业" }),
@@ -4223,7 +4251,7 @@ function buildDayStudentInspector(container, lesson, { isMobileDrawer = false, o
     const tone = m.acc !== null && m.acc !== undefined
       ? (m.acc >= 80 ? "is-good" : m.acc >= 60 ? "is-mid" : "is-warn")
       : "is-mid";
-    recItems.push(htmlEl("div", { class: "day-rec-row" }, [
+    recItems.push(htmlEl("button", { type:"button", class: "day-rec-row",onClick:()=>studio.review(m) }, [
       htmlEl("div", { class: "day-rec-main" }, [
         htmlEl("span", { class: "day-rec-kind is-mock", text: "模考" }),
         htmlEl("strong", { text: m.name || "阶段模考" }),
@@ -4306,6 +4334,7 @@ function displayTimeline(now) {
     el: htmlEl, icon: createIconSvg, selected, mode, zoom, now, first, last, days,
     isDesktop,
     dayFocusLessonUid: state.dayFocusLessonUid,
+    onBack: showSchedule,
     onSelectDayLesson(lesson) {
       state.dayFocusLessonUid = lesson.lessonUid;
       if (!lesson.studentIds.includes(state.dayFocusStudentId)) {
@@ -4583,6 +4612,11 @@ function selectStudentFilter(studentId) {
 
 // ===== Master UI Render =====
 
+function decorateStage(root,title) {
+  if(root.querySelector(":scope > .landscape")) return;
+  if(title) root.prepend(htmlEl("div",{class:"stage-title",text:title}));
+  root.prepend(landscape());
+}
 function updateUI() {
   if (!state.unlocked || !state.schedule || !dom.shellEl) return;
   const nowMs = Date.now();
@@ -4613,18 +4647,33 @@ function updateUI() {
 
   syncDesktopOnlyDom();
   updateNavigation();
+  if (state.activeStage === "homework") {
+    const dataset=getEffectiveAnalytics(todayYmd);
+    if(dom.libraryData!==dataset || dom.libraryDay!==todayYmd || !dom.libraryStage.childElementCount) {
+      studio.library(dom.libraryStage,dataset,state.schedule,todayYmd,workbenchTabs());
+      dom.libraryData=dataset;dom.libraryDay=todayYmd;
+    }
+    return;
+  }
+  if (state.activeStage === "settings") {
+    studio.settings(dom.settingsStage);
+    return;
+  }
   if (state.activeStage === "workbench") {
     displayWorkbench(getBjtParts(nowMs));
+    decorateStage(dom.workbenchStage, "");
     renderToastBar();
     return;
   }
   if (state.activeStage === "analytics") {
     displayAnalytics(getBjtParts(nowMs));
+    decorateStage(dom.analyticsStage, "");
     renderToastBar();
     return;
   }
   if (state.timelineOpen) {
     displayTimeline(getBjtParts(nowMs));
+    decorateStage(dom.timeline, "");
     renderToastBar();
     return;
   }
@@ -4650,6 +4699,9 @@ function renderCalendarChrome(nowMs = Date.now()) {
   state.calendarMonth = activeMonth;
 
   dom.monthLabel.textContent = formatMonthTitle(activeMonth);
+  const [dayTitle,weekday] = formatDateShort(state.selectedDate).split(" ");
+  dom.dayHeading.replaceChildren(htmlEl("small",{text:weekday}),htmlEl("span",{text:dayTitle}));
+  dom.dayHeading.hidden = state.monthOpen || Boolean(state.subView);
   dom.monthTrigger.setAttribute("aria-expanded", String(state.monthOpen));
   dom.todayPill.hidden = state.selectedDate === todayYmd;
 
@@ -4716,6 +4768,12 @@ function renderCalendarChrome(nowMs = Date.now()) {
 
 function renderTopbarStudentSlot() {
   if (!dom.studentFilterSlot) return;
+  if (!desktopLayout.matches) {
+    dom.studentFilterSlot.replaceChildren(htmlEl("button", {
+      type:"button", class:"topbar-student-btn", "data-nav-id":"timeline", "aria-label":"时间轴", onClick: showTimeline
+    }, [createIconSvg("timeline", 14), "时间轴"]));
+    return;
+  }
   if (state.filterStudentId) {
     const st = state.studentsById.get(state.filterStudentId);
     const label = st?.name || "学生";
@@ -4831,7 +4889,7 @@ function renderPanelStage(fullItinerary, visibleDayLessons, focusInfo, nowMs) {
 }
 
 function buildScheduleView(itinerary, visibleDayLessons, focusInfo, nowMs) {
-  const wrap = htmlEl("div", { class: "stage-view" });
+  const wrap = htmlEl("div", { class: "stage-view day-stream" });
 
   // 1. Matte Graphite Focal Hero Card (Desktop: 180° SVG Gauge / Mobile: Compact Dark Card + 34px Ring)
   wrap.appendChild(buildScheduleHeroCard(itinerary, focusInfo, nowMs));
@@ -6852,6 +6910,12 @@ async function init() {
     }
   });
 
+  window.addEventListener("hashchange", () => {
+    if (!state.unlocked) return;
+    if (location.hash === "#homework") showStudio("homework");
+    if (location.hash === "#run") showWorkbench();
+  });
+
   // 1. Attempt auto-unlock with remembered owner CryptoKey (seamless mobile reopen)
   const gen = ++state.unlockGeneration;
   let envelope = null;
@@ -6864,6 +6928,14 @@ async function init() {
 
   if (gen !== state.unlockGeneration) return;
   if (envelope) {
+    if (siteMode==="sample" && location.hostname==="127.0.0.1") {
+      const key=await deriveAesKey("suyue-v4-sample",envelope);
+      const schedule=await decryptSchedule(envelope,key);
+      if(gen!==state.unlockGeneration)return;
+      state.activeStage=location.hash==="#run"?"workbench":"homework";
+      applyUnlockedSchedule(schedule,envelope,key);
+      return;
+    }
     const rememberedKey = await loadRememberedKey(envelope);
     if (gen !== state.unlockGeneration) return;
     if (rememberedKey) {
@@ -6889,7 +6961,7 @@ async function init() {
   }
 
   // 2. Attempt auto-resume saved teacher live session
-  const savedLiveSession = loadProxySession(LIVE_SESSION_KEY);
+  const savedLiveSession = siteMode ? null : loadProxySession(LIVE_SESSION_KEY);
   if (gen !== state.unlockGeneration) return;
   if (savedLiveSession) {
     const cached = loadProxyCache(LIVE_CACHE_KEY, savedLiveSession.teacherUid);
@@ -6910,7 +6982,7 @@ async function init() {
   }
 
   // 3. Default login screen: Teacher Workbench Account + Password (with quiet Owner Passphrase option)
-  renderUnlockScreen("", "teacher");
+  renderUnlockScreen("", siteMode ? "owner" : "teacher");
 }
 
 init();

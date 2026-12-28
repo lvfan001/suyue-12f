@@ -1,4 +1,4 @@
-/* suyue-shell-v3.0.1 */
+/* suyue-shell-v4.0.0 */
 const weekdays = "一二三四五六日";
 const modes = { offline: "线下", online: "线上" };
 const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
@@ -182,7 +182,7 @@ function animateDrawerSpring(sheetEl, fromY, toY, onDone) {
 export function renderTimeline(root, {
   el, icon, selected, now, mode, zoom = 1, setZoom, days, first, last, lessonsFor, namesFor,
   hoursRingFor, isDesktop = true, dayFocusLessonUid = null, onSelectDayLesson,
-  renderDayInspector, navigate, step, openLesson, download, filter, clearFilter,
+  renderDayInspector, navigate, step, openLesson, download, filter, clearFilter, onBack,
 }) {
   const safeZoom = clampTimelineZoom(zoom);
   const isMonth = mode === "month";
@@ -229,6 +229,7 @@ export function renderTimeline(root, {
   const legend = el("div", { class: "time-legend" }, Object.entries(modes).map(([id, text]) =>
     el("span", { class: "time-color is-" + id, text })));
   const header = el("header", { class: "time-header" }, [
+    !isDesktop && onBack ? button("time-back", "返回课表", onBack, [icon("chevron-left", 17), "课表"]) : null,
     meta, controls, zoomControls, legend, switches,
     button("time-download", "下载本月课表 PDF", download, [icon("download")]),
     filter ? button("time-filter", "清除时间轴学生筛选", clearFilter, [filter, icon("close", 14)]) : null,

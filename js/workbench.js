@@ -1,4 +1,4 @@
-/* suyue-shell-v3.0.1 */
+/* suyue-shell-v4.0.0 */
 // Workbench Tasks cockpit, Obsidian Pine Run capsule, pure-graphic row actions,
 // Augustas-style editorial slide-over review drawers (Feedback & Mock Report),
 // local 127.0.0.1 bridge client, and multi-teacher onboarding importer.
@@ -7,7 +7,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=3.0.1";
+} from "./analytics.js?v=4.0.0";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = "suyue-12f-teacher-bot-v1";
@@ -1730,7 +1730,7 @@ export function renderWorkbenchView(root, {
   const mainBot = orcaAgents.find(a => a.title === orcaBotLabel || a.workspace === orcaBotLabel);
   const isWorking = Boolean(ui.running || mainBot?.state === "working");
   const hasNote = Boolean(ui.teacherNote && ui.teacherNote.trim());
-  const noteOpen = Boolean(ui.noteOpen || hasNote);
+  const noteOpen = Boolean(ui.noteOpen);
 
   const runTooltip = isWorking
     ? `${orcaBotLabel} 运行中`
@@ -1747,7 +1747,8 @@ export function renderWorkbenchView(root, {
     "data-copied": "false",
     title: "复制完整 Run 指令",
     onClick: async () => {
-      await onRunOrca({ preset: "daily_all", teacherNote: ui.teacherNote || "", copyOnly: true });
+      const result = await onRunOrca({ preset: "daily_all", teacherNote: ui.teacherNote || "", copyOnly: true });
+      if (!result?.ok) return;
       if (copyTimer) clearTimeout(copyTimer);
       cmdBtn.dataset.copied = "true";
       cmdLabel.textContent = "已复制 ✓";
@@ -1819,7 +1820,7 @@ export function renderWorkbenchView(root, {
   const noteBar = noteOpen ? el("div", { class: "wb-note-bar" }, [
     el("input", {
       type: "text",
-      class: "wb-note-input",
+      class: "wb-note-input", maxlength:300,
       placeholder: "补充备注（如模考范围、课堂叮嘱）…",
       "aria-label": "补充备注",
       value: ui.teacherNote || "",
@@ -2232,7 +2233,7 @@ export function renderWorkbenchView(root, {
 
 export function openTeacherSetupDialog({
   appRoot, el, icon, bridgeConfig, bridgeInfo, localFolderScan, guestMode, nowYmd,
-  onConnectBridge, onDirectoryLoaded, onFileLoaded, onLoadDemo,
+  onConnectBridge, onDirectoryLoaded, onFileLoaded, onLoadDemo, localOnly = false,
 }) {
   const existing = appRoot.querySelector(".wb-setup-dialog");
   if (existing) existing.remove();
@@ -2326,12 +2327,12 @@ export function openTeacherSetupDialog({
       }, [icon("close", 17)]),
     ]),
     el("div", { class: "wb-setup-body" }, [
-      el("div", { class: "wb-diag-box" }, [
+      localOnly ? null : el("div", { class: "wb-diag-box" }, [
         checkPill(bridgeOk, "本机 127.0.0.1 桥接", bridgeOk ? "已连接本机服务" : "本机运行桥接脚本可实时联动 Orca"),
         checkPill(folderOk, "本地学生目录", folderOk ? `已识别 ${localFolderScan?.folderNames?.length || "本地"} 个在读目录` : "「学生姓名-体系/MM.DD/」"),
         checkPill(orcaOk, "Orca 客户端", orcaOk ? `已就绪（${bridgeConfig.botName || "白费劲"}）` : "打开 Orca 准备目标会话"),
       ]),
-      el("section", { class: "wb-setup-sec" }, [
+      localOnly ? null : el("section", { class: "wb-setup-sec" }, [
         el("h3", { text: "方式一：连接本机桥接服务" }),
         !guestMode && bridgeConfig.token ? null : el("div", { class: "wb-cmd-bar" }, [
           el("code", { text: cmdText }),
@@ -2377,7 +2378,7 @@ export function openTeacherSetupDialog({
         ]),
       ]),
       el("section", { class: "wb-setup-sec" }, [
-        el("h3", { text: "方式二：本地文件夹或数据文件" }),
+        el("h3", { text: localOnly ? "本地文件" : "方式二：本地文件夹或数据文件" }),
         el("div", { class: "wb-guide-actions" }, [
           el("button", {
             type: "button", class: "wb-primary-btn",

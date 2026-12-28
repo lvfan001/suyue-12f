@@ -1,4 +1,4 @@
-/* suyue-shell-v3.0.1 */
+/* suyue-shell-v4.0.0 */
 // Student learning analytics view: unified Quiet-Luxury Warm-Paper / Pine / Slate
 // editorial format compatible with encrypted snapshots, local 127.0.0.1 bridge,
 // raw full_student_data.json, existing dashboard HTML exports, and built-in AI prompt import.
@@ -611,20 +611,20 @@ function drawLineChart(container, el, seriesList, xLabels, showTip, hideTip) {
       x1: padL, y1: y, x2: W - padR, y2: y,
       stroke: "rgba(20, 28, 25, 0.08)", "stroke-dasharray": p === 0 ? "" : "3,3",
     }));
-    const t = svgNode("text", { x: padL - 8, y: y + 4, "text-anchor": "end", "font-size": "11", fill: "#6C7873" });
+    const t = svgNode("text", { x: padL - 8, y: y + 4, "text-anchor": "end", "font-size": "11", fill: "var(--muted)" });
     t.textContent = `${p}%`;
     svg.appendChild(t);
   }
   const step = Math.max(1, Math.ceil(xLabels.length / 9));
   xLabels.forEach((lbl, i) => {
     if (i % step === 0 || i === xLabels.length - 1) {
-      const t = svgNode("text", { x: xPos(i), y: H - 11, "text-anchor": "middle", "font-size": "11", fill: "#6C7873" });
+      const t = svgNode("text", { x: xPos(i), y: H - 11, "text-anchor": "middle", "font-size": "11", fill: "var(--muted)" });
       t.textContent = lbl;
       svg.appendChild(t);
     }
   });
 
-  const palette = ["#125C4B", "#366787", "#C2562D"];
+  const palette = ["var(--key)", "var(--alt)", "var(--sun)"];
   seriesList.forEach((s, si) => {
     const color = s.color || palette[si % palette.length];
     const pts = s.points.filter(p => p.y !== null && p.y !== undefined);
@@ -673,7 +673,7 @@ function drawBarChart(container, el, items, showTip, hideTip, onSelectItem) {
       x1: padL, y1: y, x2: W - padR, y2: y,
       stroke: "rgba(20, 28, 25, 0.08)", "stroke-dasharray": p === 0 ? "" : "3,3",
     }));
-    const t = svgNode("text", { x: padL - 8, y: y + 4, "text-anchor": "end", "font-size": "11", fill: "#6C7873" });
+    const t = svgNode("text", { x: padL - 8, y: y + 4, "text-anchor": "end", "font-size": "11", fill: "var(--muted)" });
     t.textContent = `${p}%`;
     svg.appendChild(t);
   }
@@ -683,7 +683,7 @@ function drawBarChart(container, el, items, showTip, hideTip, onSelectItem) {
     const x = cx - bw / 2;
     const y = yPos(it.val);
     const h = Math.max(3, yPos(0) - y);
-    const fill = it.val >= 80 ? "#20634E" : it.val >= 60 ? "#366787" : "#C2562D";
+    const fill = it.val >= 80 ? "var(--key)" : it.val >= 60 ? "var(--alt)" : "var(--sun)";
     const rect = svgNode("rect", {
       x: x.toFixed(1), y: y.toFixed(1), width: bw.toFixed(1), height: h.toFixed(1),
       rx: "4", fill, class: "ana-chart-bar",
@@ -711,7 +711,7 @@ function drawBarChart(container, el, items, showTip, hideTip, onSelectItem) {
 export function renderAnalyticsView(root, {
   el, icon, dataset, viewState, topSlot = null, embedded = false,
   onUpdateState, onOpenSetup, onLoadDemo, onJumpWorkbench, onImportAnalyticsFile,
-  renderRowActions = null,
+  renderRowActions = null, onReview = null,
 }) {
   const ui = viewState;
   root.replaceChildren();
@@ -995,7 +995,7 @@ export function renderAnalyticsView(root, {
       chartBox1, el,
       [{
         name: selectedStudent,
-        color: "#125C4B",
+        color: "var(--key)",
         points: hwPts.map((h, i) => ({
           x: i,
           y: h.acc,
@@ -1049,7 +1049,7 @@ export function renderAnalyticsView(root, {
       [
         {
           name: "平均正确率",
-          color: "#125C4B",
+          color: "var(--key)",
           points: monthly.map((m, i) => ({
             x: i, y: m.avgAcc,
             lines: [m.month, `布置小测：${m.assigned} 次`, `平均正确率：${m.avgAcc}%`],
@@ -1057,7 +1057,7 @@ export function renderAnalyticsView(root, {
         },
         {
           name: "整体提交率",
-          color: "#366787",
+          color: "var(--alt)",
           points: monthly.map((m, i) => ({
             x: i, y: m.subRate,
             lines: [m.month, `布置小测：${m.assigned} 次`, `整体提交率：${m.subRate}%`],
@@ -1155,7 +1155,7 @@ export function renderAnalyticsView(root, {
         (selectedStudent === "__ALL__" || h.student === selectedStudent) &&
         matchClass(h.classType) &&
         (!q || [h.student, h.name, h.remark].some(v => String(v || "").toLowerCase().includes(q)))
-      ).slice(0, 160);
+      );
       for (const h of rows) {
         const statusBadge = !h.formal
           ? el("span", { class: "ana-badge is-muted", text: "资料类" })
@@ -1163,11 +1163,12 @@ export function renderAnalyticsView(root, {
             ? el("span", { class: "ana-badge is-good", text: h.graded ? "已批改" : "待批改" })
             : el("span", { class: "ana-badge is-warn", text: "未提交" });
         const actNodes = renderRowActions ? renderRowActions("homework", h, rows) : [];
-        tbody.append(el("tr", {}, [
+        tbody.append(el("tr", {class:"is-clickable", onClick:()=>onReview?.(h)}, [
           el("td", { text: h.date }),
           el("td", {}, [el("strong", { text: h.student })]),
           el("td", { text: h.classType }),
-          el("td", { class: "is-left", text: h.name || "—" }),
+          el("td", {class:"is-left"}, [el("button",{class:"review-link",type:"button",text:h.name||"讲评",
+            onClick:e=>{e.stopPropagation();onReview?.(h);}})]),
           el("td", { text: h.formal ? "正式小测" : "备考资料" }),
           el("td", { text: h.score !== null ? `${h.score} / ${h.total}` : h.total ? `— / ${h.total}` : "—" }),
           el("td", {}, [renderBadge(el, h.acc, 80, 60)]),
@@ -1188,10 +1189,11 @@ export function renderAnalyticsView(root, {
       for (const m of rows) {
         const done = String(m.reportStatus || "").includes("已提交") || String(m.reportStatus || "").includes("正常");
         const actNodes = renderRowActions ? renderRowActions("mock", m, rows) : [];
-        tbody.append(el("tr", {}, [
+        tbody.append(el("tr", {class:"is-clickable", onClick:()=>onReview?.(m)}, [
           el("td", { text: m.date || "—" }),
           el("td", {}, [el("strong", { text: m.student })]),
-          el("td", { class: "is-left", text: m.name || "—" }),
+          el("td", {class:"is-left"}, [el("button",{class:"review-link",type:"button",text:m.name||"讲评",
+            onClick:e=>{e.stopPropagation();onReview?.(m);}})]),
           el("td", { text: String(m.examHour || "—") }),
           el("td", { text: m.score !== null ? `${m.score} / ${m.total}` : m.total ? `— / ${m.total}` : "—" }),
           el("td", {}, [renderBadge(el, m.acc, 80, 60)]),
@@ -1208,7 +1210,7 @@ export function renderAnalyticsView(root, {
         (selectedStudent === "__ALL__" || f.student === selectedStudent) &&
         matchClass(f.classType) &&
         (!q || [f.student, f.course, f.status].some(v => String(v || "").toLowerCase().includes(q)))
-      ).slice(0, 160);
+      );
       for (const f of rows) {
         const tone = f.status === "已提交" ? "is-good" : f.status === "已删除" ? "is-muted" : "is-mid";
         const actNodes = renderRowActions ? renderRowActions("feedback", f, rows) : [];
