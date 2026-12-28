@@ -1,6 +1,6 @@
-/* suyue-shell-v4.0.0 */
-import { createStudio, landscape } from "./studio.js?v=4.0.0";
-import { receipts, mode as siteMode } from "./receipts.js?v=4.0.0";
+/* suyue-shell-v4.1.1 */
+import { createStudio, landscape } from "./studio.js?v=4.1.1";
+import { receipts, mode as siteMode } from "./receipts.js?v=4.1.1";
 import {
   viewBox,
   shell,
@@ -10,7 +10,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=4.0.0";
+} from "./floorplan-data.js?v=4.1.1";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -22,7 +22,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=4.0.0";
+} from "./crypto.js?v=4.1.1";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -36,7 +36,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=4.0.0";
+} from "./proxy-client.js?v=4.1.1";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -49,16 +49,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=4.0.0";
-import { createPreferences } from "./preferences.js?v=4.0.0";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=4.0.0";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=4.0.0";
+} from "./routing.js?v=4.1.1";
+import { createPreferences } from "./preferences.js?v=4.1.1";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=4.1.1";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=4.1.1";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=4.0.0";
+} from "./analytics.js?v=4.1.1";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -74,7 +74,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=4.0.0";
+} from "./workbench.js?v=4.1.1";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -226,21 +226,66 @@ function applyReceipt(keys) {
   }
   if(state.activeStage==="workbench") updateUI();
 }
+const PRIVATE_SITE_URL_KEY = "suyue-private-url-v1";
+function normalizePrivateSiteUrl(raw) {
+  const txt = String(raw || "").trim();
+  if (!txt) return "";
+  try {
+    const parsed = new URL(txt.includes("://") ? txt : `https://${txt}`);
+    if (parsed.protocol !== "https:" || !parsed.hostname) return null;
+    return `${parsed.origin}/`;
+  } catch {
+    return null;
+  }
+}
+function getPrivateSiteUrl() {
+  try {
+    const saved = normalizePrivateSiteUrl(localStorage.getItem(PRIVATE_SITE_URL_KEY));
+    if (saved) return saved;
+  } catch { /* ignore */ }
+  const fromSchedule = normalizePrivateSiteUrl(state.schedule?.privateSiteUrl);
+  return fromSchedule || "";
+}
+function savePrivateSiteUrl(raw) {
+  const txt = String(raw || "").trim();
+  if (!txt) {
+    try { localStorage.removeItem(PRIVATE_SITE_URL_KEY); } catch {}
+    return { ok: true, url: "" };
+  }
+  const normalized = normalizePrivateSiteUrl(txt);
+  if (!normalized) return { ok: false, url: "" };
+  try { localStorage.setItem(PRIVATE_SITE_URL_KEY, normalized); } catch {}
+  return { ok: true, url: normalized };
+}
+function openPrivateSite(hash = "") {
+  const base = getPrivateSiteUrl();
+  if (!base) {
+    openSetupModal();
+    return false;
+  }
+  const target = base + (hash || "");
+  window.open(target, "_blank", "noopener,noreferrer");
+  return true;
+}
+
 const runs = receipts({el:htmlEl,onComplete:applyReceipt,token:()=>state.authMode==="owner_offline" && state.unlocked && state.schedule?.localBridge?.token});
 async function requestPaper(route, body) {
   if (siteMode) return runs.request(route, body);
-  if (route === "paper" && state.authMode === "owner_offline" && state.unlocked && state.bridgeConfig?.token) {
+  if ((route === "paper" || route === "class-paper") && desktopLayout.matches && state.authMode === "owner_offline" && state.unlocked && state.bridgeConfig?.token) {
     const {port, token}=state.bridgeConfig;
+    const path = route === "class-paper" ? "/api/workbench/class-paper" : "/api/workbench/paper";
     try {
-      return await fetchBridgeDetail({port,token,path:"/api/workbench/paper",body});
+      return await fetchBridgeDetail({port,token,path,body});
     } catch (error) {
       if (error.message === "invalid_target") throw new Error("未找到对应记录");
     }
   }
-  throw new Error("请连接本机桥接或打开个人私网");
+  const err = new Error(desktopLayout.matches ? "请连接本机桥接或打开个人私网" : "请打开个人私网查看完整讲评");
+  err.needsPrivateSite = true;
+  throw err;
 }
 const studio = createStudio({el:htmlEl, request:requestPaper, download:handleDownloadPaper,
-  setup:openSetupModal, lock:()=>lockApp(true), mode:siteMode});
+  setup:openSetupModal, openPrivateSite, getPrivateSiteUrl, lock:()=>lockApp(true), mode:siteMode});
 const studioStages = {settings:"设置"};
 const navTitles = {schedule:"课表", timeline:"时间轴", workbench:"工作台", analytics:"学情", ...studioStages};
 const preferences = createPreferences(
@@ -2238,7 +2283,7 @@ function buildEmptyGuestSchedule() {
 
 function applyBridgeSchedule(raw, { force = false } = {}) {
   if (!raw) return false;
-  const { localBridge, preferenceSync, ...schedule } = raw;
+  const { localBridge, preferenceSync, privateSiteUrl, ...schedule } = raw;
   validateSchedule(schedule, schedule.generatedAt);
   if (!state.guestMode && !force && state.schedule?.generatedAt && schedule.generatedAt <= state.schedule.generatedAt) {
     return false;
@@ -3762,6 +3807,11 @@ function openSetupModal() {
   openTeacherSetupDialog({
     appRoot,
     localOnly: Boolean(siteMode),
+    siteMode,
+    isMobile: !desktopLayout.matches,
+    privateSiteUrl: getPrivateSiteUrl(),
+    onSavePrivateUrl: savePrivateSiteUrl,
+    onOpenPrivateSite: () => openPrivateSite("#homework"),
     el: htmlEl,
     icon: createIconSvg,
     bridgeConfig: state.bridgeConfig || defaultBridgeConfig(),
@@ -4615,7 +4665,7 @@ function selectStudentFilter(studentId) {
 function decorateStage(root,title) {
   if(root.querySelector(":scope > .landscape")) return;
   if(title) root.prepend(htmlEl("div",{class:"stage-title",text:title}));
-  root.prepend(landscape());
+  root.prepend(landscape("alt"));
 }
 function updateUI() {
   if (!state.unlocked || !state.schedule || !dom.shellEl) return;

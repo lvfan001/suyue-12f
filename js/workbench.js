@@ -1,4 +1,4 @@
-/* suyue-shell-v4.0.0 */
+/* suyue-shell-v4.1.1 */
 // Workbench Tasks cockpit, Obsidian Pine Run capsule, pure-graphic row actions,
 // Augustas-style editorial slide-over review drawers (Feedback & Mock Report),
 // local 127.0.0.1 bridge client, and multi-teacher onboarding importer.
@@ -7,7 +7,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=4.0.0";
+} from "./analytics.js?v=4.1.1";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = "suyue-12f-teacher-bot-v1";
@@ -2234,9 +2234,124 @@ export function renderWorkbenchView(root, {
 export function openTeacherSetupDialog({
   appRoot, el, icon, bridgeConfig, bridgeInfo, localFolderScan, guestMode, nowYmd,
   onConnectBridge, onDirectoryLoaded, onFileLoaded, onLoadDemo, localOnly = false,
+  privateSiteUrl = "", siteMode = "", isMobile = false, onSavePrivateUrl = null, onOpenPrivateSite = null,
 }) {
   const existing = appRoot.querySelector(".wb-setup-dialog");
   if (existing) existing.remove();
+
+  const statusMsg = el("p", { class: "wb-setup-msg", role: "status", text: "" });
+  const privateUrlInput = el("input", {
+    type: "url",
+    class: "wb-setup-input",
+    value: privateSiteUrl || "",
+    placeholder: "https://your-mac.ts.net/",
+    "aria-label": "个人私网地址",
+    autocomplete: "off",
+    inputmode: "url",
+  });
+
+  let privateBadgeEl = null;
+  let privateDotEl = null;
+  const savePrivate = () => {
+    if (!onSavePrivateUrl) return "";
+    const res = onSavePrivateUrl(privateUrlInput.value.trim());
+    if (res?.ok) {
+      privateUrlInput.value = res.url || "";
+      statusMsg.textContent = res.url ? "已保存个人私网地址" : "已清除个人私网地址";
+      if (privateBadgeEl) {
+        privateBadgeEl.textContent = res.url ? "已配置" : "未配置";
+        privateBadgeEl.className = `ana-badge ${res.url ? "is-good" : "is-mid"}`;
+      }
+      if (privateDotEl) {
+        privateDotEl.className = `private-dot ${res.url ? "is-online" : ""}`;
+      }
+      return res.url || "";
+    }
+    statusMsg.textContent = "请输入有效的 https:// 私网地址";
+    return null;
+  };
+
+  // Mobile-first compact Private Site Status Card (zero desktop 127.0.0.1 / folder clutter, zero clipping)
+  if (isMobile) {
+    const isOnlinePrivate = siteMode === "private" || siteMode === "local" || siteMode === "sample";
+    const hasSavedUrl = Boolean(privateSiteUrl);
+    const badgeText = siteMode === "private" ? "已直连"
+      : siteMode === "local" || siteMode === "sample" ? "本机预览"
+        : hasSavedUrl ? "已配置" : "未配置";
+    const statusTitle = isOnlinePrivate ? "个人私网在线" : "当前为公网课表壳";
+    const dotCls = isOnlinePrivate ? "is-online" : (hasSavedUrl ? "is-online" : "is-warn");
+    privateDotEl = el("span", { class: `private-dot ${dotCls}`, "aria-hidden": "true" });
+    privateBadgeEl = el("span", { class: `ana-badge ${isOnlinePrivate || hasSavedUrl ? "is-good" : "is-mid"}`, text: badgeText });
+
+    const dialog = el("dialog", { class: "wb-setup-dialog is-mobile-private", "aria-label": "个人私网连接状态" }, [
+      el("div", { class: "dialog-head" }, [
+        el("h2", { text: "个人私网" }),
+        el("button", {
+          type: "button", class: "dialog-close-btn", "aria-label": "关闭面板",
+          onClick: () => dialog.close(),
+        }, [icon("close", 17)]),
+      ]),
+      el("div", { class: "wb-setup-body" }, [
+        el("div", { class: "private-status-card" }, [
+          el("div", { class: "private-status-head" }, [
+            el("span", { class: "private-status-title" }, [
+              privateDotEl,
+              el("span", { text: statusTitle }),
+            ]),
+            privateBadgeEl,
+          ]),
+          isOnlinePrivate ? null : el("div", { class: "private-url-row" }, [
+            privateUrlInput,
+            el("div", { class: "private-actions-row" }, [
+              el("button", {
+                type: "button", class: "wb-primary-btn",
+                onClick: () => {
+                  const saved = savePrivate();
+                  if (saved === null) return;
+                  if (saved && onOpenPrivateSite) {
+                    dialog.close();
+                    onOpenPrivateSite();
+                  } else if (!saved) {
+                    statusMsg.textContent = "请先填写个人私网 HTTPS 地址";
+                  }
+                },
+                text: "打开个人私网",
+              }),
+              el("button", {
+                type: "button", class: "wb-ghost-btn",
+                onClick: () => { savePrivate(); },
+                text: "保存",
+              }),
+            ]),
+          ]),
+          isOnlinePrivate ? el("div", { class: "private-actions-row" }, [
+            el("button", {
+              type: "button", class: "wb-primary-btn",
+              onClick: () => dialog.close(),
+              text: "继续使用",
+            }),
+            el("button", {
+              type: "button", class: "wb-ghost-btn",
+              onClick: () => { location.reload(); },
+              text: "重试",
+            }),
+          ]) : null,
+        ]),
+        !isOnlinePrivate && onLoadDemo ? el("div", { class: "wb-guide-actions" }, [
+          el("button", {
+            type: "button", class: "wb-ghost-btn",
+            onClick: () => { onLoadDemo(); dialog.close(); },
+            text: "载入匿名样例体验",
+          }),
+        ]) : null,
+        statusMsg,
+      ]),
+    ]);
+    appRoot.appendChild(dialog);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.showModal();
+    return;
+  }
 
   const portInput = el("input", {
     type: "number", class: "wb-setup-input", value: String(bridgeConfig.port || DEFAULT_BRIDGE_PORT),
@@ -2252,13 +2367,13 @@ export function openTeacherSetupDialog({
     placeholder: guestMode ? "填写你的 Orca 会话名称（如：教学助手）" : "Orca 目标会话名称（默认：白费劲）",
     "aria-label": "Orca 会话名称",
   });
-  if (!guestMode && bridgeConfig.token) {
+  const autoPairedToken = !guestMode && Boolean(bridgeConfig.token);
+  if (autoPairedToken) {
     tokenInput.value = "";
     tokenInput.removeAttribute("value");
     tokenInput.placeholder = "随课表自动配对";
     for (const input of [botInput, portInput, tokenInput]) input.disabled = true;
   }
-  const statusMsg = el("p", { class: "wb-setup-msg", role: "status", text: "" });
 
   const fileInput = el("input", {
     type: "file",
@@ -2327,6 +2442,35 @@ export function openTeacherSetupDialog({
       }, [icon("close", 17)]),
     ]),
     el("div", { class: "wb-setup-body" }, [
+      localOnly ? null : el("div", { class: "private-status-card" }, [
+        el("div", { class: "private-status-head" }, [
+          el("span", { class: "private-status-title" }, [
+            el("span", { class: `private-dot ${privateSiteUrl ? "is-online" : ""}`, "aria-hidden": "true" }),
+            el("span", { text: "个人私网直连（推荐）" }),
+          ]),
+          el("span", { class: `ana-badge ${privateSiteUrl ? "is-good" : "is-mid"}`, text: privateSiteUrl ? "已配置" : "未配置" }),
+        ]),
+        el("div", { class: "private-url-row" }, [
+          privateUrlInput,
+          el("div", { class: "private-actions-row" }, [
+            el("button", {
+              type: "button", class: "wb-primary-btn",
+              onClick: () => {
+                const saved = savePrivate();
+                if (saved === null) return;
+                if (saved && onOpenPrivateSite) {
+                  dialog.close();
+                  onOpenPrivateSite();
+                } else if (!saved) {
+                  statusMsg.textContent = "请先填写个人私网 HTTPS 地址";
+                }
+              },
+              text: "打开个人私网",
+            }),
+            el("button", { type: "button", class: "wb-ghost-btn", onClick: () => { savePrivate(); }, text: "保存地址" }),
+          ]),
+        ]),
+      ]),
       localOnly ? null : el("div", { class: "wb-diag-box" }, [
         checkPill(bridgeOk, "本机 127.0.0.1 桥接", bridgeOk ? "已连接本机服务" : "本机运行桥接脚本可实时联动 Orca"),
         checkPill(folderOk, "本地学生目录", folderOk ? `已识别 ${localFolderScan?.folderNames?.length || "本地"} 个在读目录` : "「学生姓名-体系/MM.DD/」"),
@@ -2367,7 +2511,7 @@ export function openTeacherSetupDialog({
               if (guestMode) saveTeacherBotName(nextBot);
               const ok = await onConnectBridge({
                 port: Number(portInput.value) || DEFAULT_BRIDGE_PORT,
-                token: tokenInput.value.trim(),
+                token: autoPairedToken ? bridgeConfig.token : tokenInput.value.trim(),
                 botName: guestMode ? nextBot : (nextBot || "白费劲"),
               });
               if (ok) dialog.close();

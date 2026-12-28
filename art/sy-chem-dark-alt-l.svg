@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" width="360" height="220">
+  <defs>
+    <radialGradient id="calG" cx="30%" cy="44%" r="62%">
+      <stop offset="0%" stop-color="#58d8f5" stop-opacity=".26"/>
+      <stop offset="100%" stop-color="#0b0f16" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="360" height="220" fill="url(#calG)"/>
+
+  <!-- Electrochemical Cell (Zn | Zn²⁺ || Cu²⁺ | Cu) -->
+  <g transform="translate(18, 16)">
+    <!-- Voltmeter top -->
+    <circle cx="96" cy="20" r="15" fill="#132030" fill-opacity=".86" stroke="#58d8f5" stroke-width="1.4"/>
+    <text x="96" y="24" font-family="Georgia,serif" font-size="12" font-weight="700" fill="#58d8f5" text-anchor="middle">V</text>
+    <text x="118" y="18" font-family="ui-monospace,Menlo,monospace" font-size="9.5" font-weight="700" fill="#ffb454">E° = +1.10 V</text>
+    <!-- Wires -->
+    <path d="M81 20 H44 V66 M111 20 H148 V66" fill="none" stroke="#e6f5ff" stroke-opacity=".75" stroke-width="1.4"/>
+    <!-- Electron flow arrow -->
+    <path d="M56 15 H72 M67 12 L73 15 L67 18" fill="none" stroke="#ffb454" stroke-width="1.35"/>
+    <text x="64" y="10" font-family="Georgia,serif" font-style="italic" font-size="9.5" font-weight="700" fill="#ffb454" text-anchor="middle">e⁻</text>
+    <!-- Salt bridge -->
+    <path d="M62 78 V52 C62 44 130 44 130 52 V78" fill="none" stroke="#9eb8ff" stroke-opacity=".75" stroke-width="6" stroke-linecap="round"/>
+    <path d="M62 78 V52 C62 44 130 44 130 52 V78" fill="none" stroke="#132030" stroke-opacity=".65" stroke-width="2.6" stroke-linecap="round"/>
+    <text x="96" y="42" font-family="-apple-system,sans-serif" font-size="8" fill="#8ea8c2" text-anchor="middle">KNO₃(aq)</text>
+    <!-- Left Beaker (Zn) -->
+    <path d="M22 64 V112 C22 117 26 120 31 120 H69 C74 120 78 117 78 112 V64" fill="none" stroke="#58d8f5" stroke-opacity=".75" stroke-width="1.45"/>
+    <path d="M23.5 84 H76.5 V112 C76.5 116 73 118.5 69 118.5 H31 C27 118.5 23.5 116 23.5 112 Z" fill="#9eb8ff" fill-opacity=".22"/>
+    <rect x="39" y="62" width="10" height="44" rx="2" fill="#8ea8c2" fill-opacity=".78" stroke="#e6f5ff" stroke-opacity=".55" stroke-width="1"/>
+    <text x="50" y="133" font-family="ui-monospace,Menlo,monospace" font-size="9" font-weight="700" fill="#e6f5ff" text-anchor="middle">Zn / Zn²⁺</text>
+    <text x="50" y="144" font-family="ui-monospace,Menlo,monospace" font-size="8" fill="#8ea8c2" text-anchor="middle">−0.76 V</text>
+    <!-- Right Beaker (Cu) -->
+    <path d="M114 64 V112 C114 117 118 120 123 120 H161 C166 120 170 117 170 112 V64" fill="none" stroke="#58d8f5" stroke-opacity=".75" stroke-width="1.45"/>
+    <path d="M115.5 84 H168.5 V112 C168.5 116 165 118.5 161 118.5 H123 C119 118.5 115.5 116 115.5 112 Z" fill="#58d8f5" fill-opacity=".30"/>
+    <rect x="143" y="62" width="10" height="44" rx="2" fill="#ffb454" fill-opacity=".82" stroke="#e6f5ff" stroke-opacity=".45" stroke-width="1"/>
+    <text x="142" y="133" font-family="ui-monospace,Menlo,monospace" font-size="9" font-weight="700" fill="#e6f5ff" text-anchor="middle">Cu²⁺ / Cu</text>
+    <text x="142" y="144" font-family="ui-monospace,Menlo,monospace" font-size="8" fill="#ffb454" text-anchor="middle">+0.34 V</text>
+  </g>
+
+  <!-- Organic Synthesis Oxidation Pathway Pill -->
+  <g transform="translate(22, 174)">
+    <rect width="262" height="28" rx="14" fill="#132030" fill-opacity=".86" stroke="#58d8f5" stroke-opacity=".38" stroke-width="1.1"/>
+    <text x="131" y="18" font-family="Georgia,serif" font-size="11" font-weight="600" fill="#e6f5ff" text-anchor="middle">
+      R–CH₂OH <tspan fill="#ffb454">→</tspan> R–CHO <tspan fill="#ffb454">→</tspan> R–COOH
+    </text>
+  </g>
+</svg>

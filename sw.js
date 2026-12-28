@@ -1,4 +1,4 @@
-const SHELL_RELEASE = "suyue-12f-shell-v4.0.0";
+const SHELL_RELEASE = "suyue-12f-shell-v4.1.1";
 const SHELL_VERSION = SHELL_RELEASE.split("-v").at(-1);
 // Older workers delete any unrecognized cache starting with "suyue-12f-".
 const SHELL_CACHE = `pwa-${SHELL_RELEASE}`;
@@ -40,6 +40,26 @@ const ICON_PATHS = [
   "./art/sy-crystal-r1-28bd.jpg",
   "./art/sy-crystal-r2-28bd.jpg",
   "./art/sy-crystal-r3-28bd.jpg",
+  "./art/sy-chem-light-l.svg",
+  "./art/sy-chem-light-r.svg",
+  "./art/sy-chem-dark-l.svg",
+  "./art/sy-chem-dark-r.svg",
+  "./art/sy-econ-light-l.svg",
+  "./art/sy-econ-light-r.svg",
+  "./art/sy-econ-dark-l.svg",
+  "./art/sy-econ-dark-r.svg",
+  "./art/sy-chem-light-alt-l.svg",
+  "./art/sy-chem-light-alt-r.svg",
+  "./art/sy-chem-dark-alt-l.svg",
+  "./art/sy-chem-dark-alt-r.svg",
+  "./art/sy-econ-light-alt-l.svg",
+  "./art/sy-econ-light-alt-r.svg",
+  "./art/sy-econ-dark-alt-l.svg",
+  "./art/sy-econ-dark-alt-r.svg",
+  "./art/sy-chem-light-bg.svg",
+  "./art/sy-chem-dark-bg.svg",
+  "./art/sy-econ-light-bg.svg",
+  "./art/sy-econ-dark-bg.svg",
 
   "./icons/icon.svg",
   "./icons/icon-192.png",

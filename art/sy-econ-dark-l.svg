@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" width="360" height="220">
+  <defs>
+    <radialGradient id="edlGlow" cx="34%" cy="46%" r="64%">
+      <stop offset="0%" stop-color="#e6c27a" stop-opacity=".26"/>
+      <stop offset="52%" stop-color="#4e74b8" stop-opacity=".14"/>
+      <stop offset="100%" stop-color="#0c111b" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="edlBloom" x="-22%" y="-22%" width="144%" height="144%">
+      <feGaussianBlur stdDeviation="2.4" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="360" height="220" fill="url(#edlGlow)"/>
+
+  <!-- Frameless Midnight-Gold AD-AS Ledger Engraving -->
+  <g transform="translate(14, 14)">
+    <!-- Fine gold coordinate grid -->
+    <g stroke="#e6c27a" stroke-opacity=".13" stroke-width=".8">
+      <path d="M40 42H252M40 76H252M40 110H252M40 144H252"/>
+      <path d="M84 22V156M128 22V156M172 22V156M216 22V156"/>
+    </g>
+
+    <text x="252" y="22" font-family="Georgia,serif" font-style="italic" font-size="9.5" font-weight="600" fill="#e6c27a" fill-opacity=".86" text-anchor="end">MACRO · AD–AS</text>
+
+    <!-- Axes: P & Y -->
+    <path d="M40 156 V20 M40 156 H254" fill="none" stroke="#e8e2d4" stroke-opacity=".85" stroke-width="1.55" stroke-linecap="round"/>
+    <path d="M36.5 26 L40 18 L43.5 26 M247 152.5 L255 156 L247 159.5" fill="none" stroke="#e8e2d4" stroke-opacity=".85" stroke-width="1.4"/>
+    <text x="27" y="27" font-family="Georgia,serif" font-style="italic" font-size="14" font-weight="700" fill="#f5f2eb" text-anchor="middle">P</text>
+    <text x="255" y="172" font-family="Georgia,serif" font-style="italic" font-size="14" font-weight="700" fill="#f5f2eb" text-anchor="middle">Y</text>
+
+    <!-- Glowing Champagne-Gold Keynesian LRAS -->
+    <path d="M46 132 L134 132 C176 132 204 114 212 72 L212 28"
+          fill="none" stroke="#e6c27a" stroke-width="2.55" stroke-linecap="round" filter="url(#edlBloom)"/>
+    <text x="220" y="37" font-family="Georgia,serif" font-size="11.5" font-weight="700" fill="#f0d394">LRAS</text>
+    <line x1="212" y1="74" x2="212" y2="156" stroke="#e6c27a" stroke-opacity=".42" stroke-width="1.15" stroke-dasharray="4 3"/>
+    <text x="212" y="170" font-family="Georgia,serif" font-style="italic" font-size="11" fill="#d0cabf" text-anchor="middle">Yfe</text>
+
+    <!-- SRAS in cool steel blue -->
+    <path d="M64 146 Q142 114 226 48" fill="none" stroke="#9bb8e3" stroke-width="2.1" stroke-linecap="round"/>
+    <text x="229" y="55" font-family="Georgia,serif" font-size="10.5" font-weight="700" fill="#9bb8e3">SRAS</text>
+
+    <!-- AD1 & AD2 in luminous rose-terracotta -->
+    <path d="M68 40 Q124 98 188 144" fill="none" stroke="#e8926e" stroke-opacity=".55" stroke-width="1.9" stroke-dasharray="5 3.5"/>
+    <path d="M104 34 Q162 94 230 142" fill="none" stroke="#f09a76" stroke-width="2.4" stroke-linecap="round" filter="url(#edlBloom)"/>
+    <text x="190" y="148" font-family="Georgia,serif" font-size="10.5" font-weight="700" fill="#e8926e" fill-opacity=".75">AD₁</text>
+    <text x="233" y="146" font-family="Georgia,serif" font-size="11" font-weight="700" fill="#f5b092">AD₂</text>
+
+    <path d="M114 66 H134 M129 62.5 L135 66 L129 69.5" fill="none" stroke="#f09a76" stroke-width="1.5"/>
+
+    <!-- Equilibrium intersection -->
+    <line x1="40" y1="93" x2="164" y2="93" stroke="#e6c27a" stroke-opacity=".48" stroke-width="1.15" stroke-dasharray="3 3"/>
+    <line x1="164" y1="93" x2="164" y2="156" stroke="#e6c27a" stroke-opacity=".48" stroke-width="1.15" stroke-dasharray="3 3"/>
+    <circle cx="164" cy="93" r="4.2" fill="#e6c27a" stroke="#0c111b" stroke-width="1.5" filter="url(#edlBloom)"/>
+    <text x="28" y="96.5" font-family="Georgia,serif" font-style="italic" font-size="11" font-weight="700" fill="#f0d394" text-anchor="middle">P*</text>
+    <text x="164" y="170" font-family="Georgia,serif" font-style="italic" font-size="11" font-weight="700" fill="#f0d394" text-anchor="middle">Y*</text>
+  </g>
+</svg>

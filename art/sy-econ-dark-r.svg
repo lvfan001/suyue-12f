@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" width="360" height="220">
+  <defs>
+    <radialGradient id="edrGlow" cx="66%" cy="44%" r="64%">
+      <stop offset="0%" stop-color="#e6c27a" stop-opacity=".25"/>
+      <stop offset="52%" stop-color="#5d84c7" stop-opacity=".14"/>
+      <stop offset="100%" stop-color="#0c111b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edrPpfFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e6c27a" stop-opacity=".24"/>
+      <stop offset="100%" stop-color="#e6c27a" stop-opacity=".02"/>
+    </linearGradient>
+    <filter id="edrBloom" x="-22%" y="-22%" width="144%" height="144%">
+      <feGaussianBlur stdDeviation="2.2" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="360" height="220" fill="url(#edrGlow)"/>
+
+  <!-- Frameless Midnight Model: PPF + Business Cycle -->
+  <g transform="translate(82, 14)">
+    <!-- Left panel: Concave PPF -->
+    <g transform="translate(14, 12)">
+      <path d="M14 78 V8 M14 78 H98" fill="none" stroke="#d0cabf" stroke-opacity=".8" stroke-width="1.4"/>
+      <path d="M14 14 C56 14 88 42 88 78 L14 78 Z" fill="url(#edrPpfFill)"/>
+      <path d="M14 32 C46 32 68 52 68 78" fill="none" stroke="#9bb8e3" stroke-opacity=".68" stroke-width="1.7" stroke-dasharray="4 3"/>
+      <path d="M14 14 C56 14 88 42 88 78" fill="none" stroke="#e6c27a" stroke-width="2.3" stroke-linecap="round" filter="url(#edrBloom)"/>
+      <path d="M51 45 L63 34 M57 34 L63.5 33.5 L62.5 40" fill="none" stroke="#f09a76" stroke-width="1.4"/>
+      <text x="68" y="23" font-family="Georgia,serif" font-size="10" font-weight="700" fill="#f0d394">PPF</text>
+      <text x="4" y="14" font-family="Georgia,serif" font-style="italic" font-size="9.5" fill="#d0cabf">K</text>
+      <text x="96" y="88" font-family="Georgia,serif" font-style="italic" font-size="9.5" fill="#d0cabf">C</text>
+    </g>
+
+    <line x1="126" y1="14" x2="126" y2="96" stroke="#e6c27a" stroke-opacity=".18" stroke-width="1"/>
+
+    <!-- Right panel: Macroeconomic Business Cycle & Ledger Bars -->
+    <g transform="translate(132, 12)">
+      <rect x="16" y="62" width="8" height="14" rx="2" fill="#e6c27a" fill-opacity=".22"/><rect x="30" y="54" width="8" height="22" rx="2" fill="#e6c27a" fill-opacity=".22"/><rect x="44" y="58" width="8" height="18" rx="2" fill="#e6c27a" fill-opacity=".22"/><rect x="58" y="48" width="8" height="28" rx="2" fill="#e6c27a" fill-opacity=".22"/><rect x="72" y="42" width="8" height="34" rx="2" fill="#e6c27a" fill-opacity=".22"/><rect x="86" y="51" width="8" height="25" rx="2" fill="#e6c27a" fill-opacity=".22"/><rect x="100" y="38" width="8" height="38" rx="2" fill="#e6c27a" fill-opacity=".22"/><rect x="114" y="32" width="8" height="44" rx="2" fill="#e6c27a" fill-opacity=".22"/>
+      <path d="M12 78 V8 M12 78 H122" fill="none" stroke="#d0cabf" stroke-opacity=".8" stroke-width="1.4"/>
+      <!-- Long-run trend line -->
+      <line x1="14" y1="61" x2="118" y2="30" stroke="#9bb8e3" stroke-opacity=".75" stroke-width="1.3" stroke-dasharray="4 3"/>
+      <!-- Actual GDP cycle -->
+      <path d="M12.0 62.0 L14.5 57.1 L17.0 52.7 L19.5 49.2 L22.0 46.9 L24.5 46.0 L27.0 46.5 L29.5 48.3 L32.0 51.1 L34.5 54.5 L37.0 58.0 L39.5 61.1 L42.0 63.4 L44.5 64.6 L47.0 64.4 L49.5 62.8 L52.0 59.8 L54.5 55.8 L57.0 51.1 L59.5 46.1 L62.0 41.4 L64.5 37.4 L67.0 34.5 L69.5 32.9 L72.0 32.8 L74.5 34.0 L77.0 36.4 L79.5 39.5 L82.0 43.0 L84.5 46.4 L87.0 49.1 L89.5 50.9 L92.0 51.4 L94.5 50.4 L97.0 48.1 L99.5 44.5 L102.0 40.1 L104.5 35.2 L107.0 30.3 L109.5 25.9 L112.0 22.5 L114.5 20.2 L117.0 19.4 L119.5 20.0" fill="none" stroke="#e6c27a" stroke-width="2.2" stroke-linecap="round" filter="url(#edrBloom)"/>
+      <text x="118" y="18" font-family="Georgia,serif" font-style="italic" font-size="9" font-weight="600" fill="#f0d394" text-anchor="end">Real GDP</text>
+      <text x="118" y="88" font-family="Georgia,serif" font-style="italic" font-size="9" fill="#9bb8e3" text-anchor="end">Time</text>
+    </g>
+  </g>
+
+  <!-- Midnight Gold Formula Pill -->
+  <g transform="translate(130, 140)">
+    <rect width="214" height="32" rx="16" fill="#141c2c" fill-opacity=".88" stroke="#e6c27a" stroke-opacity=".44" stroke-width="1.15"/>
+    <text x="107" y="20" font-family="Georgia,serif" font-style="italic" font-size="11.5" font-weight="600" fill="#f0d394" text-anchor="middle">
+      AD = C + I + G + (X − M)
+    </text>
+  </g>
+</svg>

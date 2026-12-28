@@ -1,4 +1,4 @@
-/* suyue-shell-v4.0.0 */
+/* suyue-shell-v4.1.1 */
 
 *,
 *::before,
@@ -2836,16 +2836,24 @@ button.detail-name-btn:hover {
 
 .wb-setup-dialog {
   width: min(620px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
   max-height: min(86dvh, 740px);
   margin: auto;
   padding: 0;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--hairline-strong);
   border-radius: var(--r-xl);
   background: var(--surface);
+  color: var(--ink);
   box-shadow: var(--elev-popover);
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
+}
+.wb-setup-dialog *,
+.wb-setup-dialog *::before,
+.wb-setup-dialog *::after {
+  box-sizing: border-box;
 }
 
 .wb-setup-dialog::backdrop {
@@ -6168,9 +6176,12 @@ button.detail-name-btn:hover {
 .wb-setup-body {
   padding: 14px 18px 18px;
   overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 .wb-diag-box {
   padding: 10px 12px;
@@ -6216,6 +6227,15 @@ button.detail-name-btn:hover {
   display: grid;
   grid-template-columns: 92px 130px minmax(0, 1fr) auto;
   gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+.wb-setup-fields input,
+.wb-setup-input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .wb-setup-msg {
   margin: 0;
@@ -6257,9 +6277,11 @@ button.detail-name-btn:hover {
   .wb-metric-num { font-size: 13px; }
   .wb-task-row { padding: 10px 12px; gap: 8px; }
   .wb-task-main { flex-direction: column; gap: 2px; }
-  .wb-setup-fields { grid-template-columns: 1fr 1fr; }
+  .wb-setup-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .wb-setup-fields input:nth-child(3),
-  .wb-setup-fields button { grid-column: 1 / -1; }
+  .wb-setup-fields button { grid-column: 1 / -1; min-width: 0; width: 100%; }
+  .wb-setup-body { padding: 14px 14px 16px; }
+  .wb-guide-actions button { min-width: 0; max-width: 100%; }
   .ana-search { max-width: none; }
 }
 

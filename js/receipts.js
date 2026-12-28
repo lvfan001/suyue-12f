@@ -1,4 +1,4 @@
-/* suyue-shell-v4.0.0 */
+/* suyue-shell-v4.1.1 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
 const storageKey = "suyue-original-batch";
 const messages = {
@@ -27,7 +27,7 @@ export function receipts({el, token, onComplete}) {
       response = await fetch("./v4/"+route,{
         method:"POST",cache:"no-store",redirect:"error",credentials:"same-origin",
         headers:{"Content-Type":"application/json",Authorization:"Bearer "+key,"X-Suyue-Device":device},
-        signal:AbortSignal.timeout(route==="refresh"?190000:route==="paper"||route==="detail"?45000:12000),
+        signal:AbortSignal.timeout(route==="refresh"?190000:route==="class-paper"?60000:route==="paper"||route==="detail"?45000:12000),
         body:JSON.stringify(body)
       });
     } catch {throw new Error("Mac 离线或私网未连接");}
