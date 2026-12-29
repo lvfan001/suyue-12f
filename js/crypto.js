@@ -1,4 +1,4 @@
-/* suyue-shell-v4.1.1 */
+/* suyue-shell-v4.1.2 */
 const DB_NAME = "suyue-12f-auth";
 const DB_VERSION = 1;
 const STORE_NAME = "keys";
@@ -26,7 +26,8 @@ const SCHEDULE_REQUIRED_KEYS = [
   "windowDays",
 ];
 
-const SCHEDULE_OPTIONAL_KEYS = ["classroomOccupancy", "preferenceSync", "workbench", "analytics", "localBridge"];
+const SCHEDULE_OPTIONAL_KEYS = ["classroomOccupancy", "preferenceSync", "workbench", "analytics", "localBridge", "privateSiteUrl"];
+const PRIVATE_SITE_URL_RE = /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net\/?$/;
 
 function hasAllowedKeys(obj, requiredKeys, optionalKeys = []) {
   const allowed = new Set([...requiredKeys, ...optionalKeys]);
@@ -357,13 +358,21 @@ export function validateSchedule(data, expectedGeneratedAt) {
     const lb = data.localBridge;
     if (
       !isPlainObject(lb) ||
+      !hasAllowedKeys(lb, ["port", "token"], ["privateSiteUrl"]) ||
       !Number.isInteger(lb.port) ||
       lb.port < 1024 ||
       lb.port > 65535 ||
       typeof lb.token !== "string" ||
-      lb.token.length < 16
+      lb.token.length < 16 ||
+      (Object.prototype.hasOwnProperty.call(lb, "privateSiteUrl") &&
+        (typeof lb.privateSiteUrl !== "string" || !PRIVATE_SITE_URL_RE.test(lb.privateSiteUrl)))
     ) {
       throw new Error("invalid_local_bridge");
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(data, "privateSiteUrl")) {
+    if (typeof data.privateSiteUrl !== "string" || !PRIVATE_SITE_URL_RE.test(data.privateSiteUrl)) {
+      throw new Error("invalid_private_site_url");
     }
   }
 

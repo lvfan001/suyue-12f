@@ -1,4 +1,4 @@
-/* suyue-shell-v4.1.1 */
+/* suyue-shell-v4.1.2 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
 const storageKey = "suyue-original-batch";
 const messages = {

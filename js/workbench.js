@@ -1,4 +1,4 @@
-/* suyue-shell-v4.1.1 */
+/* suyue-shell-v4.1.2 */
 // Workbench Tasks cockpit, Obsidian Pine Run capsule, pure-graphic row actions,
 // Augustas-style editorial slide-over review drawers (Feedback & Mock Report),
 // local 127.0.0.1 bridge client, and multi-teacher onboarding importer.
@@ -7,7 +7,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=4.1.1";
+} from "./analytics.js?v=4.1.2";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = "suyue-12f-teacher-bot-v1";

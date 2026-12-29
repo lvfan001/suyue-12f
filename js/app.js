@@ -1,6 +1,6 @@
-/* suyue-shell-v4.1.1 */
-import { createStudio, landscape } from "./studio.js?v=4.1.1";
-import { receipts, mode as siteMode } from "./receipts.js?v=4.1.1";
+/* suyue-shell-v4.1.2 */
+import { createStudio, landscape } from "./studio.js?v=4.1.2";
+import { receipts, mode as siteMode } from "./receipts.js?v=4.1.2";
 import {
   viewBox,
   shell,
@@ -10,7 +10,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=4.1.1";
+} from "./floorplan-data.js?v=4.1.2";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -22,7 +22,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=4.1.1";
+} from "./crypto.js?v=4.1.2";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -36,7 +36,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=4.1.1";
+} from "./proxy-client.js?v=4.1.2";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -49,16 +49,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=4.1.1";
-import { createPreferences } from "./preferences.js?v=4.1.1";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=4.1.1";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=4.1.1";
+} from "./routing.js?v=4.1.2";
+import { createPreferences } from "./preferences.js?v=4.1.2";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=4.1.2";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=4.1.2";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=4.1.1";
+} from "./analytics.js?v=4.1.2";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -74,7 +74,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=4.1.1";
+} from "./workbench.js?v=4.1.2";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -243,7 +243,11 @@ function getPrivateSiteUrl() {
     const saved = normalizePrivateSiteUrl(localStorage.getItem(PRIVATE_SITE_URL_KEY));
     if (saved) return saved;
   } catch { /* ignore */ }
-  const fromSchedule = normalizePrivateSiteUrl(state.schedule?.privateSiteUrl);
+  const fromSchedule = normalizePrivateSiteUrl(
+    state.schedule?.privateSiteUrl ||
+    state.schedule?.localBridge?.privateSiteUrl ||
+    state.bridgeConfig?.privateSiteUrl
+  );
   return fromSchedule || "";
 }
 function savePrivateSiteUrl(raw) {
@@ -1860,6 +1864,7 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
       port: schedule.localBridge.port || DEFAULT_BRIDGE_PORT,
       token: schedule.localBridge.token,
       botName: state.bridgeConfig?.botName || "白费劲",
+      privateSiteUrl: normalizePrivateSiteUrl(schedule.localBridge.privateSiteUrl || schedule.privateSiteUrl) || "",
     };
   }
   if (schedule.analytics) {

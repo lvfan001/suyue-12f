@@ -1,4 +1,4 @@
-/* suyue-shell-v4.1.1 */
+/* suyue-shell-v4.1.2 */
 
     (() => {
       if (["sample","local"].includes(document.querySelector('meta[name="suyue-mode"]')?.content) || !("serviceWorker" in navigator)) return;
