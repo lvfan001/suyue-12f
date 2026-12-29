@@ -1,4 +1,4 @@
-/* suyue-shell-v4.1.2 */
+/* suyue-shell-v5.0.0 */
 // Student learning analytics view: unified Quiet-Luxury Warm-Paper / Pine / Slate
 // editorial format compatible with encrypted snapshots, local 127.0.0.1 bridge,
 // raw full_student_data.json, existing dashboard HTML exports, and built-in AI prompt import.
@@ -811,7 +811,7 @@ export function renderAnalyticsView(root, {
           copyTimer = setTimeout(() => {
             copyBtn.dataset.copied = "false";
             copyLabel.textContent = "复制 Prompt";
-          }, 1500);
+          }, 1100);
         } else {
           statusLine.textContent = "复制失败";
           statusLine.hidden = false;

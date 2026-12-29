@@ -1,4 +1,4 @@
-/* suyue-shell-v4.1.2 */
+/* suyue-shell-v5.0.0 */
 /* ==========================================================================
  * 苏悦 12F v4.1 — Five-Theme Visual System
  *   1. green      (绿矾 · 晶簇深炭 — rebuilt with AGY /theme 4-tier luminance & specular hairlines)
@@ -492,295 +492,15 @@
   z-index: -1;
   overflow: hidden;
   pointer-events: none;
-  background: radial-gradient(ellipse 72% 36% at 105% 104%, rgba(44, 152, 122, 0.11), transparent);
 }
-.art {
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: -1;
-  overflow: hidden;
-  pointer-events: none;
-  height: 248px;
-  background:
-    radial-gradient(ellipse 38% 72% at 50% 0%, rgba(56, 138, 124, 0.36), transparent),
-    radial-gradient(ellipse 58% 46% at 52% 22%, rgba(16, 68, 58, 0.55), transparent 76%),
-    linear-gradient(166deg, #040908, #0c221e 62%, #091110);
-  mask-image: linear-gradient(#000 42%, transparent 100%);
-}
-.art i {
-  display: block;
-  position: absolute;
-  aspect-ratio: 1.538;
-  mix-blend-mode: lighten;
-  background-size: 100% 100%;
-  filter: hue-rotate(21deg) saturate(1.24) contrast(1.08) brightness(0.92);
-  mask-image: radial-gradient(ellipse 30% 48% at 35% 54%, #000 66%, transparent 98%);
-  transform-origin: 35% 56%;
-}
-.art .tl { width: clamp(228px, 65%, 620px); left: 8%; top: 12%; background-image: url('../art/sy-crystal-r1-28bd.jpg'); transform: translate(-35%, -56%) rotate(148deg); filter: hue-rotate(24deg) saturate(1.42) brightness(1.02); }
-.art .tr { width: clamp(257px, 71%, 700px); left: 92%; top: 6%; background-image: url('../art/sy-crystal-r3-28bd.jpg'); transform: translate(-35%, -56%) rotate(199deg); filter: hue-rotate(10deg) saturate(1.52) brightness(0.98); }
-.art .tc { width: 42%; left: 25%; top: -6%; background-image: url('../art/sy-crystal-r2-28bd.jpg'); transform: translate(-35%, -56%) rotate(158deg); opacity: 0.78; filter: hue-rotate(17deg) saturate(1.42) brightness(1.02); }
-.art .sl { left: -2%; top: 38%; width: 52%; background-image: url('../art/sy-crystal-r3-28bd.jpg'); transform: translate(-35%, -56%) rotate(135deg); filter: hue-rotate(15deg) saturate(1.18) brightness(0.56); }
-.art .sr { left: 98%; top: 30%; width: 54%; background-image: url('../art/sy-crystal-r1-28bd.jpg'); transform: translate(-35%, -56%) rotate(245deg); filter: hue-rotate(28deg) saturate(1.48) brightness(0.92); }
-.art .tu { left: 75%; top: -8%; width: 46%; background-image: url('../art/sy-crystal-r1-28bd.jpg'); transform: translate(-35%, -56%) rotate(212deg); filter: hue-rotate(19deg) saturate(1.45) brightness(0.92); }
-.art .dust { position: absolute; inset: 0; width: 100%; height: 100%; stroke: none; mix-blend-mode: screen; opacity: 0.85; }
-.art::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(118deg, transparent 36%, rgba(206, 255, 236, 0.05) 42%, transparent 48%),
-    radial-gradient(ellipse 24% 42% at 48% 2%, rgba(112, 255, 224, 0.16), transparent),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.16), transparent 16%, rgba(9, 17, 16, 0.45) 56%, var(--paper) 92%);
-}
-
-/* Subject A-Level Science & Economics Framing Plates (left + right corner artwork, clean center) */
-.subject-stage {
-  display: none;
-  position: absolute;
-  inset: 0 0 auto;
-  height: 210px;
-  z-index: -1;
-  pointer-events: none;
-  overflow: hidden;
-  mask-image: linear-gradient(180deg, #000 66%, transparent 100%);
-  -webkit-mask-image: linear-gradient(180deg, #000 66%, transparent 100%);
-}
-.subject-stage .plate {
-  display: block;
-  position: absolute;
-  top: 4px;
-  height: 186px;
-  width: clamp(150px, 34%, 320px);
-  background-repeat: no-repeat;
-  background-size: contain;
-  opacity: 0.94;
-}
-.subject-stage .plate-l {
-  left: 4px;
-  background-position: left top;
-  mask-image: linear-gradient(to right, #000 72%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to right, #000 72%, transparent 100%);
-}
-.subject-stage .plate-r {
-  right: 4px;
-  background-position: right top;
-  mask-image: linear-gradient(to left, #000 72%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to left, #000 72%, transparent 100%);
-}
-/* Full-width desktop stages (Workbench, Homework, Analytics, Timeline, Settings, Lecture): keep alt plates strictly in outer side gutters so they never touch content rows */
-@media (min-width: 1024px) {
-  .side-panel > .landscape .subject-stage { height: 158px; }
-  .side-panel > .landscape .subject-stage .plate { width: 42%; height: 132px; top: 6px; }
-  :is(.studio-stage, .workbench-stage, .analytics-stage, .timeline-stage, .lecture) > .landscape.is-alt .subject-stage {
-    height: 168px;
-  }
-  :is(.studio-stage, .workbench-stage, .analytics-stage, .timeline-stage, .lecture) > .landscape.is-alt .subject-stage .plate {
-    width: clamp(138px, 15.8vw, 212px);
-    height: 146px;
-    top: 8px;
-    opacity: 0.88;
-  }
-  .lecture > .landscape.is-alt .subject-stage .plate {
-    opacity: 0.72;
-  }
-}
-
-:root:not([data-theme="green"]) .landscape > .art { display: none; }
-:root:not([data-theme="green"]) .landscape > .subject-stage { display: block; }
-
-/* Chemistry Light (滴定瓷白) */
-:root[data-theme="chem-light"] .landscape {
-  background: radial-gradient(ellipse 68% 36% at 96% 100%, rgba(11, 110, 125, 0.08), transparent);
-}
-:root[data-theme="chem-light"] .subject-stage {
-  background:
-    radial-gradient(ellipse 46% 85% at 88% 0%, rgba(14, 152, 168, 0.18), transparent 72%),
-    radial-gradient(ellipse 44% 80% at 12% 0%, rgba(44, 132, 192, 0.14), transparent 72%),
-    linear-gradient(180deg, #e5f3f6 0%, #eff6f8 62%, #f3f7f8 100%);
-}
-:root[data-theme="chem-light"] .subject-stage .plate-l { background-image: url('../art/sy-chem-light-l.svg'); }
-:root[data-theme="chem-light"] .subject-stage .plate-r { background-image: url('../art/sy-chem-light-r.svg'); }
-:root[data-theme="chem-light"] .landscape.is-alt .subject-stage .plate-l { background-image: url('../art/sy-chem-light-alt-l.svg'); }
-:root[data-theme="chem-light"] .landscape.is-alt .subject-stage .plate-r { background-image: url('../art/sy-chem-light-alt-r.svg'); }
-:root[data-theme="chem-light"] .subject-footer { background-image: url('../art/sy-chem-light-bg.svg'); }
-
-/* Chemistry Dark (暗室光谱) */
-:root[data-theme="chem-dark"] .landscape {
-  background: radial-gradient(ellipse 70% 36% at 96% 102%, rgba(88, 216, 245, 0.10), transparent);
-}
-:root[data-theme="chem-dark"] .subject-stage {
-  background:
-    radial-gradient(ellipse 48% 82% at 86% 0%, rgba(88, 216, 245, 0.22), transparent 72%),
-    radial-gradient(ellipse 44% 76% at 14% 0%, rgba(112, 146, 255, 0.18), transparent 70%),
-    radial-gradient(ellipse 26% 42% at 54% 8%, rgba(255, 180, 84, 0.12), transparent 72%),
-    linear-gradient(180deg, #070d16 0%, #0d1624 62%, #0b0f16 100%);
-}
-:root[data-theme="chem-dark"] .subject-stage .plate-l { background-image: url('../art/sy-chem-dark-l.svg'); }
-:root[data-theme="chem-dark"] .subject-stage .plate-r { background-image: url('../art/sy-chem-dark-r.svg'); }
-:root[data-theme="chem-dark"] .landscape.is-alt .subject-stage .plate-l { background-image: url('../art/sy-chem-dark-alt-l.svg'); }
-:root[data-theme="chem-dark"] .landscape.is-alt .subject-stage .plate-r { background-image: url('../art/sy-chem-dark-alt-r.svg'); }
-:root[data-theme="chem-dark"] .subject-footer { background-image: url('../art/sy-chem-dark-bg.svg'); }
-
-/* Economics Light (典籍暖纸) */
-:root[data-theme="econ-light"] .landscape {
-  background: radial-gradient(ellipse 68% 36% at 98% 100%, rgba(142, 34, 50, 0.06), transparent);
-}
-:root[data-theme="econ-light"] .subject-stage {
-  background:
-    radial-gradient(ellipse 48% 82% at 88% 0%, rgba(166, 92, 27, 0.14), transparent 72%),
-    radial-gradient(ellipse 44% 76% at 12% 0%, rgba(142, 34, 50, 0.11), transparent 72%),
-    linear-gradient(180deg, #efe4d5 0%, #f4ebdf 62%, #f6efe5 100%);
-}
-:root[data-theme="econ-light"] .subject-stage .plate-l { background-image: url('../art/sy-econ-light-l.svg'); }
-:root[data-theme="econ-light"] .subject-stage .plate-r { background-image: url('../art/sy-econ-light-r.svg'); }
-:root[data-theme="econ-light"] .landscape.is-alt .subject-stage .plate-l { background-image: url('../art/sy-econ-light-alt-l.svg'); }
-:root[data-theme="econ-light"] .landscape.is-alt .subject-stage .plate-r { background-image: url('../art/sy-econ-light-alt-r.svg'); }
-:root[data-theme="econ-light"] .subject-footer { background-image: url('../art/sy-econ-light-bg.svg'); }
-
-/* Economics Dark (午夜金线) */
-:root[data-theme="econ-dark"] .landscape {
-  background: radial-gradient(ellipse 70% 36% at 96% 102%, rgba(230, 194, 122, 0.09), transparent);
-}
-:root[data-theme="econ-dark"] .subject-stage {
-  background:
-    radial-gradient(ellipse 48% 82% at 86% 0%, rgba(230, 194, 122, 0.18), transparent 72%),
-    radial-gradient(ellipse 44% 76% at 14% 0%, rgba(114, 152, 214, 0.15), transparent 72%),
-    linear-gradient(180deg, #080c15 0%, #101828 62%, #0c111b 100%);
-}
-:root[data-theme="econ-dark"] .subject-stage .plate-l { background-image: url('../art/sy-econ-dark-l.svg'); }
-:root[data-theme="econ-dark"] .subject-stage .plate-r { background-image: url('../art/sy-econ-dark-r.svg'); }
-:root[data-theme="econ-dark"] .landscape.is-alt .subject-stage .plate-l { background-image: url('../art/sy-econ-dark-alt-l.svg'); }
-:root[data-theme="econ-dark"] .landscape.is-alt .subject-stage .plate-r { background-image: url('../art/sy-econ-dark-alt-r.svg'); }
-:root[data-theme="econ-dark"] .subject-footer { background-image: url('../art/sy-econ-dark-bg.svg'); }
-
-/* Lower-half & bottom-edge ambient spatial echo (desktop side-panel, full-width pages, and mobile 390px) */
-.subject-footer {
-  display: none;
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 168px;
-  z-index: -1;
-  pointer-events: none;
-  background-repeat: no-repeat;
-  background-position: center bottom;
-  background-size: 100% 100%;
-  opacity: 0.92;
-  mask-image: linear-gradient(0deg, #000 42%, transparent 100%);
-  -webkit-mask-image: linear-gradient(0deg, #000 42%, transparent 100%);
-}
-:root:not([data-theme="green"]) .landscape > .subject-footer { display: block; }
-.lecture .landscape > .subject-footer { display: none; }
-
-/* Desktop Right Main Canvas (Map & Occupancy workspace-stage) full-bleed subject atmosphere.
-   Scoped strictly to min-width: 1024px so mobile fixed overlay geometry in app.css is never overridden! */
-@media (min-width: 1024px) {
-  :root:not([data-theme="green"]) .workspace-stage {
-    position: relative;
-    isolation: isolate;
-  }
-  :root:not([data-theme="green"]) .workspace-stage::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    background-repeat: no-repeat;
-    background-position: right top, center bottom;
-    background-size: 320px 190px, 100% 164px;
-    opacity: 0.72;
-  }
-  :root[data-theme="chem-light"] .workspace-stage::before {
-    background-image:
-      radial-gradient(ellipse 42% 36% at 96% 4%, rgba(14, 152, 168, 0.14), transparent 72%),
-      url('../art/sy-chem-light-bg.svg');
-  }
-  :root[data-theme="chem-dark"] .workspace-stage::before {
-    background-image:
-      radial-gradient(ellipse 42% 36% at 96% 4%, rgba(88, 216, 245, 0.16), transparent 72%),
-      url('../art/sy-chem-dark-bg.svg');
-  }
-  :root[data-theme="econ-light"] .workspace-stage::before {
-    background-image:
-      radial-gradient(ellipse 42% 36% at 96% 4%, rgba(142, 34, 50, 0.10), transparent 72%),
-      url('../art/sy-econ-light-bg.svg');
-  }
-  :root[data-theme="econ-dark"] .workspace-stage::before {
-    background-image:
-      radial-gradient(ellipse 42% 36% at 96% 4%, rgba(230, 194, 122, 0.15), transparent 72%),
-      url('../art/sy-econ-dark-bg.svg');
-  }
-  :root:not([data-theme="green"]) .workspace-stage > * {
-    position: relative;
-    z-index: 1;
-  }
-
-  /* Subtle subject ambient engraving in the open lower-left / lower-right margin of the floorplan card (zero room occlusion) */
-  :root:not([data-theme="green"]) .map-stage {
-    position: relative;
-  }
-  :root:not([data-theme="green"]) .map-stage::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    background-repeat: no-repeat;
-    background-position: 100% 100%, 0% 100%;
-    background-size: 320px 180px, 340px 140px;
-    opacity: 0.44;
-    mask-image: linear-gradient(180deg, transparent 52%, #000 100%);
-    -webkit-mask-image: linear-gradient(180deg, transparent 52%, #000 100%);
-  }
-  :root[data-theme="chem-light"] .map-stage::after {
-    background-image: url('../art/sy-chem-light-alt-r.svg'), url('../art/sy-chem-light-bg.svg');
-  }
-  :root[data-theme="chem-dark"] .map-stage::after {
-    background-image: url('../art/sy-chem-dark-alt-r.svg'), url('../art/sy-chem-dark-bg.svg');
-  }
-  :root[data-theme="econ-light"] .map-stage::after {
-    background-image: url('../art/sy-econ-light-alt-r.svg'), url('../art/sy-econ-light-bg.svg');
-  }
-  :root[data-theme="econ-dark"] .map-stage::after {
-    background-image: url('../art/sy-econ-dark-alt-r.svg'), url('../art/sy-econ-dark-bg.svg');
-  }
-  :root:not([data-theme="green"]) .map-stage > * {
-    position: relative;
-    z-index: 1;
-  }
-}
-
 /* Subtle subject top-edge hairline accent on primary cards (zero extra text) */
-:root[data-theme="chem-light"] .day-stream .lesson-card-group,
-:root[data-theme="chem-dark"] .day-stream .lesson-card-group,
 :root[data-theme="chem-light"] .wb-list-panel,
 :root[data-theme="chem-dark"] .wb-list-panel {
   border-top-color: var(--pine-border);
 }
-:root[data-theme="econ-light"] .day-stream .lesson-card-group,
-:root[data-theme="econ-dark"] .day-stream .lesson-card-group,
 :root[data-theme="econ-light"] .wb-list-panel,
 :root[data-theme="econ-dark"] .wb-list-panel {
   border-top: 2px solid var(--pine-border);
-}
-
-@media (min-width: 790px) {
-  .art .tl { top: 6%; }
-  .art .tr { top: 2%; }
-  .art .tc { top: -11%; }
-  .art .tu { top: -12%; }
-}
-@media (max-width: 540px) {
-  .landscape > .art { height: 204px; }
-  .landscape > .subject-stage { height: 144px; mask-image: linear-gradient(180deg, #000 60%, transparent 100%); -webkit-mask-image: linear-gradient(180deg, #000 60%, transparent 100%); }
-  .subject-stage .plate { width: 42%; height: 118px; top: 14px; opacity: 0.86; }
-  .subject-stage .plate-l { left: -2px; }
-  .subject-stage .plate-r { right: -2px; }
-  .art .tl { top: 20%; left: 11%; }
-  .art .tr { left: 90%; top: 16%; }
-  .art .sr { top: 36%; width: 68%; }
-  .art .tc, .art .tu { display: block; top: 0; width: 49%; }
-  .art .sl { width: 72%; top: 36%; }
 }
 
 /* ==========================================================================
@@ -1100,134 +820,6 @@
 }
 .studio .themegrid button[aria-pressed="true"] strong { color: var(--key); }
 .studio .themegrid button[aria-pressed="true"] .tick { visibility: visible; }
-
-.studio .sample {
-  aspect-ratio: 1.52;
-  position: relative;
-  overflow: hidden;
-  display: block;
-  isolation: isolate;
-  border-radius: 11px;
-  border: 1px solid rgba(128, 148, 148, 0.18);
-}
-/* Mini subject artwork + sleek bottom UI skeleton inside each theme preview card */
-.swatch-plates {
-  position: absolute;
-  inset: 0 0 28% 0;
-  z-index: 1;
-  pointer-events: none;
-}
-.swatch-plates i {
-  display: block;
-  position: absolute;
-  top: 2px;
-  bottom: 0;
-  width: 56%;
-  background-repeat: no-repeat;
-  background-size: contain;
-}
-.swatch-plate-l { left: 2px; background-position: left top; }
-.swatch-plate-r { right: 2px; background-position: right top; }
-
-.sample-ui {
-  position: absolute;
-  inset: auto 10px 8px 10px;
-  height: 34%;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 10px;
-  z-index: 2;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
-.sample-ui-bars { display: grid; gap: 4px; width: 58%; }
-.sample-ui-bars i { display: block; height: 4.5px; border-radius: 99px; }
-.sample-ui-bars i:last-child { width: 66%; opacity: 0.55; }
-.sample-ui-pill { width: 26%; height: 12px; border-radius: 99px; }
-
-/* Theme 1: 绿矾 swatch */
-.sample.swatch-green { background: #091110; }
-.sample.swatch-green .art { height: 130%; }
-.sample.swatch-green .art .tl { width: 92%; left: 10%; top: 20%; }
-.sample.swatch-green .art .tr { width: 90%; left: 88%; top: 12%; }
-.sample.swatch-green .art .tc { width: 66%; top: -6%; }
-.sample.swatch-green .sample-ui {
-  background: rgba(19, 33, 30, 0.90);
-  border: 1px solid rgba(228, 255, 245, 0.24);
-  box-shadow: inset 0 1px 0 rgba(240, 255, 249, 0.14);
-}
-.sample.swatch-green .sample-ui-bars i { background: #dff4ec; }
-.sample.swatch-green .sample-ui-pill { background: #bcf8e2; }
-
-/* Theme 2: 化学 · 明 swatch */
-.sample.swatch-chem-light {
-  background:
-    radial-gradient(ellipse 68% 72% at 88% 0%, rgba(14, 152, 168, 0.22), transparent 72%),
-    radial-gradient(ellipse 56% 64% at 12% 0%, rgba(56, 134, 196, 0.16), transparent 70%),
-    #f3f7f8;
-}
-.sample.swatch-chem-light .swatch-plate-l { background-image: url('../art/sy-chem-light-l.svg'); }
-.sample.swatch-chem-light .swatch-plate-r { background-image: url('../art/sy-chem-light-r.svg'); }
-.sample.swatch-chem-light .sample-ui {
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(14, 68, 84, 0.20);
-  box-shadow: 0 3px 10px -4px rgba(10, 46, 58, 0.14);
-}
-.sample.swatch-chem-light .sample-ui-bars i { background: #1c3a44; }
-.sample.swatch-chem-light .sample-ui-pill { background: #0b6e7d; }
-
-/* Theme 3: 化学 · 暗 swatch */
-.sample.swatch-chem-dark {
-  background:
-    radial-gradient(ellipse 64% 72% at 86% 0%, rgba(88, 216, 245, 0.24), transparent 70%),
-    radial-gradient(ellipse 52% 62% at 14% 0%, rgba(124, 152, 255, 0.20), transparent 70%),
-    #0b0f16;
-}
-.sample.swatch-chem-dark .swatch-plate-l { background-image: url('../art/sy-chem-dark-l.svg'); }
-.sample.swatch-chem-dark .swatch-plate-r { background-image: url('../art/sy-chem-dark-r.svg'); }
-.sample.swatch-chem-dark .sample-ui {
-  background: rgba(21, 30, 43, 0.90);
-  border: 1px solid rgba(144, 222, 255, 0.30);
-  box-shadow: inset 0 1px 0 rgba(204, 240, 255, 0.15);
-}
-.sample.swatch-chem-dark .sample-ui-bars i { background: #dce8f5; }
-.sample.swatch-chem-dark .sample-ui-pill { background: #7ae2fa; }
-
-/* Theme 4: 经济 · 明 swatch */
-.sample.swatch-econ-light {
-  background:
-    radial-gradient(ellipse 64% 70% at 86% 0%, rgba(166, 92, 27, 0.16), transparent 70%),
-    radial-gradient(ellipse 52% 62% at 14% 0%, rgba(142, 34, 50, 0.12), transparent 70%),
-    #f6efe5;
-}
-.sample.swatch-econ-light .swatch-plate-l { background-image: url('../art/sy-econ-light-l.svg'); }
-.sample.swatch-econ-light .swatch-plate-r { background-image: url('../art/sy-econ-light-r.svg'); }
-.sample.swatch-econ-light .sample-ui {
-  background: rgba(253, 251, 246, 0.92);
-  border: 1px solid rgba(118, 64, 48, 0.22);
-  box-shadow: 0 3px 10px -4px rgba(56, 34, 24, 0.12);
-}
-.sample.swatch-econ-light .sample-ui-bars i { background: #3b2d27; }
-.sample.swatch-econ-light .sample-ui-pill { background: #8e2232; }
-
-/* Theme 5: 经济 · 暗 swatch */
-.sample.swatch-econ-dark {
-  background:
-    radial-gradient(ellipse 64% 72% at 86% 0%, rgba(230, 194, 122, 0.22), transparent 70%),
-    radial-gradient(ellipse 50% 60% at 14% 0%, rgba(114, 152, 214, 0.18), transparent 70%),
-    #0c111b;
-}
-.sample.swatch-econ-dark .swatch-plate-l { background-image: url('../art/sy-econ-dark-l.svg'); }
-.sample.swatch-econ-dark .swatch-plate-r { background-image: url('../art/sy-econ-dark-r.svg'); }
-.sample.swatch-econ-dark .sample-ui {
-  background: rgba(22, 31, 47, 0.90);
-  border: 1px solid rgba(235, 206, 144, 0.30);
-  box-shadow: inset 0 1px 0 rgba(248, 232, 190, 0.14);
-}
-.sample.swatch-econ-dark .sample-ui-bars i { background: #e8e2d6; }
-.sample.swatch-econ-dark .sample-ui-pill { background: #e6c27a; }
 
 .studio .themegrid strong {
   display: flex;
@@ -1655,11 +1247,6 @@
 .day-heading small { font: 500 11px/1.2 var(--font); letter-spacing: 0.16em; }
 :root[data-theme="chem-light"] .day-heading,
 :root[data-theme="econ-light"] .day-heading { text-shadow: 0 0 12px rgba(255, 255, 255, 0.9); }
-.side-panel .landscape > .art { height: 172px; }
-.side-panel .landscape > .subject-stage { height: 146px; mask-image: linear-gradient(180deg, #000 60%, transparent 100%); -webkit-mask-image: linear-gradient(180deg, #000 60%, transparent 100%); }
-.side-panel .landscape > .subject-stage .plate { width: 42%; height: 118px; top: 18px; opacity: 0.86; }
-.side-panel .landscape > .subject-stage .plate-l { left: 0; }
-.side-panel .landscape > .subject-stage .plate-r { right: 0; }
 .week-strip .day-cell[aria-pressed="true"] { background: transparent; border: 0; }
 .week-strip .day-cell[aria-pressed="true"] .day-num-wrap {
   background: var(--tone);
@@ -1722,12 +1309,7 @@ button.day-rec-row { width: 100%; text-align: left; }
   position: relative;
 }
 :is(.workbench-stage, .analytics-stage, .timeline) > .landscape { height: 100%; }
-:is(.workbench-stage, .analytics-stage, .timeline) > .landscape > .art { height: 170px; }
-:is(.workbench-stage, .analytics-stage, .timeline) > .landscape > .subject-stage { height: 188px; }
-:is(.workbench-stage, .analytics-stage, .timeline) > .landscape > .subject-stage .plate { height: 174px; }
 .lecture .landscape { height: 162px; opacity: 0.44; }
-.lecture .landscape > .subject-stage { height: 156px; mask-image: linear-gradient(180deg, #000 44%, transparent 100%); -webkit-mask-image: linear-gradient(180deg, #000 44%, transparent 100%); }
-.lecture .landscape > .subject-stage .plate { height: 132px; width: clamp(180px, 28%, 310px); opacity: 0.88; }
 .stage-title {
   text-align: center;
   font: 500 26px/1.4 "Songti SC", STSong, serif;
@@ -1918,7 +1500,6 @@ button.day-rec-row { width: 100%; text-align: left; }
   .studio .seg button { padding-inline: 10px; }
   .studio .tools { gap: 7px; }
   .studio .search { gap: 5px; padding-inline: 9px; }
-  .studio .art .tc { display: none; }
   .studio .themegrid { gap: 9px; }
   .studio .sample { aspect-ratio: 1.28; }
   .studio .record { font-size: 11.5px; }

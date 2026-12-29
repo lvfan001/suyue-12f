@@ -1,6 +1,12 @@
-/* suyue-shell-v4.1.2 */
+/* suyue-shell-v5.0.0 */
 
     (() => {
+      // Apply stored paper before the body can paint, including offline reloads.
+      try {
+        const value = localStorage.getItem("suyue-theme-v4");
+        document.documentElement.dataset.theme = value === "sea" ? "chem-light"
+          : /^(?:chem|econ)-(?:light|dark)$/.test(value) ? value : "green";
+      } catch { document.documentElement.dataset.theme = "green"; }
       if (["sample","local"].includes(document.querySelector('meta[name="suyue-mode"]')?.content) || !("serviceWorker" in navigator)) return;
       const workers = navigator.serviceWorker;
       let controller = workers.controller;

@@ -1,0 +1,432 @@
+/* ==========================================================================
+ * 苏悦 12F · Theme V5 (AGY /theme method) — five subject-integrated skins
+ *   green      绿矾 · 晶簇深炭   (default, dark)
+ *   chem-light 化学 · 瓷白滴定   (titration teal → phenolphthalein pink)
+ *   chem-dark  化学 · 暗室光谱   (emission spectrum on dark-room navy)
+ *   econ-light 经济 · 典籍暖纸   (copperplate ink on warm ledger paper)
+ *   econ-dark  经济 · 午夜金线   (gold-foil curves on midnight navy)
+ *
+ * Method (borrowed from AGY theme plugins):
+ *   1. seeds   : bg / fg / primary / primaryFg / accent + surface ladder (4 luminance tiers)
+ *   2. hairline: translucent borders + specular top highlight instead of drop shadows
+ *   3. art     : raster or vector hero (art/<theme>/header.*) masked into the page bg,
+ *                ambient corner art for wide stages (art/<theme>/ambient.*)
+ *   4. motifs  : subject geometry bound to REAL components (week load, selected day,
+ *                live dial, route chain, lesson rail, sparkline, footer band, tab glyph)
+ *   Zero decorative text: no formulas, labels, axis letters, captions.
+ * ========================================================================== */
+
+:root,
+:root[data-theme="green"] {
+  color-scheme: dark;
+  --paper: #091110;
+  --nav: #0b1513;
+  --surface: #12201d;
+  --surface-2: #172925;
+  --track: #1d322d;
+  --ink: #f3fbf8;
+  --ink-2: #c8ded6;
+  --muted: #8fa99f;
+  --key: #7cf0c6;
+  --key-soft: rgba(124, 240, 198, 0.14);
+  --on-key: #06231c;
+  --accent: #f2c27a;
+  --warn: #ffbc75;
+  --alt: #8ec8f5;
+  --rule: rgba(222, 255, 243, 0.10);
+  --rule-strong: rgba(222, 255, 243, 0.20);
+  --specular: inset 0 1px 0 rgba(240, 255, 249, 0.12);
+  --shadow: 0 10px 30px -16px rgba(0, 0, 0, 0.6);
+  --glass: rgba(18, 32, 29, 0.78);
+  --hero-bg: radial-gradient(120% 140% at 100% 0%, rgba(124, 240, 198, 0.22), transparent 55%),
+             linear-gradient(140deg, #1a4a3e 0%, #0f2a24 60%, #0c211d 100%);
+  --hero-ink: #f3fbf8;
+  --hero-sub: #b9d8cd;
+  --hero-ring-track: rgba(240, 255, 249, 0.14);
+  --font-display: -apple-system, "SF Pro Display", "PingFang SC", sans-serif;
+  --display-weight: 600;
+  --art-header: url("../kit/art/green/header.webp");
+  --art-ambient: url("../kit/art/green/ambient.webp");
+  --art-header-pos: 72% 30%;
+  --art-header-size: cover;
+  --motif-footer: url("../kit/motifs/green/footer.svg");
+  --motif-glyph: url("../kit/motifs/green/glyph.svg");
+  --motif-corner: url("../kit/motifs/green/corner.svg");
+  --motif-rail: url("../kit/motifs/green/rail.svg");
+  --motif-texture: none;
+  --chip-shape: polygon(50% 0, 100% 22%, 100% 78%, 50% 100%, 0 78%, 0 22%);
+  --map-canvas: #0c1816;
+  --map-corridor: #12221f;
+  --map-service: #1a2c28;
+  --map-room: #1b3a33;
+  --map-room-small: #19302b;
+  --map-room-ink: #c6e8dd;
+  --map-busy: #3f5b62;
+  --map-busy-ink: #eef7f4;
+  --map-live: #7cf0c6;
+  --map-live-ink: #06231c;
+  --map-route: #f2c27a;
+  --map-stroke: rgba(198, 232, 221, 0.14);
+}
+
+:root[data-theme="chem-light"] {
+  color-scheme: light;
+  --paper: #f2f7f8;
+  --nav: #e9f2f4;
+  --surface: #ffffff;
+  --surface-2: #f5fafb;
+  --track: #e2eef1;
+  --ink: #0f242b;
+  --ink-2: #2f4c57;
+  --muted: #557079;
+  --key: #0b6e7d;
+  --key-soft: rgba(11, 110, 125, 0.10);
+  --on-key: #ffffff;
+  --accent: #c2386e;          /* phenolphthalein end-point pink */
+  --warn: #b2531a;
+  --alt: #2563a6;
+  --rule: rgba(14, 68, 84, 0.10);
+  --rule-strong: rgba(14, 68, 84, 0.20);
+  --specular: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --shadow: 0 1px 2px rgba(10, 46, 58, 0.05), 0 12px 28px -16px rgba(10, 46, 58, 0.16);
+  --glass: rgba(255, 255, 255, 0.82);
+  --hero-bg: radial-gradient(90% 120% at 100% 0%, rgba(217, 72, 122, 0.20), transparent 55%),
+             linear-gradient(140deg, #0f7584 0%, #0b5664 62%, #0a4552 100%);
+  --hero-ink: #ffffff;
+  --hero-sub: #cfe9ee;
+  --hero-ring-track: rgba(255, 255, 255, 0.20);
+  --font-display: -apple-system, "SF Pro Display", "PingFang SC", sans-serif;
+  --display-weight: 600;
+  --art-header: url("../kit/art/chem-light/header.svg");
+  --art-ambient: url("../kit/art/chem-light/ambient.svg");
+  --art-header-pos: right top;
+  --art-header-size: cover;
+  --motif-footer: url("../kit/motifs/chem-light/footer.svg");
+  --motif-glyph: url("../kit/motifs/chem-light/glyph.svg");
+  --motif-corner: url("../kit/motifs/chem-light/corner.svg");
+  --motif-rail: url("../kit/motifs/chem-light/rail.svg");
+  --motif-texture: url("../kit/motifs/chem-light/lattice.svg");
+  --chip-shape: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);   /* benzene hexagon */
+  --map-canvas: #e8f1f3;
+  --map-corridor: #f3f8f9;
+  --map-service: #dce8ec;
+  --map-room: #d6ebee;
+  --map-room-small: #eef4f5;
+  --map-room-ink: #1a4b56;
+  --map-busy: #2d4e5d;
+  --map-busy-ink: #ffffff;
+  --map-live: #0b6e7d;
+  --map-live-ink: #ffffff;
+  --map-route: #c2386e;
+  --map-stroke: rgba(14, 68, 84, 0.16);
+}
+
+:root[data-theme="chem-dark"] {
+  color-scheme: dark;
+  --paper: #0a0e15;
+  --nav: #0d131c;
+  --surface: #131b27;
+  --surface-2: #192333;
+  --track: #202c3f;
+  --ink: #f0f6fc;
+  --ink-2: #c5d5e6;
+  --muted: #8aa1b8;
+  --key: #58d8f5;
+  --key-soft: rgba(88, 216, 245, 0.13);
+  --on-key: #06212e;
+  --accent: #ffb454;           /* sodium D-line amber */
+  --warn: #ffb454;
+  --alt: #a99cff;
+  --rule: rgba(180, 224, 255, 0.10);
+  --rule-strong: rgba(144, 222, 255, 0.22);
+  --specular: inset 0 1px 0 rgba(204, 240, 255, 0.12);
+  --shadow: 0 10px 30px -16px rgba(0, 0, 0, 0.7);
+  --glass: rgba(19, 27, 39, 0.80);
+  --hero-bg: radial-gradient(100% 140% at 100% 0%, rgba(88, 216, 245, 0.22), transparent 55%),
+             radial-gradient(80% 120% at 0% 100%, rgba(169, 156, 255, 0.16), transparent 60%),
+             linear-gradient(140deg, #15334a 0%, #0f2133 60%, #0d1a29 100%);
+  --hero-ink: #f0f6fc;
+  --hero-sub: #b4cde2;
+  --hero-ring-track: rgba(204, 240, 255, 0.14);
+  --font-display: -apple-system, "SF Pro Display", "PingFang SC", sans-serif;
+  --display-weight: 600;
+  --art-header: url("../kit/art/chem-dark/header.svg");
+  --art-ambient: url("../kit/art/chem-dark/ambient.svg");
+  --art-header-pos: right top;
+  --art-header-size: cover;
+  --motif-footer: url("../kit/motifs/chem-dark/footer.svg");
+  --motif-glyph: url("../kit/motifs/chem-dark/glyph.svg");
+  --motif-corner: url("../kit/motifs/chem-dark/corner.svg");
+  --motif-rail: url("../kit/motifs/chem-dark/rail.svg");
+  --motif-texture: url("../kit/motifs/chem-dark/lattice.svg");
+  --motif-strip: url("../kit/motifs/chem-dark/strip.svg");
+  --chip-shape: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  --map-canvas: #0e1520;
+  --map-corridor: #141e2d;
+  --map-service: #1f2b3d;
+  --map-room: #173449;
+  --map-room-small: #1b293b;
+  --map-room-ink: #bce6f7;
+  --map-busy: #3c4e68;
+  --map-busy-ink: #f0f6fc;
+  --map-live: #58d8f5;
+  --map-live-ink: #06212e;
+  --map-route: #ffb454;
+  --map-stroke: rgba(180, 224, 255, 0.14);
+}
+
+:root[data-theme="econ-light"] {
+  color-scheme: light;
+  --paper: #f6efe4;
+  --nav: #efe5d6;
+  --surface: #fffcf6;
+  --surface-2: #faf4ea;
+  --track: #ede2d2;
+  --ink: #2a2220;
+  --ink-2: #4f443c;
+  --muted: #76675a;
+  --key: #8e2232;              /* oxblood */
+  --key-soft: rgba(142, 34, 50, 0.09);
+  --on-key: #ffffff;
+  --accent: #a65c1b;           /* burnished gold */
+  --warn: #a65c1b;
+  --alt: #2b3a55;              /* engraving navy */
+  --rule: rgba(80, 50, 30, 0.12);
+  --rule-strong: rgba(80, 50, 30, 0.22);
+  --specular: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow: 0 1px 2px rgba(60, 35, 20, 0.05), 0 12px 28px -16px rgba(60, 35, 20, 0.18);
+  --glass: rgba(255, 252, 246, 0.84);
+  --hero-bg: radial-gradient(90% 130% at 100% 0%, rgba(232, 190, 120, 0.30), transparent 55%),
+             linear-gradient(140deg, #962a3a 0%, #761c2b 62%, #651824 100%);
+  --hero-ink: #fff8ee;
+  --hero-sub: #f0d3c4;
+  --hero-ring-track: rgba(255, 240, 220, 0.20);
+  --font-display: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+  --display-weight: 700;
+  --art-header: url("../kit/art/econ-light/header.svg");
+  --art-ambient: url("../kit/art/econ-light/ambient.svg");
+  --art-header-pos: right top;
+  --art-header-size: cover;
+  --motif-footer: url("../kit/motifs/econ-light/footer.svg");
+  --motif-glyph: url("../kit/motifs/econ-light/glyph.svg");
+  --motif-corner: url("../kit/motifs/econ-light/corner.svg");
+  --motif-rail: none;
+  --motif-texture: url("../kit/motifs/econ-light/grid.svg");
+  --chip-shape: inset(0 round 12px);
+  --map-canvas: #efe6d8;
+  --map-corridor: #f8f2e8;
+  --map-service: #e6dac8;
+  --map-room: #eedfd0;
+  --map-room-small: #f7f0e5;
+  --map-room-ink: #4a2a22;
+  --map-busy: #4c4a55;
+  --map-busy-ink: #fffaf2;
+  --map-live: #8e2232;
+  --map-live-ink: #ffffff;
+  --map-route: #a65c1b;
+  --map-stroke: rgba(80, 50, 30, 0.18);
+}
+
+:root[data-theme="econ-dark"] {
+  color-scheme: dark;
+  --paper: #0b1019;
+  --nav: #0e141f;
+  --surface: #131a27;
+  --surface-2: #182133;
+  --track: #1f2a3f;
+  --ink: #f3eee4;
+  --ink-2: #d2c9b8;
+  --muted: #9b9384;
+  --key: #e8c27a;              /* gold foil */
+  --key-soft: rgba(232, 194, 122, 0.13);
+  --on-key: #1f1606;
+  --accent: #7fa7d9;           /* steel blue */
+  --warn: #f0a36b;
+  --alt: #c9a2e8;
+  --rule: rgba(232, 214, 180, 0.10);
+  --rule-strong: rgba(232, 194, 122, 0.24);
+  --specular: inset 0 1px 0 rgba(255, 240, 210, 0.10);
+  --shadow: 0 10px 30px -16px rgba(0, 0, 0, 0.7);
+  --glass: rgba(19, 26, 39, 0.82);
+  --hero-bg: radial-gradient(100% 140% at 100% 0%, rgba(232, 194, 122, 0.20), transparent 55%),
+             linear-gradient(140deg, #1d283f 0%, #141c2d 60%, #111827 100%);
+  --hero-ink: #f6efe2;
+  --hero-sub: #cdbf9f;
+  --hero-ring-track: rgba(232, 194, 122, 0.16);
+  --font-display: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+  --display-weight: 700;
+  --art-header: url("../kit/art/econ-dark/header.svg");
+  --art-ambient: url("../kit/art/econ-dark/ambient.svg");
+  --art-header-pos: right top;
+  --art-header-size: cover;
+  --motif-footer: url("../kit/motifs/econ-dark/footer.svg");
+  --motif-glyph: url("../kit/motifs/econ-dark/glyph.svg");
+  --motif-corner: url("../kit/motifs/econ-dark/corner.svg");
+  --motif-rail: none;
+  --motif-texture: url("../kit/motifs/econ-dark/grid.svg");
+  --chip-shape: inset(0 round 12px);
+  --map-canvas: #0e1420;
+  --map-corridor: #141c2b;
+  --map-service: #1d2638;
+  --map-room: #22304a;
+  --map-room-small: #1a2335;
+  --map-room-ink: #e6dcc6;
+  --map-busy: #4a4f5e;
+  --map-busy-ink: #f6efe2;
+  --map-live: #e8c27a;
+  --map-live-ink: #1f1606;
+  --map-route: #7fa7d9;
+  --map-stroke: rgba(232, 214, 180, 0.14);
+}
+
+/* ==========================================================================
+ * Component skins — bound to real components. Selectors mirror the mock;
+ * see DESIGN.md §4 for the mapping to public/js/app.js classes.
+ * ========================================================================== */
+
+/* ---------- 1. Header landscape: hero art masked into paper ---------- */
+
+.landscape > .subject-stage {
+  content: ""; position: absolute; inset: 0 0 auto 0; height: var(--hero-h, 236px); z-index: -1;
+  background: var(--art-header) var(--art-header-pos) / var(--art-header-size) no-repeat;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
+          mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
+  opacity: .96; pointer-events: none;
+}
+/* vector subject heroes: keep the drawing in the top band beside the date, never under the week strip */
+:root:is([data-theme^="chem"], [data-theme^="econ"]) .landscape > .subject-stage {
+  background-size: auto var(--art-band, 168px);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 82%);
+          mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 82%);
+}
+:root[data-theme="green"] .landscape > .subject-stage {
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0,0,0,.85) 50%, transparent 100%),
+                      linear-gradient(90deg, rgba(0,0,0,.35), #000 60%);
+  -webkit-mask-composite: source-in; mask-composite: intersect;
+}
+
+/* ---------- 2. Week strip: selected-day chip shape + load glyph ---------- */
+.sy-day[aria-pressed=true] .day-num {
+  background: var(--key); color: var(--on-key);
+  clip-path: var(--chip-shape);
+}
+:root[data-theme="econ-light"] .sy-day[aria-pressed=true] .day-num,
+:root[data-theme="econ-dark"] .sy-day[aria-pressed=true] .day-num {
+  /* chart-frame chip: an L axis hairline inside the chip */
+  box-shadow: inset 2px -2px 0 0 color-mix(in srgb, var(--on-key) 35%, transparent);
+}
+.sy-day .day-load { display: flex; gap: 3px; justify-content: center; align-items: flex-end; height: 8px; }
+.sy-day .day-load .day-load-dot { display: block; background: var(--muted); opacity: .75; }
+/* green: crystal facets */
+:root[data-theme="green"] .sy-day .day-load .day-load-dot { width: 4px; height: 4px; transform: rotate(45deg); border-radius: 1px; }
+:root[data-theme="green"] .sy-day[aria-pressed=true] .day-load .day-load-dot,
+:root[data-theme="green"] .sy-day[data-today=true] .day-load .day-load-dot { background: var(--key); opacity: 1; }
+/* chem: atoms joined by a bond line (molecule length = number of lessons) */
+:root[data-theme^="chem"] .sy-day .day-load { gap: 0; align-items: center; }
+:root[data-theme^="chem"] .sy-day .day-load .day-load-dot { width: 4px; height: 4px; border-radius: 50%; }
+:root[data-theme="chem-light"] .sy-day .day-load .day-load-dot + .day-load-dot { margin-left: 3px; position: relative; }
+:root[data-theme="chem-light"] .sy-day .day-load .day-load-dot + .day-load-dot::before { content: ""; position: absolute; right: 4px; top: 1.5px; width: 3px; height: 1px; background: inherit; }
+:root[data-theme="chem-light"] .sy-day[aria-pressed=true] .day-load .day-load-dot { background: var(--accent); opacity: 1; }
+/* chem-dark: each lesson an emission line in its own spectral colour */
+:root[data-theme="chem-dark"] .sy-day .day-load { gap: 3px; align-items: flex-end; }
+:root[data-theme="chem-dark"] .sy-day .day-load .day-load-dot { width: 2px; height: 8px; border-radius: 1px; opacity: .9; }
+:root[data-theme="chem-dark"] .sy-day .day-load .day-load-dot::before { display: none; }
+:root[data-theme="chem-dark"] .sy-day .day-load .day-load-dot:nth-child(1) { background: #4c7dff; height: 6px; }
+:root[data-theme="chem-dark"] .sy-day .day-load .day-load-dot:nth-child(2) { background: #33c3f0; height: 8px; }
+:root[data-theme="chem-dark"] .sy-day .day-load .day-load-dot:nth-child(3) { background: #ffd84f; height: 7px; }
+:root[data-theme="chem-dark"] .sy-day .day-load .day-load-dot:nth-child(4) { background: #ff5a52; height: 8px; }
+:root[data-theme="chem-dark"] .sy-day .day-load .day-load-dot:nth-child(5) { background: #a99cff; height: 5px; }
+/* econ: a tiny bar chart (histogram) */
+:root[data-theme^="econ"] .sy-day .day-load { gap: 2px; height: 9px; }
+:root[data-theme^="econ"] .sy-day .day-load .day-load-dot { width: 3px; border-radius: 1px 1px 0 0; }
+:root[data-theme^="econ"] .sy-day .day-load .day-load-dot:nth-child(1) { height: 4px; }
+:root[data-theme^="econ"] .sy-day .day-load .day-load-dot:nth-child(2) { height: 7px; }
+:root[data-theme^="econ"] .sy-day .day-load .day-load-dot:nth-child(3) { height: 5px; }
+:root[data-theme^="econ"] .sy-day .day-load .day-load-dot:nth-child(4) { height: 9px; }
+:root[data-theme^="econ"] .sy-day .day-load .day-load-dot:nth-child(5) { height: 6px; }
+:root[data-theme^="econ"] .sy-day[aria-pressed=true] .day-load .day-load-dot { background: var(--key); opacity: 1; }
+
+/* ---------- 3. Live lesson hero card ---------- */
+.sy-focus {
+  background: var(--hero-bg); color: var(--hero-ink);
+  border: 1px solid var(--rule-strong); box-shadow: var(--specular), var(--shadow);
+  position: relative; overflow: hidden; isolation: isolate;
+}
+.sy-focus::after { /* subject watermark, right side, under the dial */
+  content: ""; position: absolute; z-index: -1; right: -18px; top: -14px; width: 190px; height: 150px;
+  background: var(--motif-corner) right top / contain no-repeat; opacity: .22; pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 45%); mask-image: linear-gradient(90deg, transparent 0%, #000 45%);
+}
+:root[data-theme="chem-light"] .sy-focus::before,
+:root[data-theme="chem-dark"] .sy-focus::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: var(--motif-texture) 0 0 / 18px 31px repeat;
+  -webkit-mask-image: linear-gradient(100deg, transparent 40%, #000 100%); mask-image: linear-gradient(100deg, transparent 40%, #000 100%);
+  opacity: .5; filter: brightness(3);
+}
+:root[data-theme="chem-dark"] .sy-focus { border-bottom: 0; }
+:root[data-theme="chem-dark"] .sy-focus .hero-strip {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--motif-strip) 0 0 / 100% 100% no-repeat;
+}
+:root[data-theme^="econ"] .sy-focus::after { opacity: .28; width: 200px; height: 150px; right: -10px; top: -4px; filter: saturate(.3) brightness(2.2); }
+
+/* ---------- 4. Route chain (当日动线) ---------- */
+.route-chain-row .sy-route-label { background: var(--surface-2); color: var(--ink); border: 1px solid var(--rule-strong); }
+.route-chain-row .sy-route-current .sy-route-label { background: var(--key); color: var(--on-key); border-color: transparent; }
+.route-chain-row .sy-link { background: var(--muted); }
+/* green: faceted chips, a tiny crystal on each link */
+:root[data-theme="green"] .route-chain-row .sy-route-label { clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0 50%); border: 0; }
+:root[data-theme="green"] .route-chain-row .sy-link::after { content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; background: var(--key); transform: translate(-50%, -50%) rotate(45deg); }
+/* chem: atoms + bonds; room change = double bond, online = dashed (hydrogen-bond style) */
+:root[data-theme^="chem"] .route-chain-row .sy-route-label { border-radius: 999px; min-width: 40px; height: 40px; padding: 0; }
+:root[data-theme^="chem"] .route-chain-row .sy-link.is-change { height: 6px; background: transparent; border-top: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); }
+:root[data-theme^="chem"] .route-chain-row .sy-link.is-online { background: repeating-linear-gradient(90deg, var(--muted) 0 3px, transparent 3px 7px); }
+:root[data-theme="chem-light"] .route-chain-row .sy-route-current .sy-route-label { box-shadow: 0 0 0 4px color-mix(in srgb, var(--key) 18%, transparent); }
+:root[data-theme="chem-dark"] .route-chain-row .sy-route-current .sy-route-label { box-shadow: 0 0 0 4px rgba(88,216,245,.16), 0 0 18px rgba(88,216,245,.45); }
+/* econ: data points on an axis; links are shift arrows, online dashed */
+:root[data-theme^="econ"] .route-chain-row { background-image: linear-gradient(var(--rule-strong), var(--rule-strong)); background-size: 100% 1px; background-position: 0 calc(100% - 2px); background-repeat: no-repeat; padding-bottom: 10px; }
+:root[data-theme^="econ"] .route-chain-row .sy-route-label { border-radius: 6px; }
+:root[data-theme^="econ"] .route-chain-row .sy-route-label::after { content: ""; position: absolute; left: 50%; bottom: -12px; width: 1px; height: 10px; background: repeating-linear-gradient(180deg, var(--muted) 0 2px, transparent 2px 4px); }
+:root[data-theme^="econ"] .route-chain-row .sy-link { height: 1.5px; }
+:root[data-theme^="econ"] .route-chain-row .sy-link::after { content: ""; position: absolute; right: -1px; top: -3px; border-left: 6px solid var(--muted); border-top: 3.75px solid transparent; border-bottom: 3.75px solid transparent; }
+:root[data-theme^="econ"] .route-chain-row .sy-link.is-online { background: repeating-linear-gradient(90deg, var(--muted) 0 4px, transparent 4px 7px); }
+
+/* ---------- 5. Lesson list rail ---------- */
+.sy-node::before { background: var(--rule-strong); }
+:root[data-theme="green"] .sy-course-node { transform: rotate(45deg); border-radius: 2px; }
+:root[data-theme^="chem"] .sy-node::before { background: var(--motif-rail) center top / 12px 28px repeat-y; width: 12px; }
+:root[data-theme^="chem"] .sy-course-node { border-radius: 50%; }
+:root[data-theme="chem-light"] .lesson-row[aria-current=true] .sy-course-node { background: var(--accent); box-shadow: 0 0 0 4px rgba(194,56,110,.16); }
+:root[data-theme="chem-dark"] .lesson-row[aria-current=true] .sy-course-node { background: var(--key); box-shadow: 0 0 0 4px rgba(88,216,245,.16), 0 0 14px rgba(88,216,245,.6); }
+:root[data-theme^="econ"] .sy-node::before { background: repeating-linear-gradient(180deg, var(--rule-strong) 0 4px, transparent 4px 8px); }
+:root[data-theme^="econ"] .sy-course-node { border-radius: 2px; }
+/* econ live row: equilibrium projection — dashed guides from the point to both axes */
+:root[data-theme^="econ"] .lesson-row[aria-current=true]::before {
+  content: ""; position: absolute; left: var(--rail-x, 74px); right: 12px; top: 50%; height: 1px;
+  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--key) 45%, transparent) 0 3px, transparent 3px 6px);
+}
+.lesson-row[aria-current=true] { background: var(--key-soft); }
+
+/* ---------- 6. Footer band (mobile above tab bar, desktop stage bottom) ---------- */
+.subject-footer { background: var(--motif-footer) center bottom / 100% 100% no-repeat; opacity: .9; pointer-events: none; }
+:root[data-theme="green"] .subject-footer { background-size: auto 100%; background-repeat: repeat-x; }
+
+/* ---------- 7. Tab bar / rail active glyph ---------- */
+:is(.mobile-nav,.app-rail) button[data-nav-id][aria-pressed=true]::before {
+  content: ""; position: absolute; inset: 2px 0 auto; height:32px; pointer-events:none;
+  background: var(--motif-glyph) center / contain no-repeat; opacity: .28;
+}
+:is(.mobile-nav,.app-rail) button[data-nav-id][aria-pressed=true] { color: var(--key); }
+
+.map-stage { background-color: var(--map-canvas); }
+.map-stage::before { /* texture in the empty canvas, never on rooms (rooms paint on top) */
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: var(--motif-texture) 0 0 / auto repeat; opacity: .9;
+  -webkit-mask-image: radial-gradient(130% 100% at 100% 100%, #000 0%, transparent 70%);
+          mask-image: radial-gradient(130% 100% at 100% 100%, #000 0%, transparent 70%);
+}
+.map-stage::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: var(--art-ambient) center / cover no-repeat; opacity: .55;
+}
+:root[data-theme="green"] .map-stage::after { opacity: .28; }

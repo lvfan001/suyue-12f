@@ -1,0 +1,195 @@
+/* suyue-shell-v5.0.0 */
+.app-shell .sy-schedule { background:var(--paper); gap:0 }
+.sy-header { flex:none; padding-bottom:0 }
+.sy-schedule .panel-stage { padding:0 16px 16px; scroll-padding-bottom:14px }
+.sy-schedule .day-stream { display:flex; flex-direction:column; gap:0; padding:0; min-height:0 }
+.day-stream > * { flex:none; margin:0 }
+.sy-focus { cursor:pointer; text-align:left }
+.sy-focus-body { display:grid; gap:13px; line-height:1.35 }
+.sy-focus-note { flex-wrap:wrap; row-gap:2px }
+.sy-focus-note span:last-child { border-left:1px solid currentColor; padding-left:10px; white-space:nowrap }
+.sy-focus-key::before { content:""; display:inline-block; width:7px; height:7px; margin:0 9px 2px 3px; background:currentColor; border-radius:50%; box-shadow:0 0 0 4px color-mix(in srgb,currentColor 18%,transparent) }
+.sy-name { font-size:20px; letter-spacing:.02em; text-wrap:pretty }
+.sy-name strong { font-size:22px; font-weight:650 }
+.sy-location { font-size:13px; font-weight:400; gap:7px; color:var(--hero-sub); text-align:left; flex-wrap:wrap; row-gap:2px; padding:0 }
+.sy-location :is(b,svg) { color:var(--hero-ink); font-size:15px; white-space:nowrap }
+.sy-transfer { color:var(--terra) }
+.sy-schedule .day-stream :is(.route-chain-card,.lesson-card-group) { background:var(--surface); border:1px solid var(--rule); box-shadow:none; border-radius:16px }
+.sy-schedule .route-chain-card { margin-top:12px; min-height:91px; padding:8px 16px; gap:4px }
+.sy-schedule .route-chain-head { margin:0 0 3px; min-height:28px }
+.sy-schedule .route-chain-title { color:var(--ink); font-size:14px; font-weight:550 }
+.route-chain-title svg { color:var(--key) }
+.sy-schedule :is(.route-action-chip,.route-chain-badge) { background:none; border:0; padding:3px; font-size:12px; font-weight:500; color:var(--data); min-height:28px }
+.sy-schedule .route-chain-row { display:flex; align-items:center; flex-wrap:nowrap; gap:0; overflow-x:auto; padding:0; margin:0; min-height:38px; scrollbar-width:none; padding-inline:6px }
+.sy-schedule .route-chain-pill { flex:none; min-width:44px; padding:0 4px; min-height:38px; background:none; color:var(--ink); font-size:16px; font-weight:600; border:none; box-shadow:none }
+.sy-route-label { justify-content:center; gap:4px; min-height:32px }
+.sy-schedule .route-chain-pill.is-online { color:var(--alt) }
+.sy-schedule .route-chain-pill.is-tight { color:var(--terra) }
+.sy-schedule .route-chain-pill.sy-past { color:var(--muted) }
+.sy-schedule .route-chain-pill.is-selected { outline:1px solid var(--key); outline-offset:-1px }
+.sy-section { height:49px; padding:6px 4px 0; font-size:16px; font-weight:500 }
+.sy-section small { color:var(--muted); font-weight:400 }
+.sy-schedule .lesson-card-group { padding:2px 4px }
+.sy-schedule .lesson-list { padding:0; margin:0; gap:0 }
+.sy-schedule .lesson-row { display:grid; grid-template-columns:54px 12px minmax(0,1fr) auto; align-items:center; gap:8px; min-height:64px; padding:7px 10px 7px 13px; border:none; box-shadow:none; background:none; opacity:1; color:var(--ink) }
+.sy-schedule .lesson-row[aria-current=true] { background:var(--key-soft) }
+.sy-schedule .lesson-row[aria-current=true]::after { content:none }
+.sy-schedule .lesson-times { align-items:start; gap:2px }
+.sy-schedule .lesson-start { font-size:16px; color:var(--ink) }
+.sy-schedule .lesson-end { font-size:13px; color:var(--data) }
+.sy-schedule .lesson-row[aria-current=true] .lesson-start { color:var(--key); font-weight:700 }
+.sy-schedule .lesson-main { min-width:0; gap:3px; padding-left:6px }
+.sy-schedule :is(.lesson-sub-line,.lesson-top-line) { display:flex; flex-wrap:wrap; gap:2px 9px; align-items:baseline; overflow:visible }
+.sy-schedule :is(.lesson-title,.lesson-course-pill,.lesson-alias,.lesson-students,.te-place,.te-online-room) { background:none; border:none; padding:0; margin:0; font-size:13px; font-weight:400; color:var(--data); white-space:normal; overflow-wrap:anywhere; overflow:visible; max-width:100%; line-height:1.35 }
+.sy-schedule .lesson-title { font-size:15.5px; font-weight:600; letter-spacing:.015em; color:var(--ink) }
+.sy-schedule .te-place { display:inline-flex; gap:4px; align-items:center; color:var(--key); white-space:nowrap }
+.sy-schedule .te-place.is-online { color:var(--alt) }
+.sy-schedule .is-past :is(.lesson-start,.lesson-title,.te-place,.lesson-end,.lesson-alias,.lesson-course-pill,.sy-course-node) { color:var(--muted) }
+.sy-course-node { position:relative; width:10px; height:10px }
+.sy-schedule .lesson-right { display:flex; align-items:center; gap:5px; position:relative; opacity:1; width:auto; color:var(--muted) }
+.sy-chevron { font-size:20px }
+.sy-indicator { width:26px; height:26px; display:grid; place-items:center; border:1px solid currentColor; border-radius:50%; font-size:13px }
+[aria-current=true] .sy-indicator { color:var(--key); border:none; font-size:16px }
+.sy-indicator:has(+ .hours-ring-trigger:is(.is-low,.is-final,.is-pending)) { display:none }
+.app-shell .map-stage { background:var(--map-canvas); box-shadow:none }
+.map-stage .fp-room-fill { fill:var(--map-room); stroke:var(--rule) }
+.map-stage .fp-core { fill:var(--map-service); stroke:var(--rule) }
+.map-stage .fp-room-avail-busy { fill:var(--map-busy) }
+.map-stage .fp-room-live { fill:var(--key) }
+.map-stage .fp-room-label.is-live { fill:var(--on) }
+.map-stage .fp-route-room-outline[data-state=next] { fill:var(--tint); stroke:var(--key); stroke-width:3px }
+.map-stage .fp-route-room-outline[data-state=today] { stroke:var(--muted) }
+.map-stage .fp-route-halo { stroke:var(--paper) }
+.map-stage :is(.fp-route-line,.fp-route-chevron) { stroke:var(--map-route) }
+.map-stage .map-legend-swatch.is-next { background:var(--tint); border:1px solid var(--key) }
+.map-stage .map-legend-swatch.is-busy { background:var(--map-busy) }
+.map-stage .map-legend-swatch.is-live { background:var(--key) }
+@media(max-width:1023px) {
+  .app-shell { --nav-height:calc(67px + var(--safe-bottom)) }
+}
+@media(min-width:1024px) {
+  .app-shell { grid-template-columns:68px clamp(324px,28vw,380px) minmax(0,1fr) }
+  .app-shell .sy-schedule { box-shadow:1px 0 var(--rule) }
+  .sy-rail-mark { width:38px; height:38px; flex:none; margin:3px 0 20px }
+  .app-shell .rail-util-group .rail-btn { height:44px }
+  .app-shell .rail-util-group .rail-refresh-btn { border-bottom:1px solid var(--rule); border-radius:0 }
+  .app-shell .workspace-stage { padding:12px; gap:0; background:var(--paper) }
+  .sy-map-header { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 4px 10px }
+  .sy-map-header h2 { font-size:15px; margin:0; white-space:nowrap }
+  .sy-map-header small { color:var(--key); margin-left:14px; font-weight:400 }
+  .sy-map-header .route-pill { position:static; transform:none; background:none; box-shadow:none; border:0; color:var(--data); padding:0; font-size:13px; width:fit-content; max-width:100%; min-height:0 }
+  .sy-map-header .route-pill-dot { display:none }
+  .sy-leg b,.sy-leg svg { color:var(--key) }
+  .sy-leg strong { padding-right:10px; border-right:1px solid var(--rule); color:var(--ink) }
+
+  .workspace-stage .map-viewport { inset:10px 15px 69px; padding:0 }
+  .workspace-stage .map-stage { border:1px solid var(--rule); border-radius:19px }
+  .workspace-stage .map-island-wrap { bottom:12px; right:20px }
+  .workspace-stage .map-legend { bottom:22px; left:20px }
+  .workspace-stage .occupancy-card { --morning:var(--key); --midday:var(--alt); --afternoon:var(--accent); --evening:var(--muted); height:clamp(135px,17vh,150px); padding:clamp(8px,1.4vh,12px) 20px; margin-top:12px; box-shadow:none; border-radius:19px }
+  .occupancy-head h2 { font-size:16px }
+  .occupancy-head { margin-bottom:clamp(13px,2.6vh,22px) }
+  .occupancy-bands,.occupancy-stats,.occupancy-axis { font-size:12px }
+  .occupancy-graph { height:clamp(42px,6vh,54px) }
+  .occupancy-needle,.occupancy-needle span { background:var(--ink); color:var(--paper) }
+  .occupancy-needle span { font-size:12px; padding:3px 7px; transform:translate(-50%,-100%) }
+  .occupancy-now[aria-pressed=true] { background:none; color:var(--key); border:0 }
+}
+@container sy-panel (max-width:365px) {
+  .sy-schedule .panel-stage { padding-inline:10px }
+  .sy-schedule .week-strip-wrap { margin-inline:12px }
+  .sy-name,.sy-name strong { font-size:17px }
+  .sy-focus-body { gap:8px }
+  .sy-schedule .lesson-row { grid-template-columns:46px 10px minmax(0,1fr) auto; gap:5px; padding-inline:6px }
+  .sy-schedule .lesson-main { padding:0 }
+  .sy-schedule .lesson-title { font-size:14px }
+  .sy-schedule .lesson-start { font-size:14px }
+  .sy-schedule .route-chain-card { padding-inline:10px }
+}
+@media(max-height:650px) {
+  .sy-schedule { overflow-y:auto }
+  .sy-schedule .panel-stage { flex:none; overflow:visible }
+  .sy-schedule .month-popover { max-height:50vh; overflow-y:auto }
+}
+.sy-schedule .lesson-alias { display:inline }
+.sy-schedule .is-past :is(.te-place,.lesson-course-pill,.te-online-room) { background:none }
+.sy-schedule .lesson-row.is-past .lesson-right { filter:none }
+.sy-schedule .lesson-row .te-place { width:auto; height:auto; box-shadow:none; min-width:0 }
+.sy-schedule .lesson-row .te-place::before { content:none }
+.sy-schedule .lesson-row .lesson-sub-line { align-items:center; margin-top:0 }
+.sy-schedule .lesson-row .lesson-start { font-weight:600 }
+.sy-section .topbar-student-btn { box-shadow:none }
+.sy-schedule .lesson-right .hours-ring-trigger { position:relative; width:28px; height:28px; padding:0 }
+.sy-schedule .lesson-right .sy-indicator + .hours-ring-trigger.is-normal:focus-visible { opacity:1; background:var(--surface) }
+.sy-hours { position:absolute; font:600 10px/1 system-ui; color:var(--ink); pointer-events:none }
+.lesson-right .hr-track { stroke:var(--rule) }
+.lesson-right .hours-ring-svg.is-normal .hr-arc { stroke:var(--key) }
+.is-online .lesson-right .hours-ring-svg.is-normal .hr-arc { stroke:var(--alt) }
+[aria-current=true] .sy-indicator::before {
+  content:""; width:22px; height:20px;
+  background:repeating-linear-gradient(to right,currentColor 0 2px,transparent 2px 5px);
+  clip-path:polygon(0 33%,20% 33%,20% 15%,42% 15%,42% 0,58% 0,58% 22%,80% 22%,80% 35%,100% 35%,100% 65%,80% 65%,80% 78%,58% 78%,58% 100%,42% 100%,42% 85%,20% 85%,20% 67%,0 67%);
+}
+.map-stage .fp-room-label.is-on-dark { fill:var(--data) }
+.map-stage .fp-room-label[data-next=true]:not(.is-live) { fill:var(--key); font-weight:700 }
+.map-stage .fp-route-origin,.map-stage .fp-route-dest { stroke:var(--key); fill:var(--paper); r:7px }
+.map-stage .fp-route-chevron { fill:none }
+.map-stage .fp-room-avail-busy { stroke:var(--rule) }
+.map-stage .map-legend-swatch.is-large { background:var(--map-room); border:1px solid var(--rule) }
+.map-stage .fp-home-desk { fill:var(--alt) }
+.map-stage .fp-desk { fill:var(--map-room); stroke:var(--muted) }
+@media(min-width:1024px) {
+  .app-shell .app-rail { width:100% }
+  .app-shell .rail-active-pill { margin-left:-29px }
+  .app-shell .rail-nav-group .rail-btn,.app-shell .rail-active-pill { width:58px; height:66px; box-shadow:none; border:0 }
+  .workspace-stage .map-viewport { inset:8px 16px 66px }
+  .workspace-stage .map-legend { background:transparent; border:0; box-shadow:none; padding:0; gap:22px }
+  .workspace-stage .map-legend-item { font-size:13px; color:var(--data) }
+  .workspace-stage .map-island { box-shadow:none; border:1px solid var(--rule); border-radius:12px }
+  .workspace-stage .map-island-btn { color:var(--data); font-size:13px }
+  .workspace-stage .map-zoom-btn { font-size:19px }
+
+  .workspace-stage .occupancy-head { min-height:32px }
+  .workspace-stage .occupancy-bands { gap:20px }
+  .workspace-stage .occupancy-bands span::before { border-radius:50% }
+}
+@container sy-panel (max-width:365px) {
+}
+@media(max-height:640px) and (min-width:1024px) {
+  .app-shell .rail-nav-group .rail-btn,.app-shell .rail-active-pill { height:44px }
+  .sy-rail-mark { margin:0 }
+  .app-shell .rail-util-group .rail-btn { height:34px }
+  .app-shell .app-rail { overflow-y:auto; padding-block:6px }
+  .workspace-stage .map-viewport { inset:2px 5px 56px }
+  .workspace-stage .map-island-wrap { bottom:4px }
+  .workspace-stage .map-legend { bottom:15px }
+
+  .workspace-stage .occupancy-card { margin-top:8px }
+}
+
+@media(min-width:1150px) and (min-height:710px) {
+  .map-stage[data-show-aliases=true][data-orientation=landscape] .fp-room-alias[data-scheduled=true] { display:inline }
+}
+.sy-schedule .day-stream .desktop-hero-card.is-empty .hero-empty-sub { display:block; color:var(--data); font-size:13px; margin:0 }
+.sy-schedule .day-stream .desktop-hero-card.is-empty .hero-empty-title { font-size:17px; color:var(--ink) }
+.sy-schedule .day-stream .desktop-hero-card.is-empty { padding:16px; min-height:100px }
+.sy-schedule .lesson-item + .lesson-item::before { left:79px; right:14px }
+.sy-schedule .lesson-item:has([aria-current=true])::before,
+.sy-schedule .lesson-item:has([aria-current=true]) + .lesson-item::before { content:none }
+.sy-schedule .lesson-list .lesson-item { border:0 }
+.sy-schedule .lesson-row .lesson-top-line { align-items:center }
+.sy-schedule .sy-focus-note { font-weight:400 }
+.sy-focus .sy-location b { font-weight:650 }
+.sy-location svg { flex:none }
+.sy-header .sy-date { letter-spacing:-.025em }
+.sy-schedule .lesson-row[aria-selected=true]:not([aria-current]) { box-shadow:inset 0 0 0 1px var(--key) }
+
+.map-stage .fp-landmark-front { fill:var(--map-room) }
+.map-stage .fp-shell { stroke:var(--rule) }
+.map-stage .fp-window { stroke:var(--rule) }
+.map-stage .fp-room-fill.is-small { fill:var(--map-room-small) }
+.map-stage .fp-room-label.is-on-dark { font-weight:500 }
+.sy-schedule .week-strip .day-load-dot { width:3px; height:3px }
+.sy-schedule .week-strip .day-wd { font-weight:400 }
+.sy-schedule .week-strip .day-cell[aria-pressed=false] .day-num { font-weight:400 }
+.sy-schedule .route-chain-pill .sy-route-label { line-height:1 }

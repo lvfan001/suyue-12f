@@ -1,4 +1,4 @@
-/* suyue-shell-v4.1.2 */
+/* suyue-shell-v5.0.0 */
 const weekdays = "一二三四五六日";
 const modes = { offline: "线下", online: "线上" };
 const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
@@ -385,11 +385,14 @@ export function renderTimeline(root, {
       "aria-label": "学生课时进度与学情",
     });
 
+    const trigger = document.activeElement;
+    const currentY = () => new DOMMatrixReadOnly(getComputedStyle(drawer).transform).m42;
     const closeDrawer = () => {
       if (cancelDrawerSpring) { cancelDrawerSpring(); cancelDrawerSpring = null; }
       const h = drawer.offsetHeight || 420;
       backdrop.classList.remove("is-open");
-      cancelDrawerSpring = animateDrawerSpring(drawer, 0, h + 24, () => {
+      cancelDrawerSpring = animateDrawerSpring(drawer, currentY(), h + 24, () => {
+        if (!root.hidden) trigger?.focus({preventScroll:true});
         mobileDrawerHost.hidden = true;
         mobileDrawerHost.replaceChildren();
       });
@@ -418,10 +421,14 @@ export function renderTimeline(root, {
     handleBar.addEventListener("pointerdown", (ev) => {
       if (cancelDrawerSpring) { cancelDrawerSpring(); cancelDrawerSpring = null; }
       dragging = true;
-      dragStartY = ev.clientY;
+      dragStartY = ev.clientY - currentY();
+      backdrop.classList.add("is-open");
       dragDelta = 0;
-      handleBar.setPointerCapture?.(ev.pointerId);
+      (ev.target.closest("button") || handleBar).setPointerCapture?.(ev.pointerId);
     });
+    handleBar.addEventListener("click", ev => {
+      if (ev.detail && dragDelta > 6) ev.stopImmediatePropagation();
+    }, true);
     handleBar.addEventListener("pointermove", (ev) => {
       if (!dragging) return;
       dragDelta = Math.max(0, ev.clientY - dragStartY);
@@ -440,10 +447,15 @@ export function renderTimeline(root, {
     renderDayInspector(drawerBody, lesson, { isMobileDrawer: true, onClose: closeDrawer });
 
     backdrop.addEventListener("click", closeDrawer);
+    drawer.addEventListener("keydown", ev => {
+      if (ev.key === "Escape") { ev.preventDefault(); closeDrawer(); }
+    });
     drawer.append(handleBar, drawerBody);
     mobileDrawerHost.append(backdrop, drawer);
+    drawer.querySelector(".day-drawer-close").focus({preventScroll:true});
 
     requestAnimationFrame(() => {
+      if (!drawer.isConnected || dragging || cancelDrawerSpring) return;
       backdrop.classList.add("is-open");
       const h = drawer.offsetHeight || 420;
       cancelDrawerSpring = animateDrawerSpring(drawer, h + 24, 0);

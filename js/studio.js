@@ -1,12 +1,14 @@
-/* suyue-shell-v4.1.2 */
-const SCENERY = '<div class="art" aria-hidden="true"><i class="tc"></i><i class="tl"></i><i class="tr"></i><i class="sl"></i><i class="sr"></i><i class="tu"></i><svg class="dust" viewBox="0 0 600 240" preserveAspectRatio="none"><g fill="#cdfae9"><circle cx="0" cy="0" r="0.0" opacity="0.13"/><circle cx="484.21" cy="124.213" r="1.2" opacity="0.32"/><circle cx="371.42" cy="38.426" r="1.0" opacity="0.51"/><circle cx="258.63" cy="162.639" r="0.8" opacity="0.27"/><circle cx="145.84" cy="76.852" r="0.6" opacity="0.46"/><circle cx="33.05" cy="201.065" r="0.4" opacity="0.22"/><circle cx="404.47" cy="29.491" r="1.3" opacity="0.17"/><circle cx="291.68" cy="153.704" r="1.1" opacity="0.36"/><circle cx="178.89" cy="67.917" r="0.9" opacity="0.55"/><circle cx="66.10" cy="192.13" r="0.7" opacity="0.31"/><circle cx="550.31" cy="106.343" r="0.5" opacity="0.50"/><circle cx="437.52" cy="20.556" r="0.3" opacity="0.26"/><circle cx="211.94" cy="58.982" r="1.3" opacity="0.21"/><circle cx="99.15" cy="183.195" r="1.1" opacity="0.40"/><circle cx="583.36" cy="97.408" r="0.8" opacity="0.16"/><circle cx="470.57" cy="11.621" r="0.6" opacity="0.35"/><circle cx="357.78" cy="135.834" r="0.4" opacity="0.54"/><circle cx="19.41" cy="88.473" r="1.2" opacity="0.25"/><circle cx="503.62" cy="2.686" r="1.0" opacity="0.44"/><circle cx="390.83" cy="126.899" r="0.8" opacity="0.20"/><circle cx="278.04" cy="41.112" r="0.6" opacity="0.39"/><circle cx="536.67" cy="203.751" r="1.3" opacity="0.53"/><circle cx="423.88" cy="117.964" r="1.1" opacity="0.29"/><circle cx="311.09" cy="32.177" r="0.9" opacity="0.48"/><circle cx="198.30" cy="156.39" r="0.7" opacity="0.24"/><circle cx="85.51" cy="70.603" r="0.5" opacity="0.43"/><circle cx="344.14" cy="23.242" r="1.3" opacity="0.14"/><circle cx="231.35" cy="147.455" r="1.1" opacity="0.33"/><circle cx="118.56" cy="61.668" r="0.8" opacity="0.52"/><circle cx="489.98" cy="100.094" r="0.4" opacity="0.47"/><circle cx="151.61" cy="52.733" r="1.2" opacity="0.18"/><circle cx="38.82" cy="176.946" r="1.0" opacity="0.37"/><circle cx="523.03" cy="91.159" r="0.8" opacity="0.13"/><circle cx="71.87" cy="168.011" r="1.3" opacity="0.46"/><circle cx="556.08" cy="82.224" r="1.1" opacity="0.22"/><circle cx="443.29" cy="206.437" r="0.9" opacity="0.41"/><circle cx="330.50" cy="120.65" r="0.7" opacity="0.17"/><circle cx="217.71" cy="34.863" r="0.5" opacity="0.36"/><circle cx="476.34" cy="197.502" r="1.3" opacity="0.50"/></g></svg></div><div class="subject-stage" aria-hidden="true"><i class="plate plate-l"></i><i class="plate plate-r"></i></div><div class="subject-footer" aria-hidden="true"></div>';
+/* suyue-shell-v5.0.0 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.0.0";
+
+const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
 
 export const THEMES = [
-  { id: "green", label: "绿矾", sub: "晶簇深炭", themeColor: "#081a17", dark: true },
-  { id: "chem-light", label: "化学 · 明", sub: "滴定瓷白", themeColor: "#f3f7f8", dark: false },
-  { id: "chem-dark", label: "化学 · 暗", sub: "暗室光谱", themeColor: "#0b0f16", dark: true },
-  { id: "econ-light", label: "经济 · 明", sub: "典籍暖纸", themeColor: "#f6efe5", dark: false },
-  { id: "econ-dark", label: "经济 · 暗", sub: "午夜金线", themeColor: "#0c111b", dark: true },
+  { id: "green", label: "绿矾", sub: "晶簇深炭", themeColor: "#091110", dark: true },
+  { id: "chem-light", label: "化学 · 明", sub: "瓷白滴定", themeColor: "#f2f7f8", dark: false },
+  { id: "chem-dark", label: "化学 · 暗", sub: "暗室光谱", themeColor: "#0a0e15", dark: true },
+  { id: "econ-light", label: "经济 · 明", sub: "典籍暖纸", themeColor: "#f6efe4", dark: false },
+  { id: "econ-dark", label: "经济 · 暗", sub: "午夜金线", themeColor: "#0b1019", dark: true },
 ];
 
 const THEME_MAP = new Map(THEMES.map(t => [t.id, t]));
@@ -22,7 +24,12 @@ export function setTheme(value) {
   const choice = normalizeTheme(value);
   const meta = THEME_MAP.get(choice) || THEMES[0];
   if (typeof document !== "undefined") {
+    const changed = document.documentElement.dataset.theme !== choice;
     document.documentElement.dataset.theme = choice;
+    if (changed) {
+      document.querySelectorAll(".trend-plot").forEach(drawTrend);
+      document.querySelectorAll("[data-sy-live]").forEach(node => updateDial(node, node.kind, node.progress, true));
+    }
     const tag = document.querySelector("meta[name=theme-color]");
     if (tag) tag.content = meta.themeColor;
     for (const button of document.querySelectorAll("[data-choice]")) {
@@ -64,14 +71,15 @@ const arrow = () => vector("arrow", "m9 6 6 6-6 6");
 function trend(rows) {
   const points = rows.map(r => r.acc).filter(Number.isFinite).slice(0, 12).reverse();
   if (points.length < 2) return document.createElement("span");
-  const min = Math.min(...points), range = Math.max(15, Math.max(...points) - min);
-  const y = p => 25 - (p - min) / range * 20;
-  const path = points.map((p, i) => (i ? "L" : "M") + (3 + 83 * i / (points.length - 1)) + " " + y(p)).join(" ");
-  const svg = vector("spark" + (rows[0]?.mockUid ? " gold" : ""), path, "0 0 91 30");
-  const dot = document.createElementNS(svg.namespaceURI, "circle");
-  for (const [k, v] of Object.entries({ cx: 86, cy: y(points.at(-1)), r: 2, fill: "currentColor" })) dot.setAttribute(k, v);
-  svg.append(dot);
-  return svg;
+  const chart = document.createElement("span");
+  chart.className = "trend-plot";
+  chart.dataset.series = JSON.stringify(points);
+  drawTrend(chart);
+  return chart;
+}
+
+function drawTrend(chart) {
+  chart.innerHTML = sparkline(document.documentElement.dataset.theme, JSON.parse(chart.dataset.series));
 }
 
 function scored(row) {
@@ -134,19 +142,9 @@ export function createStudio({ el, request, download, setup, openPrivateSite, ge
   function settings(root) {
     const current = normalizeTheme(document.documentElement.dataset.theme);
     const choices = THEMES.map(theme => {
-      const sample = el("span", { class: `sample swatch-${theme.id}` }, [
-        theme.id === "green"
-          ? null
-          : el("span", { class: "swatch-plates", "aria-hidden": "true" }, [
-            el("i", { class: "swatch-plate-l" }),
-            el("i", { class: "swatch-plate-r" }),
-          ]),
-        el("span", { class: "sample-ui", "aria-hidden": "true" }, [
-          el("span", { class: "sample-ui-bars" }, [el("i"), el("i")]),
-          el("span", { class: "sample-ui-pill" }),
-        ]),
-      ]);
-      if (theme.id === "green") sample.prepend(landscape().firstChild);
+      const sample = el("span", { class: "sy-swatch", "aria-hidden": "true" });
+      sample.style.backgroundColor = theme.themeColor;
+      sample.style.backgroundImage = `url("${new URL(`../kit/art/${theme.id}/header.${theme.id==="green" ? "webp" : "svg"}`, import.meta.url)}")`;
       return el("button", {
         type: "button",
         "data-choice": theme.id,
@@ -169,12 +167,13 @@ export function createStudio({ el, request, download, setup, openPrivateSite, ge
     const panel = el("section", { class: "studio settings" }, [
       header("设置"),
       el("h2", { text: "外观" }),
-      el("div", { class: "themegrid" }, choices),
+      el("div", { class: "themegrid" }, [...choices, el("section",{class:"settings-actions"}, [
       el("div", { class: "settings-line" }, [
         label("", connLabel),
         btn(mode === "private" ? "设备授权" : "私网与数据源", setup),
       ]),
-      el("div", { class: "settings-line" }, [label("", "苏悦 12F · v4.1.2"), btn("锁定", lock)]),
+      el("div", { class: "settings-line" }, [label("", "苏悦 12F · v5.0.0"), btn("锁定", lock)]),
+      ])]),
     ]);
     root.replaceChildren(landscape(), panel);
   }
@@ -327,9 +326,11 @@ export function createStudio({ el, request, download, setup, openPrivateSite, ge
         list.append(details);
       }
       if (!ordered.length) list.append(el("div", { class: "empty", text: query ? "没有匹配的记录" : "暂无作业" }));
-      seg.replaceChildren(...["学生", "试卷"].map((title, i) => btn(title, () => {
+      if (!seg.childElementCount) seg.append(...["学生", "试卷"].map((title, i) => btn(title, () => {
         memory.byPaper = Boolean(i); render();
-      }, { "aria-pressed": String(paper === Boolean(i)) })));
+      })));
+      Array.from(seg.children).forEach((node, i) => node.setAttribute("aria-pressed", String(paper === Boolean(i))));
+      seg.style.setProperty("--index", Number(paper));
     }
     input.addEventListener("input", () => { memory.query = input.value; render(); });
     root.replaceChildren(landscape("alt"), tabs, el("section", { class: "studio library" }, [

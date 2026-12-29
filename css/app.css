@@ -1,4 +1,4 @@
-/* suyue-shell-v4.1.2 */
+/* suyue-shell-v5.0.0 */
 
 *,
 *::before,
@@ -2936,7 +2936,7 @@ button.detail-name-btn:hover {
 }
 
 .mobile-sheet.is-css-fallback {
-  transition: transform 300ms cubic-bezier(0.23, 0.82, 0.28, 1);
+  transition: transform 280ms cubic-bezier(.32,.72,0,1);
 }
 
 .sheet-header {

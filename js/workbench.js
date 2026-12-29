@@ -1,4 +1,4 @@
-/* suyue-shell-v4.1.2 */
+/* suyue-shell-v5.0.0 */
 // Workbench Tasks cockpit, Obsidian Pine Run capsule, pure-graphic row actions,
 // Augustas-style editorial slide-over review drawers (Feedback & Mock Report),
 // local 127.0.0.1 bridge client, and multi-teacher onboarding importer.
@@ -7,7 +7,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=4.1.2";
+} from "./analytics.js?v=5.0.0";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = "suyue-12f-teacher-bot-v1";
@@ -333,6 +333,7 @@ export function createPureActionButton(el, {
 
   const setVisualState = (state, overrideTip = "") => {
     btn.dataset.state = state;
+    btn.setAttribute("aria-label", overrideTip || meta.label);
     if (overrideTip) btn.dataset.tip = overrideTip;
     else btn.dataset.tip = tip;
     if (state === "loading") iconSlot.replaceChildren(createPureActionIconSvg("spinner"));
@@ -361,19 +362,19 @@ export function createPureActionButton(el, {
       try {
         const res = await onTrigger({ kind, button: btn });
         if (kind === "qp" || kind === "ms") {
-          if (res && res.ok === false) {
-            setVisualState("error", res.message || "下载失败，点击重试");
-            resetTimer = setTimeout(() => { setVisualState("idle"); busy = false; }, 1900);
+          if (!res?.ok) {
+            setVisualState("error", res?.message || "下载失败，点击重试");
+            resetTimer = setTimeout(() => { setVisualState("idle"); busy = false; }, 1100);
             return;
           }
-          setVisualState("done", kind === "ms" ? "已下载 MS" : "已下载 QP");
+          setVisualState("done", kind === "ms" ? "已发起 MS 导出" : "已发起 QP 导出");
           resetTimer = setTimeout(() => { setVisualState("idle"); busy = false; }, 1200);
           return;
         }
         busy = false;
       } catch (err) {
         setVisualState("error", err?.message || "加载失败，点击重试");
-        resetTimer = setTimeout(() => { setVisualState("idle"); busy = false; }, 1800);
+        resetTimer = setTimeout(() => { setVisualState("idle"); busy = false; }, 1100);
       }
     },
   }, [iconSlot]);
@@ -1738,30 +1739,52 @@ export function renderWorkbenchView(root, {
       ? `在 Orca「${orcaBotLabel}」执行日常全量 Run`
       : `点击复制完整 Run 指令（连接本机桥接后可直发 Orca）`;
 
-  // In-place morphing 「指令」 copy button (Damini / Jakub craft)
-  let copyTimer = null;
-  const cmdLabel = el("span", { class: "wb-cmd-lbl", text: "指令" });
+  const command = () => buildOrcaRunPrompt({
+    preset:"daily_all", wb, selectedKeys:ui.selectedKeys, teacherNote:ui.teacherNote, nowYmd,
+  });
+  const preview = el("textarea", {class:"wb-command", readonly:true, rows:3, "aria-label":"完整 Run 指令"});
+  preview.value = command();
+  const pane = (child, open) => el("div", {class:"wb-disclosure", "data-open":String(Boolean(open)), inert:!open},
+    [el("div", {class:"wb-clip"}, [child])]);
+  const commandPane = pane(preview, ui.commandOpen);
+  const toggle = (button, panel, key, input) => {
+    const open = ui[key] = !ui[key];
+    button.setAttribute("aria-expanded", String(open));
+    button.classList.toggle("is-active", open);
+    panel.dataset.open = String(open);
+    panel.inert = !open;
+    (open ? input : button).focus({preventScroll:true});
+  };
+  const cmdLabel = el("span", {class:"wb-cmd-lbl", text:"指令", role:"status"});
   const cmdBtn = el("button", {
-    type: "button",
-    class: "wb-tool-btn wb-cmd-btn",
-    "data-copied": "false",
-    title: "复制完整 Run 指令",
-    onClick: async () => {
-      const result = await onRunOrca({ preset: "daily_all", teacherNote: ui.teacherNote || "", copyOnly: true });
-      if (!result?.ok) return;
-      if (copyTimer) clearTimeout(copyTimer);
-      cmdBtn.dataset.copied = "true";
-      cmdLabel.textContent = "已复制 ✓";
-      copyTimer = setTimeout(() => {
-        cmdBtn.dataset.copied = "false";
-        cmdLabel.textContent = "指令";
-      }, 1400);
-    },
+    type:"button", class:"wb-tool-btn wb-cmd-btn", "aria-expanded":String(Boolean(ui.commandOpen)),
+    title:"展开并复制完整 Run 指令，再次点击收起",
+    onClick:async () => {
+      toggle(cmdBtn,commandPane,"commandOpen",preview);
+      if (!ui.commandOpen) return;
+      await copyCommand();
+    }
   }, [cmdLabel]);
+  let copyTimer, copyRevision = 0;
+  async function copyCommand() {
+    const revision = ++copyRevision;
+    clearTimeout(copyTimer);
+    const result = await onRunOrca({preset:"daily_all",teacherNote:ui.teacherNote || "",copyOnly:true});
+    if (revision !== copyRevision) return;
+    cmdLabel.textContent = result?.ok ? "已复制" : "失败";
+    cmdBtn.dataset.copied = String(Boolean(result?.ok));
+    if (!result?.ok && ui.commandOpen) preview.select();
+    copyTimer = setTimeout(() => {
+      cmdLabel.textContent = "指令";
+      cmdBtn.dataset.copied = "false";
+    }, 1100);
+  }
+  const retry = el("button", {type:"button",class:"wb-tool-btn",text:"复制",onClick:copyCommand});
+  commandPane.firstChild.append(retry);
 
   // Obsidian Pine Run capsule — always active in rich mineral finish; copies command in-place when bridge is offline
   let runCopyTimer = null;
-  const runTextEl = el("span", { class: "wb-run-text", text: isWorking ? "Run · 运行中" : "Run" });
+  const runTextEl = el("span", { class: "wb-run-text", role:"status", text: isWorking ? "Run · 运行中" : "Run" });
   const runBtn = el("button", {
     type: "button",
     class: "wb-run-btn" + (isWorking ? " is-working" : "") + (bridgeConnected ? " is-live" : ""),
@@ -1771,14 +1794,14 @@ export function renderWorkbenchView(root, {
     "aria-label": isWorking ? "Run 运行中" : "Run",
     onClick: async () => {
       const res = await onRunOrca({ preset: "daily_all", teacherNote: ui.teacherNote || "", copyOnly: false });
-      if (res?.mode === "copied") {
+      if (["copied","copy_failed"].includes(res?.mode)) {
         if (runCopyTimer) clearTimeout(runCopyTimer);
-        runBtn.dataset.copied = "true";
-        runTextEl.textContent = "已复制指令 ✓";
+        runBtn.dataset.copied = String(res.ok);
+        runTextEl.textContent = res.ok ? "已复制" : "失败";
         runCopyTimer = setTimeout(() => {
           runBtn.dataset.copied = "false";
           runTextEl.textContent = isWorking ? "Run · 运行中" : "Run";
-        }, 1800);
+        }, 1100);
       }
     },
   }, [
@@ -1795,7 +1818,7 @@ export function renderWorkbenchView(root, {
         class: "wb-tool-btn" + (noteOpen ? " is-active" : "") + (hasNote ? " has-dot" : ""),
         title: "补充备注",
         "aria-expanded": String(noteOpen),
-        onClick: () => onUpdateState({ noteOpen: !ui.noteOpen }),
+        onClick: e => toggle(e.currentTarget,notePane,"noteOpen",noteInput),
         text: "备注",
       }),
       cmdBtn,
@@ -1817,25 +1840,26 @@ export function renderWorkbenchView(root, {
     ]),
   ]);
 
-  const noteBar = noteOpen ? el("div", { class: "wb-note-bar" }, [
-    el("input", {
-      type: "text",
-      class: "wb-note-input", maxlength:300,
-      placeholder: "补充备注（如模考范围、课堂叮嘱）…",
-      "aria-label": "补充备注",
-      value: ui.teacherNote || "",
-      onInput: e => { ui.teacherNote = e.target.value; },
-    }),
-    hasNote ? el("button", {
-      type: "button",
-      class: "wb-note-clear",
-      "aria-label": "清除备注",
-      onClick: () => onUpdateState({ teacherNote: "", noteOpen: false }),
-    }, [icon("close", 13)]) : null,
-  ]) : null;
-
+  const noteInput = el("input", {
+    type:"text", class:"wb-note-input", maxlength:300,
+    placeholder:"补充备注（如模考范围、课堂叮嘱）…", "aria-label":"补充备注",
+    value:ui.teacherNote || "",
+    onInput:() => {
+      ui.teacherNote = noteInput.value;
+      preview.value = command();
+      actionBar.querySelector('[title="补充备注"]').classList.toggle("has-dot", Boolean(ui.teacherNote.trim()));
+    },
+  });
+  const noteBar = el("div", {class:"wb-note-bar"}, [noteInput,
+    el("button", {type:"button",class:"wb-note-clear","aria-label":"清除备注",onClick:() => {
+      noteInput.value = "";
+      noteInput.dispatchEvent(new Event("input"));
+      noteInput.focus();
+    }}, [icon("close",13)]),
+  ]);
+  const notePane = pane(noteBar, noteOpen);
   const scroll = el("div", { class: "wb-scroll" });
-  root.append(...[topSlot, actionBar, noteBar, scroll].filter(Boolean));
+  root.append(...[topSlot, actionBar, notePane, commandPane, scroll].filter(Boolean));
 
   // Optional demo tag or latest run receipt (peach agent strip removed; running state lives in Run capsule)
   if (wb?.isDemo || ui.lastRunReceipt) {
@@ -2252,12 +2276,20 @@ export function openTeacherSetupDialog({
 
   let privateBadgeEl = null;
   let privateDotEl = null;
+  let messageTimer;
+  function flash(message) {
+    clearTimeout(messageTimer);
+    statusMsg.textContent = message;
+    messageTimer = setTimeout(() => {
+      if (statusMsg.textContent === message) statusMsg.textContent = "";
+    }, 1100);
+  }
   const savePrivate = () => {
     if (!onSavePrivateUrl) return "";
     const res = onSavePrivateUrl(privateUrlInput.value.trim());
     if (res?.ok) {
       privateUrlInput.value = res.url || "";
-      statusMsg.textContent = res.url ? "已保存个人私网地址" : "已清除个人私网地址";
+      flash(res.url ? "已保存个人私网地址" : "已清除个人私网地址");
       if (privateBadgeEl) {
         privateBadgeEl.textContent = res.url ? "已配置" : "未配置";
         privateBadgeEl.className = `ana-badge ${res.url ? "is-good" : "is-mid"}`;
@@ -2267,7 +2299,7 @@ export function openTeacherSetupDialog({
       }
       return res.url || "";
     }
-    statusMsg.textContent = "请输入有效的 https:// 私网地址";
+    flash(res?.message || "请输入有效的 https:// 私网地址");
     return null;
   };
 
@@ -2485,7 +2517,7 @@ export function openTeacherSetupDialog({
             onClick: async () => {
               try {
                 await navigator.clipboard.writeText(cmdText);
-                statusMsg.textContent = "已复制启动命令";
+                flash("已复制启动命令");
               } catch { statusMsg.textContent = cmdText; }
             },
             text: "复制命令",
@@ -2494,7 +2526,7 @@ export function openTeacherSetupDialog({
             type: "button", class: "wb-ghost-btn",
             onClick: () => {
               downloadTeacherBridgeScript(botInput.value.trim());
-              statusMsg.textContent = "已下载 suyue_teacher_bridge.py";
+              flash("已发起脚本下载");
             },
             text: "下载脚本 (.py)",
           }),

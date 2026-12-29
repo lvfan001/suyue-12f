@@ -1,6 +1,7 @@
-/* suyue-shell-v4.1.2 */
-import { createStudio, landscape } from "./studio.js?v=4.1.2";
-import { receipts, mode as siteMode } from "./receipts.js?v=4.1.2";
+/* suyue-shell-v5.0.0 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.0.0";
+import { createStudio, landscape } from "./studio.js?v=5.0.0";
+import { receipts, mode as siteMode } from "./receipts.js?v=5.0.0";
 import {
   viewBox,
   shell,
@@ -10,7 +11,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=4.1.2";
+} from "./floorplan-data.js?v=5.0.0";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -22,7 +23,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=4.1.2";
+} from "./crypto.js?v=5.0.0";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -36,7 +37,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=4.1.2";
+} from "./proxy-client.js?v=5.0.0";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -49,16 +50,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=4.1.2";
-import { createPreferences } from "./preferences.js?v=4.1.2";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=4.1.2";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=4.1.2";
+} from "./routing.js?v=5.0.0";
+import { createPreferences } from "./preferences.js?v=5.0.0";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.0.0";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.0.0";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=4.1.2";
+} from "./analytics.js?v=5.0.0";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -74,7 +75,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=4.1.2";
+} from "./workbench.js?v=5.0.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DATA_URL = "./data/schedule.enc.json";
@@ -252,13 +253,20 @@ function getPrivateSiteUrl() {
 }
 function savePrivateSiteUrl(raw) {
   const txt = String(raw || "").trim();
+  const failure = {ok:false, message:"浏览器未保存，请允许本地存储后重试"};
   if (!txt) {
-    try { localStorage.removeItem(PRIVATE_SITE_URL_KEY); } catch {}
+    try {
+      localStorage.removeItem(PRIVATE_SITE_URL_KEY);
+      if (localStorage.getItem(PRIVATE_SITE_URL_KEY) !== null) return failure;
+    } catch { return failure; }
     return { ok: true, url: "" };
   }
   const normalized = normalizePrivateSiteUrl(txt);
   if (!normalized) return { ok: false, url: "" };
-  try { localStorage.setItem(PRIVATE_SITE_URL_KEY, normalized); } catch {}
+  try {
+    localStorage.setItem(PRIVATE_SITE_URL_KEY, normalized);
+    if (localStorage.getItem(PRIVATE_SITE_URL_KEY) !== normalized) return failure;
+  } catch { return failure; }
   return { ok: true, url: normalized };
 }
 function openPrivateSite(hash = "") {
@@ -272,7 +280,12 @@ function openPrivateSite(hash = "") {
   return true;
 }
 
-const runs = receipts({el:htmlEl,onComplete:applyReceipt,token:()=>state.authMode==="owner_offline" && state.unlocked && state.schedule?.localBridge?.token});
+const runs = receipts({
+  el:htmlEl,
+  onComplete:applyReceipt,
+  token:()=>state.authMode==="owner_offline" && state.unlocked && state.schedule?.localBridge?.token,
+  refreshSession:()=>siteMode==="private" ? refreshCiphertextInBackground() : Promise.resolve("skipped"),
+});
 async function requestPaper(route, body) {
   if (siteMode) return runs.request(route, body);
   if ((route === "paper" || route === "class-paper") && desktopLayout.matches && state.authMode === "owner_offline" && state.unlocked && state.bridgeConfig?.token) {
@@ -523,7 +536,11 @@ function createIconSvg(name, size = 18) {
     "stroke-linejoin": "round",
     "aria-hidden": "true",
   });
-  if (name === "homework") {
+  if (name === "video" || name === "route") {
+    svg.appendChild(svgEl("path", { d: name === "video"
+      ? "M2 6h13v12H2zM15 10l7-4v12l-7-4z"
+      : "M8 5h10a3 3 0 0 1 0 6H6a4 4 0 0 0 0 8h9M8 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0" }));
+  } else if (name === "homework") {
     svg.appendChild(svgEl("path",{d:"M12 6Q8 3 2 5v15q6-2 10 1q4-3 10-1V5q-6-2-10 1v15M6 10h2.5m-2.5 4h2.5m7-4H18"}));
   } else if (name === "settings") {
     svg.appendChild(svgEl("circle",{cx:12,cy:12,r:3.3}));
@@ -558,10 +575,8 @@ function createIconSvg(name, size = 18) {
     svg.appendChild(svgEl("circle", { cx: 12, cy: 12, r: 8.5 }));
     svg.appendChild(svgEl("polygon", { points: "10,10 15.8,8.2 14,14 8.2,15.8", fill: "currentColor", stroke: "none" }));
   } else if (name === "schedule") {
-    svg.appendChild(svgEl("rect", { x: 4, y: 4, width: 16, height: 16, rx: 3 }));
-    svg.appendChild(svgEl("line", { x1: 8, y1: 9, x2: 16, y2: 9 }));
-    svg.appendChild(svgEl("line", { x1: 8, y1: 13, x2: 13, y2: 13 }));
-    svg.appendChild(svgEl("line", { x1: 8, y1: 16.5, x2: 11, y2: 16.5 }));
+    svg.appendChild(svgEl("rect", { x: 3, y: 5, width: 18, height: 16, rx: 3 }));
+    svg.appendChild(svgEl("path", { d: "M7.5 3v4m9-4v4M3 10h18M8 14h.1m4 0h.1m4 0h.1M8 17h.1m4 0h.1" }));
   } else if (name === "rooms") {
     svg.appendChild(svgEl("rect", { x: 3.5, y: 5, width: 7.5, height: 14, rx: 1.5 }));
     svg.appendChild(svgEl("rect", { x: 13, y: 9, width: 7.5, height: 10, rx: 1.5 }));
@@ -585,11 +600,10 @@ function createIconSvg(name, size = 18) {
   } else if (name === "refresh") {
     svg.appendChild(svgEl("path", { d: "M20 9a8.5 8.5 0 1 0 .3 5 M20 3.5V9h-5.5" }));
   } else if (name === "timeline") {
-    svg.appendChild(svgEl("rect", { x: 3, y: 5, width: 18, height: 16, rx: 3 }));
-    svg.appendChild(svgEl("path", { d: "M7.5 3v4m9-4v4M3 10h18M9 14v3m6-3v3" }));
+    svg.appendChild(svgEl("path", { d: "M4 3v18M8 5h8v5H8zM11 14h10v5H11z" }));
   } else if (name === "workbench") {
-    svg.appendChild(svgEl("rect", { x: 3.5, y: 4.5, width: 17, height: 15, rx: 3 }));
-    svg.appendChild(svgEl("path", { d: "m8 12 2.4 2.4L16 8.8" }));
+    svg.appendChild(svgEl("rect", { x: 2, y: 6.5, width: 20, height: 14, rx: 2 }));
+    svg.appendChild(svgEl("path", { d: "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M2 12h20M12 11v3" }));
   } else if (name === "analytics") {
     svg.appendChild(svgEl("path", { d: "M4 18.5h16" }));
     svg.appendChild(svgEl("path", { d: "m5.5 14.5 4-4 3.2 2.6 5.3-5.6" }));
@@ -972,6 +986,9 @@ function createHoursRingElement(info, { size = 16, strokeWidth = null } = {}) {
     "aria-label": aria,
     "data-hours-tone": info.tone,
   }, [createHoursRingSvg(info, size, sw)]);
+  if (size === 28 && Number.isFinite(info.rem) && !info.isFinal) {
+    trigger.append(htmlEl("small", {class:"sy-hours", text:formatHoursNum(info.rem)}));
+  }
 
   trigger.addEventListener("pointerenter", (ev) => {
     if (ev.pointerType !== "touch") showHoursPopover(trigger, info);
@@ -1069,19 +1086,6 @@ function findNextTeachingDay(afterYmd) {
   return null;
 }
 
-function formatCountdown(focusInfo, nowMs) {
-  if (focusInfo.kind === "current" && focusInfo.lesson) {
-    const mins = Math.max(1, Math.ceil((focusInfo.lesson.endMs - nowMs) / 60_000));
-    return `剩余 ${formatDurationLabel(mins)} · ${focusInfo.lesson.endTime} 下课`;
-  }
-  if (focusInfo.kind === "upcoming" && focusInfo.lesson) {
-    const mins = Math.max(1, Math.ceil((focusInfo.lesson.startMs - nowMs) / 60_000));
-    if (mins <= 180) return `${formatDurationLabel(mins)}后开课`;
-    return `今日 ${focusInfo.lesson.startTime} 开课`;
-  }
-  return "";
-}
-
 function getLessonProgressRatio(focusInfo, nowMs) {
   if (focusInfo.kind === "current" && focusInfo.lesson) {
     const total = Math.max(60_000, focusInfo.lesson.endMs - focusInfo.lesson.startMs);
@@ -1107,78 +1111,6 @@ function getLessonProgressRatio(focusInfo, nowMs) {
     };
   }
   return null;
-}
-
-function createGaugeArcSvg(ratio) {
-  const r = 64;
-  const cx = 90;
-  const cy = 76;
-  const clamped = Math.max(0.02, Math.min(1, ratio));
-  const arcLen = Math.PI * r;
-  const dashOffset = arcLen * (1 - clamped);
-  const angle = Math.PI * (1 - clamped);
-  const tipX = cx + r * Math.cos(angle);
-  const tipY = cy - r * Math.sin(angle);
-  const d = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
-  const svg = svgEl("svg", {
-    class: "hero-gauge-svg",
-    viewBox: "0 0 180 86",
-    "aria-hidden": "true",
-  });
-  svg.appendChild(svgEl("path", {
-    d,
-    fill: "none",
-    stroke: "#363C42",
-    "stroke-width": 9.5,
-    "stroke-linecap": "round",
-  }));
-  svg.appendChild(svgEl("path", {
-    d,
-    fill: "none",
-    stroke: "#3BA078",
-    "stroke-width": 9.5,
-    "stroke-linecap": "round",
-    "stroke-dasharray": arcLen.toFixed(2),
-    "stroke-dashoffset": dashOffset.toFixed(2),
-    "data-live-gauge-arc": String(r),
-  }));
-  svg.appendChild(svgEl("circle", {
-    cx: tipX.toFixed(1),
-    cy: tipY.toFixed(1),
-    r: 5.2,
-    fill: "#D46E42",
-    stroke: "#1C1F22",
-    "stroke-width": 2,
-    "data-live-gauge-tip": "true",
-  }));
-  return svg;
-}
-
-function createCompactGaugeSvg(ratio) {
-  const r = 13;
-  const cx = 17;
-  const cy = 17;
-  const circ = 2 * Math.PI * r;
-  const clamped = Math.max(0.04, Math.min(1, ratio));
-  const svg = svgEl("svg", {
-    class: "mobile-gauge-svg",
-    width: 34,
-    height: 34,
-    viewBox: "0 0 34 34",
-    "aria-hidden": "true",
-  });
-  svg.appendChild(svgEl("circle", {
-    cx, cy, r, fill: "none", stroke: "#3A4046", "stroke-width": 3.4,
-  }));
-  svg.appendChild(svgEl("circle", {
-    cx, cy, r, fill: "none", stroke: "#3BA078", "stroke-width": 3.4,
-    "stroke-linecap": "round",
-    "stroke-dasharray": circ.toFixed(2),
-    "stroke-dashoffset": (circ * (1 - clamped)).toFixed(2),
-    transform: `rotate(-90 ${cx} ${cy})`,
-    "data-live-compact-ring": "true",
-  }));
-  return svg;
 }
 
 function hasOccupancyData(date = state.selectedDate) {
@@ -1550,7 +1482,7 @@ function formatUpdatedClock() {
 
 function createRefreshButtonInner(iconSize = 18) {
   return htmlEl("span", { class: "refresh-morph", "aria-hidden": "true" }, [
-    htmlEl("span", { class: "refresh-layer is-idle" }, [createIconSvg("compass", iconSize)]),
+    htmlEl("span", { class: "refresh-layer is-idle" }, [createIconSvg("refresh", iconSize)]),
     htmlEl("span", { class: "refresh-layer is-loading" }, [createIconSvg("refresh", Math.max(15, iconSize - 2))]),
     htmlEl("span", { class: "refresh-layer is-success" }, [createIconSvg("check", Math.max(15, iconSize - 1))]),
     htmlEl("span", { class: "refresh-layer is-error" }, [createIconSvg("alert", Math.max(15, iconSize - 1))]),
@@ -1740,7 +1672,7 @@ async function checkPublishedSchedule(gen) {
       state.isOffline = typeof navigator !== "undefined" ? !navigator.onLine : false;
       return "unchanged";
     }
-    if (state.schedule?.generatedAt && freshEnv.updated_at < state.schedule.generatedAt) {
+    if (!siteMode && state.schedule?.generatedAt && freshEnv.updated_at < state.schedule.generatedAt) {
       state.usedCacheFallback = false;
       state.updateAvailable = false;
       state.isOffline = typeof navigator !== "undefined" ? !navigator.onLine : false;
@@ -1813,16 +1745,24 @@ async function checkStayRoute() {
   }
 }
 
-async function handleExportMonth() {
+async function handleExportMonth(event) {
+  const button = event?.currentTarget;
+  const report = (message, failed) => {
+    showToast(message, failed, 1100);
+    if (!button) return;
+    button.dataset.export = failed ? "失败" : "已生成";
+    clearTimeout(button.restore);
+    button.restore = setTimeout(() => { delete button.dataset.export; },1100);
+  };
   if (!state.schedule || !state.selectedDate) return;
   const month = state.selectedDate.slice(0, 7);
   const schedule = state.schedule;
   const current = () => state.unlocked && state.schedule === schedule;
   try {
     await exportMonthPdf(schedule.lessons, month, getMonthGridDates(month), current);
-    if (current()) showToast(`已生成 ${Number(month.slice(5))}月课表 PDF`);
+    if (current()) report(`已生成 ${Number(month.slice(5))}月课表 PDF`,false);
   } catch {
-    if (current()) showToast("未能生成 PDF，请重试", true);
+    if (current()) report("未能生成 PDF，请重试", true);
   }
 }
 
@@ -1919,7 +1859,7 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
 }
 
 function stopTimers() {
-  if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+  if (tickTimer) { clearTimeout(tickTimer); tickTimer = null; }
   if (stayPollTimer) { clearInterval(stayPollTimer); stayPollTimer = null; }
   if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
   if (refreshFeedbackTimer) { clearTimeout(refreshFeedbackTimer); refreshFeedbackTimer = null; }
@@ -1935,7 +1875,8 @@ function startTimers() {
     }
   }, 5 * 60_000);
   // Update schedule clocks and advance live occupancy when its minute changes.
-  tickTimer = setInterval(() => {
+  const tick = () => {
+    tickTimer = setTimeout(tick, 60000 - Date.now() % 60000 + 10);
     if (!state.unlocked || document.visibilityState !== "visible") return;
     const nowMs = Date.now();
     const nowBjt = getBjtParts(nowMs).ymd;
@@ -1958,56 +1899,18 @@ function startTimers() {
     }
 
     patchLiveClockNodes(focus, nowMs);
-  }, 30_000);
+  };
+  tickTimer = setTimeout(tick, 60000 - Date.now() % 60000 + 10);
 }
 
-function patchLiveClockNodes(focus, nowMs) {
+function patchLiveClockNodes(focus, nowMs, instant=false) {
   if (state.activeStage) return;
   if (state.timelineOpen) {
     updateTimelineClock(dom.timeline, getBjtParts(nowMs));
     return;
   }
-  const countdownText = formatCountdown(focus, nowMs);
-  appRoot.querySelectorAll("[data-live-countdown]").forEach((el) => {
-    el.textContent = countdownText;
-  });
-
   const progress = getLessonProgressRatio(focus, nowMs);
-  if (progress) {
-    const valueText = progress.minutes >= 120
-      ? `${(progress.minutes / 60).toFixed(1)}h`
-      : String(progress.minutes);
-    const unitText = progress.minutes >= 120 ? "" : "分";
-    const isLive = focus.kind === "current";
-    appRoot.querySelectorAll("[data-live-hero-val]").forEach((el) => { el.textContent = valueText; });
-    appRoot.querySelectorAll("[data-live-hero-unit]").forEach((el) => { el.textContent = unitText; el.hidden = !unitText; });
-    appRoot.querySelectorAll("[data-live-hero-sub]").forEach((el) => {
-      el.textContent = isLive ? `${progress.label} · ${progress.pct}%` : progress.label;
-    });
-    const r = 64;
-    const cx = 90;
-    const cy = 76;
-    const clamped = Math.max(0.02, Math.min(1, progress.ratio));
-    const arcLen = Math.PI * r;
-    const dashOffset = arcLen * (1 - clamped);
-    const angle = Math.PI * (1 - clamped);
-    appRoot.querySelectorAll("[data-live-gauge-arc]").forEach((el) => {
-      el.setAttribute("stroke-dashoffset", dashOffset.toFixed(2));
-    });
-    appRoot.querySelectorAll("[data-live-gauge-tip]").forEach((el) => {
-      el.setAttribute("cx", (cx + r * Math.cos(angle)).toFixed(1));
-      el.setAttribute("cy", (cy - r * Math.sin(angle)).toFixed(1));
-    });
-    const compactCirc = 2 * Math.PI * 13;
-    const compactClamped = Math.max(0.04, Math.min(1, progress.ratio));
-    appRoot.querySelectorAll("[data-live-compact-ring]").forEach((el) => {
-      el.setAttribute("stroke-dashoffset", (compactCirc * (1 - compactClamped)).toFixed(2));
-    });
-    appRoot.querySelectorAll("[data-live-compact-pct]").forEach((el) => {
-      el.textContent = isLive ? `${progress.pct}%` : `${valueText}${unitText}`;
-    });
-  }
-
+  appRoot.querySelectorAll("[data-sy-live]").forEach(node => updateDial(node, focus.kind, progress, instant));
   const queryMin = getOccupancyMinute(nowMs);
   appRoot.querySelectorAll("[data-live-timeline-pin]").forEach((pin) => {
     if (queryMin >= AXIS_START_MIN && queryMin <= AXIS_END_MIN) {
@@ -2791,6 +2694,7 @@ function createStaticFloorplanSvg() {
     { x: 490, y: 1030, text: "电梯厅", zoomOnly: false },
     { x: 577, y: 705, text: "卫生间", zoomOnly: false },
     { x: 160, y: 1079, text: "前台", zoomOnly: true },
+    { x: 864, y: 394, text: "办公区", zoomOnly: false },
   ];
   for (const spec of landmarkLabelSpecs) {
     gLandmarks.appendChild(svgEl("text", {
@@ -3005,7 +2909,7 @@ function createDesktopRail() {
 
   const railRefreshBtn = bindPress(htmlEl("button", {
     type: "button",
-    class: "rail-brand rail-refresh-btn",
+    class: "rail-btn rail-refresh-btn",
     "data-rail-id": "refresh",
     "data-refresh-state": state.refreshUiState || "idle",
     "data-tooltip": `点击刷新 · 上次同步 ${formatUpdatedClock()}`,
@@ -3020,7 +2924,7 @@ function createDesktopRail() {
     "data-tooltip": "下载月课表 PDF",
     "aria-label": "下载本月课表 PDF",
     title: "下载本月课表 PDF",
-    onClick: () => handleExportMonth(),
+    onClick: handleExportMonth,
   }, [createIconSvg("download", 17)]);
 
   const lockLabel = state.authMode === "teacher_live" ? "退出登录" : state.guestMode ? "退出教师模式" : "锁定";
@@ -3042,7 +2946,6 @@ function createDesktopRail() {
     analytics: analyticsBtn,
   };
   for (const [name, button] of Object.entries(navMap)) button.append(htmlEl("span",{class:"rail-caption",text:navTitles[name]}));
-  railRefreshBtn.prepend(htmlEl("span",{class:"mark"},["12",htmlEl("sup",{text:"F"})]));
   const activePill = htmlEl("div", { class: "rail-active-pill", "aria-hidden": "true" });
   const orderedBtns = loadNavOrder(RAIL_ORDER_KEY, DEFAULT_RAIL_ORDER).map(id => navMap[id]).filter(Boolean);
   const navGroup = htmlEl("div", { class: "rail-group rail-nav-group" }, [activePill, ...orderedBtns]);
@@ -3053,12 +2956,12 @@ function createDesktopRail() {
   });
 
   const rail = htmlEl("nav", { class: "app-rail", "aria-label": "主导航栏" }, [
-    railRefreshBtn,
+    htmlEl("span", {class:"sy-rail-mark",text:"12ᶠ", "aria-hidden":"true"}),
     htmlEl("div", { class: "rail-divider", "aria-hidden": "true" }),
     navGroup,
     htmlEl("div", { class: "rail-spacer", "aria-hidden": "true" }),
     htmlEl("div", { class: "rail-divider", "aria-hidden": "true" }),
-    htmlEl("div", { class: "rail-group rail-util-group" }, [exportBtn, lockBtn]),
+    htmlEl("div", { class: "rail-group rail-util-group" }, [railRefreshBtn, exportBtn, lockBtn]),
   ]);
 
   return {
@@ -3128,6 +3031,10 @@ function updateNavigation() {
   for (const name of Object.keys(studioStages)) {
     dom.mobileNav.querySelector('[data-nav-id="'+name+'"]').setAttribute("aria-pressed",String(stage===name));
   }
+  if (showMap && dom.weekStripWrap.parentElement !== dom.workspaceStage) dom.workspaceStage.prepend(dom.weekStripWrap);
+  else if (!showMap && dom.weekStripWrap.parentElement !== dom.sidePanel) dom.monthPopover.after(dom.weekStripWrap);
+  if (!showMap) { sheetSpring.dragging = false; stopSheetSpring(); }
+  if (!scheduleActive && state.moreMenuOpen) closeMoreMenu();
   dom.workspaceStage.inert = Boolean(stage) || timeline || (!desktopLayout.matches && !showMap);
   dom.sidePanel.inert = Boolean(stage) || timeline || showMap;
   dom.mapResetBtn.textContent = desktopLayout.matches ? "复位" : "全图";
@@ -3156,7 +3063,7 @@ function updateNavigation() {
 function renderApp() {
   appRoot.innerHTML = "";
 
-  // 1. Minimal Single-Row Top Bar (with fixed-size top-left refresh button on mobile)
+  // Date header and mobile actions
   const mobileRefreshBtn = bindPress(htmlEl("button", {
     type: "button",
     class: "mobile-refresh-btn",
@@ -3165,7 +3072,8 @@ function renderApp() {
     onClick: () => manualRefresh(),
   }, [createRefreshButtonInner(17)]));
 
-  const monthLabel = htmlEl("span", { class: "month-label" });
+  const monthTitle = htmlEl("span");
+  const monthLabel = htmlEl("span", { class: "sy-date" });
   const monthChevron = createIconSvg("chevron-down", 16);
   monthChevron.classList.add("month-chevron");
   const monthTrigger = htmlEl("button", {
@@ -3180,9 +3088,7 @@ function renderApp() {
       }
       updateUI();
     },
-  }, [monthLabel, monthChevron]);
-
-  const topbarLeft = htmlEl("div", { class: "topbar-left" }, [mobileRefreshBtn, monthTrigger]);
+  }, [monthTitle, monthChevron]);
 
   const todayPill = htmlEl("button", {
     type: "button",
@@ -3204,10 +3110,11 @@ function renderApp() {
     onClick: (ev) => toggleMoreMenu(ev.currentTarget),
   }, [createIconSvg("more", 19)]);
 
-  const dayHeading = htmlEl("button",{type:"button",class:"day-heading",onClick:()=>monthTrigger.click()});
-  const topbar = htmlEl("header", { class: "topbar" }, [
-    topbarLeft,
-    htmlEl("div", { class: "topbar-right" }, [todayPill, studentFilterSlot, moreBtn]),
+  const dayHeading = htmlEl("span", {class:"sy-weekday"});
+  const topbar = htmlEl("header", { class: "sy-header" }, [
+    htmlEl("div",{class:"sy-tools"}, [mobileRefreshBtn,monthTrigger,studentFilterSlot,moreBtn]),
+    dayHeading,
+    htmlEl("div",{class:"sy-caption"}, [monthLabel,todayPill]),
   ]);
 
   // 2. Inline Collapsible Month Calendar Popover
@@ -3252,9 +3159,8 @@ function renderApp() {
   // 6. Scrollable Content Stage
   const panelStage = htmlEl("div", { class: "panel-stage" });
 
-  const sidePanel = htmlEl("aside", { class: "side-panel", "aria-label": "课表与教室导航" }, [
-    topbar,
-    dayHeading,
+  const sidePanel = htmlEl("aside", { class: "side-panel sy-schedule", "aria-label": "课表与教室导航" }, [
+    landscape(), topbar,
     monthPopover,
     weekStripWrap,
     routeAlertWrap,
@@ -3332,7 +3238,7 @@ function renderApp() {
   });
   const zoomButton = (label, text, factor) => htmlEl("button", {
     type: "button", class: "map-island-btn map-zoom-btn", "aria-label": label, text,
-    onClick: () => setMapTransform(state.scale * factor, state.tx, state.ty, true),
+    onClick: () => { interruptMapMotion(); setMapTransform(state.scale * factor, state.tx, state.ty); },
   });
   const mapIslandWrap = htmlEl("div", { class: "map-island-wrap" }, [
     mapOptionsPopover,
@@ -3356,6 +3262,8 @@ function renderApp() {
   const sheetHeader = htmlEl("div", { class: "sheet-header" }, [sheetGrabberBtn]);
   const sheetPeekBar = htmlEl("div", { class: "sheet-peek-bar" });
   const sheetBody = htmlEl("div", { class: "sheet-body" });
+  const sheetMask = htmlEl("button", {type:"button",class:"sheet-mask","aria-label":"收起地图详情",
+    onClick:()=>setMobileSheetState("peek")});
   const mobileSheet = htmlEl("section", { class: "mobile-sheet", "aria-label": "地图详情抽屉" }, [
     sheetHeader,
     sheetPeekBar,
@@ -3374,11 +3282,14 @@ function renderApp() {
     onlineIsland,
     mapIslandWrap,
     buildMapLegend(),
-    mobileSheet,
+    sheetMask, mobileSheet,
   ]);
 
   const occupancy = createOccupancyChart();
-  const workspaceStage = htmlEl("div", { class: "workspace-stage" }, [mapStage, occupancy.card]);
+  const mapHeader = htmlEl("header", { class: "sy-map-header" }, [
+    htmlEl("h2", {}, ["教室地图", htmlEl("small", {text:"12F"})]),
+  ]);
+  const workspaceStage = htmlEl("div", { class: "workspace-stage" }, [mapHeader, mapStage, occupancy.card]);
 
   // Popover Menu (⋯)
   const moreMenu = htmlEl("div", { class: "more-menu", role: "menu", hidden: true });
@@ -3394,11 +3305,11 @@ function renderApp() {
     "data-mobile-map": String(state.mobileMapOpen),
   }, [sidePanel, mobileNav, workspaceStage, timeline, workbenchStage, analyticsStage, libraryStage, settingsStage, timelineToast, moreMenu]);
 
-  sidePanel.prepend(landscape());
+
   appRoot.appendChild(shellEl);
 
   dom = {
-    shellEl,
+    shellEl, mapHeader,
     appRail: null,
     railNavGroup: null,
     railActivePill: null,
@@ -3408,7 +3319,7 @@ function renderApp() {
     mobileRefreshBtn,
     monthTrigger,
     dayHeading,
-    monthLabel,
+    monthLabel, monthTitle,
     todayPill,
     studentFilterSlot,
     moreBtn,
@@ -3497,9 +3408,25 @@ function handleGlobalPointerDown(ev) {
   }
 }
 
+function popoverVisibility(node, open) {
+  if (node.inert === !open && (node.hidden === !open || node.motion)) return;
+  node.motion?.cancel();
+  node.inert = !open;
+  if (prefersReducedMotion() || (node.hidden && !open)) { node.hidden = !open; return; }
+  node.hidden = false;
+  const frames = [{opacity:0, transform:"translateY(-4px)"}, {opacity:1, transform:"none"}];
+  const motion = node.motion = node.animate(open ? frames : frames.reverse(),
+    {duration:open ? 180 : 140, easing:"cubic-bezier(.23,1,.32,1)"});
+  motion.onfinish = () => {
+    if (node.motion !== motion) return;
+    node.hidden = !open;
+    node.motion = null;
+  };
+}
+
 function closeMoreMenu() {
   state.moreMenuOpen = false;
-  if (dom.moreMenu) dom.moreMenu.hidden = true;
+  if (dom.moreMenu) popoverVisibility(dom.moreMenu, false);
   if (dom.moreBtn) dom.moreBtn.setAttribute("aria-expanded", "false");
 }
 
@@ -3510,7 +3437,7 @@ function toggleMoreMenu(btn) {
   }
   state.moreMenuOpen = true;
   renderMoreMenuItems();
-  dom.moreMenu.hidden = false;
+  popoverVisibility(dom.moreMenu, true);
   const rect = btn.getBoundingClientRect();
   dom.moreMenu.style.top = `${rect.bottom + 6}px`;
   dom.moreMenu.style.right = `${Math.max(12, window.innerWidth - rect.right)}px`;
@@ -3540,7 +3467,7 @@ function renderMoreMenuItems() {
       type: "button",
       class: "more-menu-item",
       role: "menuitem",
-      onClick: () => { closeMoreMenu(); handleExportMonth(); },
+      onClick: () => { closeMoreMenu(); handleExportMonth({currentTarget:dom.moreBtn}); },
     }, [htmlEl("span", { text: "下载本月课表" }), htmlEl("span", { class: "more-menu-meta", text: "PDF" })]),
     htmlEl("button", {
       type: "button",
@@ -3723,7 +3650,7 @@ async function copyTextSafe(text) {
       await navigator.clipboard.writeText(text);
       return true;
     }
-  } catch { /* fallback below */ }
+  } catch { return false; }
   try {
     const ta = document.createElement("textarea");
     ta.value = text;
@@ -3759,13 +3686,13 @@ async function handleRunOrca({ preset, teacherNote, copyOnly }) {
   }
   if (copyOnly) {
     const copied = await copyTextSafe(prompt);
-    showToast(copied ? "已复制工作台指令" : "浏览器未授权剪贴板写入", !copied, 2400);
+    if (!copied) showToast("浏览器未授权剪贴板写入，可手动复制", true, 1100);
     return { ok: copied, mode: copied ? "copied" : "copy_failed" };
   }
 
   if (siteMode && !state.guestMode && !wb?.isDemo) {
     await runs.run(preset,teacherNote || "",[...state.workbenchUi.selectedKeys]);
-    return {ok:true,mode:"receipt"};
+    return {mode:"receipt"}; // Success comes only from the verified receipt.
   }
   if (!state.guestMode && !wb?.isDemo) {
     showToast("请使用个人版 Mac 私网入口", true);
@@ -3882,14 +3809,30 @@ function workbenchTabs() {
     ["analytics", "学情", "analytics", () => showAnalytics()],
   ];
   return htmlEl("div", {class:"wb-mobile-top"}, [
-    htmlEl("div", {class:"wb-mobile-seg", role:"tablist", "aria-label":"工作台"}, tabs.map(([id,text,stage,open]) => {
+    htmlEl("div", {class:"wb-mobile-seg", role:"tablist", "aria-label":"工作台",
+      style:"--index:"+tabs.findIndex(tab => tab[2] === state.activeStage)}, [
+      htmlEl("i",{class:"segment-indicator","aria-hidden":"true"}), ...tabs.map(([id,text,stage,open]) => {
       const active = state.activeStage === stage;
       return htmlEl("button", {
         type:"button", role:"tab", text, "data-mobile-wb-tab":id, "aria-selected":String(active),
         class:"wb-mobile-seg-btn" + (active ? " is-active" : ""),
-        onClick:() => { if (!active) open(); }
+        onClick: event => {
+          if (active) return;
+          const bar = event.currentTarget.parentElement;
+          const old = bar.querySelector(".segment-indicator");
+          const x = old.getBoundingClientRect().left - bar.getBoundingClientRect().left;
+          open();
+          const button = dom.shellEl.querySelector('main:not([hidden]) .wb-mobile-seg .is-active');
+          if (!button) return;
+          if (!event.detail) button.focus({preventScroll:true});
+          const indicator = button.parentElement.querySelector(".segment-indicator");
+          indicator.getAnimations().forEach(animation => animation.cancel());
+          const delta = x - (indicator.getBoundingClientRect().left - button.parentElement.getBoundingClientRect().left);
+          if (!prefersReducedMotion()) indicator.animate(
+            [{translate:delta+"px"}, {translate:"0px"}], {duration:200, easing:"cubic-bezier(.23,1,.32,1)"});
+        }
       });
-    }))
+    })])
   ]);
 }
 
@@ -4035,6 +3978,8 @@ function renderAnalyticsRowActions(type, row, siblings = []) {
 }
 
 function displayWorkbench(now) {
+  const input = document.activeElement;
+  const restore = input?.matches(".wb-note-input,.wb-command") && dom.workbenchStage.contains(input);
   const topSlot = workbenchTabs();
   const top = dom.workbenchStage.querySelector(".wb-scroll")?.scrollTop || 0;
   const wb = getEffectiveWorkbench(now.ymd);
@@ -4059,6 +4004,11 @@ function displayWorkbench(now) {
     onDownloadPaper: handleDownloadPaper,
     onViewMockReport: handleViewMockReport,
   });
+  if (restore) {
+    const next = dom.workbenchStage.querySelector(input.matches(".wb-command") ? ".wb-command" : ".wb-note-input");
+    next.focus({preventScroll:true});
+    next.setSelectionRange(input.selectionStart,input.selectionEnd);
+  }
   if (!siteMode && !state.guestMode && !wb?.isDemo) {
     const run = dom.workbenchStage.querySelector(".wb-run-btn");
     run.disabled = true;
@@ -4753,14 +4703,16 @@ function renderCalendarChrome(nowMs = Date.now()) {
   const activeMonth = state.calendarMonth || (state.selectedDate || todayYmd).slice(0, 7);
   state.calendarMonth = activeMonth;
 
-  dom.monthLabel.textContent = formatMonthTitle(activeMonth);
-  const [dayTitle,weekday] = formatDateShort(state.selectedDate).split(" ");
-  dom.dayHeading.replaceChildren(htmlEl("small",{text:weekday}),htmlEl("span",{text:dayTitle}));
-  dom.dayHeading.hidden = state.monthOpen || Boolean(state.subView);
+  const [, month, day] = state.selectedDate.split("-").map(Number);
+  const weekday = formatDateShort(state.selectedDate).split(" ")[1].slice(1);
+  dom.monthTitle.textContent = formatMonthTitle(state.selectedDate.slice(0, 7));
+  dom.monthLabel.replaceChildren(String(month), htmlEl("small",{text:"月"}), String(day), htmlEl("small",{text:"日"}));
+  dom.dayHeading.textContent = "星期" + weekday;
+  if (state.selectedDate === todayYmd) dom.monthLabel.append(htmlEl("b", {text:"今天"}));
   dom.monthTrigger.setAttribute("aria-expanded", String(state.monthOpen));
   dom.todayPill.hidden = state.selectedDate === todayYmd;
 
-  dom.monthPopover.hidden = !state.monthOpen;
+  popoverVisibility(dom.monthPopover, state.monthOpen);
   dom.weekStripWrap.hidden = state.monthOpen;
 
   const wdNames = ["日", "一", "二", "三", "四", "五", "六"];
@@ -4778,7 +4730,7 @@ function renderCalendarChrome(nowMs = Date.now()) {
     const wdIdx = new Date(`${dateYmd}T00:00:00Z`).getUTCDay();
 
     const loadDots = [];
-    const totalDots = Math.min(4, counts.offline + counts.online);
+    const totalDots = Math.min(5, counts.offline + counts.online);
     let remOffline = counts.offline;
     for (let i = 0; i < totalDots; i++) {
       const isOff = remOffline > 0;
@@ -4788,7 +4740,7 @@ function renderCalendarChrome(nowMs = Date.now()) {
 
     const btn = bindPress(htmlEl("button", {
       type: "button",
-      class: "day-cell",
+      class: showWeekday ? "day-cell sy-day" : "day-cell",
       "data-date": dateYmd,
       disabled: unavailable,
       "data-today": String(isToday),
@@ -4797,7 +4749,14 @@ function renderCalendarChrome(nowMs = Date.now()) {
       "aria-pressed": String(isSelected),
       "aria-current": isToday ? "date" : null,
       "aria-label": unavailable ? `${mm}月${dd}日，未同步` : `${mm}月${dd}日 周${wdNames[wdIdx]}，${counts.total}节课${isToday ? "，今天" : ""}`,
-      onClick: () => selectDate(dateYmd),
+      onClick: event => {
+        const keyboard = !event.detail;
+        selectDate(dateYmd);
+        const selected = dom.weekStrip.querySelector('[aria-pressed="true"]');
+        if (keyboard) selected?.focus({preventScroll:true});
+        if (!prefersReducedMotion()) selected?.querySelector(".day-num")?.animate(
+          [{opacity:.5}, {opacity:1}], {duration:150, easing:"cubic-bezier(.23,1,.32,1)"});
+      },
     }, [
       showWeekday ? htmlEl("span", { class: "day-wd", text: wdNames[wdIdx] }) : null,
       htmlEl("span", { class: "day-num-wrap" }, [
@@ -4946,23 +4905,20 @@ function renderPanelStage(fullItinerary, visibleDayLessons, focusInfo, nowMs) {
 function buildScheduleView(itinerary, visibleDayLessons, focusInfo, nowMs) {
   const wrap = htmlEl("div", { class: "stage-view day-stream" });
 
-  // 1. Matte Graphite Focal Hero Card (Desktop: 180° SVG Gauge / Mobile: Compact Dark Card + 34px Ring)
   wrap.appendChild(buildScheduleHeroCard(itinerary, focusInfo, nowMs));
 
   // 2. Day route and classroom alternatives
   const routeChainCard = buildRouteChainCard(itinerary, visibleDayLessons, focusInfo);
   if (routeChainCard) wrap.appendChild(routeChainCard);
 
-  // 4. Today's Lesson Stream
+  const heading = htmlEl("div", { class: "sy-section" }, [
+    state.selectedDate === getBjtParts(nowMs).ymd ? "今日课程" : "当日课程",
+    htmlEl("small", { text: visibleDayLessons.length + " 节" }),
+    htmlEl("small", {class:"sy-order",text:"时间轴 ↓"}),
+  ]);
   if (visibleDayLessons.length > 0) {
-    wrap.appendChild(htmlEl("div", { class: "section-label" }, [
-      htmlEl("span", { text: `${formatDateShort(state.selectedDate)} · 共 ${visibleDayLessons.length} 节` }),
-      state.filterStudentId
-        ? htmlEl("span", { class: "section-label-hint", text: "保留原课序" })
-        : null,
-    ]));
     wrap.appendChild(htmlEl("div", { class: "lesson-card-group" }, [
-      buildLessonList(itinerary, visibleDayLessons, focusInfo),
+      heading, buildLessonList(itinerary, visibleDayLessons, focusInfo),
     ]));
   }
 
@@ -4998,54 +4954,21 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
   const item = itinerary.byUid.get(lesson.lessonUid);
   const isLive = focusInfo.kind === "current";
   const nextLesson = focusInfo.nextLesson;
-  const nextItem = nextLesson ? itinerary.byUid.get(nextLesson.lessonUid) : null;
-  const progress = getLessonProgressRatio(focusInfo, nowMs);
   const effRoomId = item?.effectivePhysicalRoomId || lesson.roomId || null;
-  const nextEffRoomId = nextItem?.effectivePhysicalRoomId || nextLesson?.roomId || null;
-  const place = lesson.mode === "online"
-    ? (effRoomId ? `${effRoomId} · 线上` : "工位 · 线上")
-    : (effRoomId || "线上");
-  const modeLabel = displayModeLabel(lesson.mode);
-
-  // Matte graphite Aman off-center glow: subtle deep pine normally, warm terra when approaching switch / tight transfer
-  let glow = "pine";
-  let nextSub = "";
-  if (isLive && nextLesson) {
-    const sameRoom = Boolean(nextEffRoomId && effRoomId && nextEffRoomId === effRoomId);
-    const gap = Math.round((nextLesson.startMs - lesson.endMs) / 60_000);
-    const nextPlace = nextLesson.mode === "online"
-      ? (nextEffRoomId ? `${nextEffRoomId}·线上` : "工位·线上")
-      : (nextEffRoomId || "线上");
-    if (!sameRoom && nextEffRoomId && effRoomId && gap <= 20) {
-      glow = "terra";
-      nextSub = `下节 ${nextLesson.startTime} 换至 ${nextPlace}（${gap}分）`;
-    } else {
-      nextSub = `下节 ${nextLesson.startTime} ${nextPlace}${sameRoom ? " · 同房" : ""}`;
-    }
-  } else if (item?.tightTransferFrom) {
-    glow = "terra";
-    nextSub = `紧转场 ${item.tightTransferFrom.fromRoomId} → ${item.tightTransferFrom.toRoomId}（${item.tightTransferFrom.gapMinutes}分）`;
-  } else if (nextLesson) {
-    const sameRoom = Boolean(nextEffRoomId && effRoomId && nextEffRoomId === effRoomId);
-    const nextPlace = nextLesson.mode === "online"
-      ? (nextEffRoomId ? `${nextEffRoomId}·线上` : "工位·线上")
-      : (nextEffRoomId || "线上");
-    nextSub = `下节 ${nextLesson.startTime} ${nextPlace}${sameRoom ? " · 同房" : ""}`;
-  } else {
-    nextSub = `${lesson.startTime}–${lesson.endTime} · ${modeLabel}`;
-  }
-
+  const progress = getLessonProgressRatio(focusInfo, nowMs);
+  const room = getRoomById(effRoomId);
+  const online = lesson.mode === "online";
+  const place = online ? [effRoomId || "工位", "线上"].join(" · ") : effRoomId || "待定";
   const statusText = isLive ? "进行中" : focusInfo.kind === "upcoming" ? "下一节" : "首节课";
-  const names = lessonStudentNames(lesson);
-  const heroMainTitle = lesson.isGroup
-    ? lessonTitle(lesson)
-    : (lessonPrimaryName(lesson).includes(lesson.courseShort)
-      ? lessonPrimaryName(lesson)
-      : `${lessonPrimaryName(lesson)} · ${lesson.courseShort}`);
-  // Avoid repeating the 1v1 student name in both title and subtitle
-  const heroSubtitle = lesson.isGroup
-    ? [names, nextSub].filter(Boolean).join(" · ")
-    : nextSub;
+  const name = lessonPrimaryName(lesson);
+  const members = lesson.isGroup ? lessonStudentNames(lesson) : "";
+  const course = name.includes(lesson.courseShort) ? "" : lesson.courseShort;
+  const nextRoom = itinerary.byUid.get(nextLesson?.lessonUid)?.effectivePhysicalRoomId;
+  const gapMinutes = nextLesson ? Math.round((nextLesson.startMs - lesson.endMs) / 60000) : null;
+  const transfer = isLive
+    ? (nextRoom && effRoomId && nextRoom !== effRoomId && gapMinutes <= 20
+      ? { fromRoomId: effRoomId, toRoomId: nextRoom, gapMinutes } : null)
+    : item?.tightTransferFrom;
   const openFocus = () => openLessonDetail(lesson.lessonUid, { openMapOnMobile: !desktopLayout.matches });
   const locateFocus = (ev) => {
     ev.stopPropagation();
@@ -5067,117 +4990,33 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
     }
   };
 
-  // Mobile: Compact Matte Graphite Hero Card (with 34×34 circular progress ring when live)
-  if (!desktopLayout.matches) {
-    const countdownText = formatCountdown(focusInfo, nowMs);
-    const topRight = countdownText || `${lesson.startTime}–${lesson.endTime}`;
-    const card = bindPress(htmlEl("div", {
-      role: "button",
-      tabIndex: 0,
-      class: "mobile-hero-card",
-      "data-glow": glow,
-      "aria-label": `${statusText}，${lesson.startTime}–${lesson.endTime}，${lessonTitle(lesson)}，${place}`,
-      onClick: openFocus,
-      onKeydown: (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openFocus(); }
-      },
-    }, [
-      htmlEl("div", { class: "mobile-hero-body" }, [
-        htmlEl("div", { class: "mobile-hero-stack" }, [
-          htmlEl("div", { class: "hero-top-row" }, [
-            htmlEl("span", { class: isLive ? "hero-status is-live" : "hero-status" }, [
-              isLive ? htmlEl("span", { class: "hero-status-dot", "aria-hidden": "true" }) : null,
-              `${statusText} · ${modeLabel}`,
-            ]),
-            htmlEl("span", {
-              class: "hero-range tabular",
-              "data-live-countdown": countdownText ? "true" : null,
-              text: topRight,
-            }),
-          ]),
-          htmlEl("div", { class: "mobile-hero-main" }, [
-            htmlEl("span", { class: "mobile-hero-time tabular", text: lesson.startTime }),
-            htmlEl("span", { class: "mobile-hero-title", text: heroMainTitle }),
-            htmlEl("span", { class: "mobile-hero-room tabular", text: place }),
-          ]),
-          htmlEl("div", { class: "mobile-hero-foot" }, [
-            htmlEl("span", { class: glow === "terra" ? "hero-lesson-next is-terra tabular" : "hero-lesson-next tabular", text: heroSubtitle }),
-            htmlEl("span", { class: "hero-locate-cue" }, [
-              createIconSvg("pin", 11),
-              htmlEl("span", { text: effRoomId ? "定位" : "详情" }),
-            ]),
-          ]),
-        ]),
-        progress
-          ? htmlEl("div", { class: "mobile-gauge-box", "aria-hidden": "true" }, [
-            createCompactGaugeSvg(progress.ratio),
-            htmlEl("span", { class: "mobile-gauge-pct tabular", "data-live-compact-pct": "true", text: isLive ? `${progress.pct}%` : progress.minutes >= 120 ? `${(progress.minutes / 60).toFixed(1)}h` : `${progress.minutes}分` }),
-          ])
-          : null,
-      ]),
-    ]));
-    return card;
-  }
-
-  // Desktop: Matte Graphite Hero Card with 180° SVG Semi-Circle Gauge
-  const showGauge = Boolean(progress && (focusInfo.kind === "current" || focusInfo.kind === "upcoming"));
-  const valueText = progress
-    ? (progress.minutes >= 120 ? `${(progress.minutes / 60).toFixed(1)}h` : String(progress.minutes))
-    : "";
-  const unitText = progress && progress.minutes >= 120 ? "" : "分";
-
   return bindPress(htmlEl("div", {
-    role: "button",
-    tabIndex: 0,
-    class: showGauge ? "desktop-hero-card" : "desktop-hero-card is-compact",
-    "data-glow": glow,
-    "aria-label": `${statusText}，${lesson.startTime}–${lesson.endTime}，${lessonTitle(lesson)}，${place}`,
+    class: "sy-focus", role:"button", tabIndex:0,
+    "aria-label": [statusText, lesson.startTime, lesson.endTime, name, course, place].filter(Boolean).join("，"),
+    "data-long": lesson.isGroup || name.length + course.length > 9,
     onClick: openFocus,
-    onKeydown: (ev) => {
-      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openFocus(); }
+    onKeydown: ev => {
+      if (ev.target === ev.currentTarget && ["Enter"," "].includes(ev.key)) {
+        ev.preventDefault();
+        openFocus();
+      }
     },
   }, [
-    htmlEl("div", { class: "hero-top-row" }, [
-      htmlEl("span", { class: isLive ? "hero-status is-live" : "hero-status" }, [
-        isLive ? htmlEl("span", { class: "hero-status-dot", "aria-hidden": "true" }) : null,
-        `${statusText} · ${modeLabel}`,
+    htmlEl("div", {class:"sy-focus-body"}, [
+      htmlEl("div", {class:"sy-focus-note"}, [
+        htmlEl("span", {class:"sy-focus-key", text:lesson.mode === "omo" ? statusText + " · " + displayModeLabel(lesson.mode) : statusText}),
+        htmlEl("span", {text:lesson.startTime + " - " + lesson.endTime}),
       ]),
-      htmlEl("span", { class: "hero-range tabular", text: `${lesson.startTime}–${lesson.endTime}` }),
+      htmlEl("div", {class:"sy-name"}, [htmlEl("strong",{text:name}), course ? " · " + course : ""]),
+      members && !name.includes(members) ? htmlEl("small",{text:members}) : null,
+      htmlEl(effRoomId ? "button" : "span", {
+        class:"sy-location", onClick:effRoomId ? locateFocus : null,
+        "aria-label":effRoomId ? "定位 " + place + " 到平面图" : null,
+      }, [createIconSvg(online ? "video" : "pin",16), htmlEl("b",{text:place}), room?.name || "", effRoomId ? "↗" : ""]),
+      transfer ? htmlEl("small", {class:"sy-transfer", text:`紧转场 ${transfer.fromRoomId} → ${transfer.toRoomId}（${transfer.gapMinutes}分）`}) : null,
     ]),
-    showGauge
-      ? htmlEl("div", { class: "hero-gauge-wrap" }, [
-        createGaugeArcSvg(progress.ratio),
-        htmlEl("div", { class: "hero-gauge-center" }, [
-          htmlEl("div", { class: "hero-gauge-val tabular" }, [
-            htmlEl("strong", { "data-live-hero-val": "true", text: valueText }),
-            htmlEl("span", { "data-live-hero-unit": "true", hidden: !unitText, text: unitText }),
-          ]),
-          htmlEl("span", {
-            class: "hero-gauge-sub tabular",
-            "data-live-hero-sub": "true",
-            text: isLive ? `${progress.label} · ${progress.pct}%` : progress.label,
-          }),
-        ]),
-      ])
-      : null,
-    htmlEl("div", { class: "hero-bottom-row" }, [
-      htmlEl("div", { class: "hero-lesson-meta" }, [
-        htmlEl("span", { class: "hero-lesson-title", text: heroMainTitle }),
-        htmlEl("span", { class: glow === "terra" ? "hero-lesson-next is-terra tabular" : "hero-lesson-next tabular", text: heroSubtitle }),
-      ]),
-      htmlEl("div", { class: "hero-right-cluster" }, [
-        htmlEl("span", { class: "hero-room-code tabular", text: place }),
-        effRoomId
-          ? htmlEl("button", {
-            type: "button",
-            class: "hero-locate-btn",
-            "aria-label": `定位 ${effRoomId} 到平面图`,
-            title: "定位到平面图",
-            onClick: locateFocus,
-          }, [createIconSvg("pin", 12), htmlEl("span", { text: "定位" })])
-          : null,
-      ]),
-    ]),
+    createDial(focusInfo.kind,progress),
+    htmlEl("i", {class:"hero-strip","aria-hidden":"true"}),
   ]));
 }
 
@@ -5193,7 +5032,7 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
   const displayedPlan = selected || stayPlan.baseline;
   const switches = displayedPlan?.switches ?? 0;
   const summaryText = switches ? `换房 ${switches} 次` : "零换房";
-  const summaryClass = switches ? "route-chain-badge is-tight" : "route-chain-badge";
+  const summaryClass = "route-chain-badge";
 
   const hasOnlineOnlyOptions = stayPlan.status === "online_only" && stayPlan.plans.length > 0;
   const hasOnlineConflicts = Boolean(stayPlan.onlineConflicts?.length);
@@ -5215,26 +5054,28 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
       type: "button", class: "route-action-chip", text: "全图", onClick: openMobileMap,
     }));
   }
-  headRight.push(htmlEl("span", { class: summaryClass, text: summaryText }));
+  if (!canSwitch) headRight.push(htmlEl("span", { class: summaryClass, text: summaryText }));
 
   if (canSwitch) {
     headRight.push(htmlEl("button", {
       type: "button",
       class: state.stayExpanded || selected ? "route-action-chip is-active" : "route-action-chip",
       "aria-expanded": String(state.stayExpanded),
-      "data-action": "stay-compare-toggle",
+      "data-action": "stay-compare-toggle", "aria-label": "比较", title: summaryText + "，比较方案",
       onClick: () => {
         state.stayExpanded = !state.stayExpanded;
         updateUI();
         if (state.stayExpanded) void checkStayRoute();
       },
-    }, ["比较"]));
+    }, [summaryText, " ›"]));
   }
 
   const nodes = [];
   items.forEach((it, idx) => {
     if (idx > 0) {
-      nodes.push(htmlEl("span", { class: "route-chain-sep", "aria-hidden": "true", text: "›" }));
+      nodes.push(htmlEl("span", { class: "sy-link" + (it.lesson.mode === "online" ? " is-online" : it.effectivePhysicalRoomId !== items[idx-1].effectivePhysicalRoomId ? " is-change" : ""), "aria-hidden": "true",
+        "data-stay": it.lesson.mode === "online" && it.effectivePhysicalRoomId === items[idx-1].effectivePhysicalRoomId,
+        "data-past": it.lesson.startMs <= Date.now() }));
     }
     const isLive = focusInfo.lesson?.lessonUid === it.lesson.lessonUid && ["current", "upcoming"].includes(focusInfo.kind);
     const isSelected = state.selectedLessonUid === it.lesson.lessonUid;
@@ -5243,13 +5084,14 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
     const effRoom = it.effectivePhysicalRoomId;
     const hasConflictMove = Boolean(isOnline && it.effectiveRoomConflictFrom && !selected);
     const cls = ["route-chain-pill", "tabular"];
-    if (isLive) cls.push("is-live");
+    if (isLive) cls.push("is-live", "sy-route-current");
+    else if (it.lesson.endMs <= Date.now()) cls.push("sy-past");
     else if (isTight || hasConflictMove) cls.push("is-tight");
     else if (isOnline) cls.push("is-online");
     if (isSelected) cls.push("is-selected");
     const label = isOnline
       ? (effRoom ? `${effRoom} · 线上` : "工位 · 线上")
-      : (effRoom || "线上");
+      : (effRoom || "待定");
 
     nodes.push(bindPress(htmlEl("button", {
       type: "button",
@@ -5277,12 +5119,12 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
           });
         }
       },
-    }, [label])));
+    }, [htmlEl("span",{class:"sy-route-label"}, [effRoom || (isOnline ? "工位" : label), isOnline ? createIconSvg("video",14) : null])])));
   });
 
   const cardChildren = [
     htmlEl("div", { class: "route-chain-head" }, [
-      htmlEl("span", { class: "route-chain-title", text: "当日动线" }),
+      htmlEl("span", { class: "route-chain-title" }, [createIconSvg("route",15), "当日动线"]),
       htmlEl("div", { class: "route-chain-actions" }, headRight),
     ]),
     htmlEl("div", { class: "route-chain-row" }, nodes),
@@ -5361,15 +5203,6 @@ function restoreStayRoute() {
 function buildLessonList(itinerary, visibleDayLessons, focusInfo) {
   const list = htmlEl("ul", { class: "lesson-list" });
   const visibleUidSet = new Set(visibleDayLessons.map((l) => l.lessonUid));
-  const breaks = new Map();
-  let busyEnd = null;
-  for (const { lesson } of itinerary.lessons) {
-    if (busyEnd !== null && lesson.startMs > busyEnd) {
-      breaks.set(lesson.lessonUid, Math.round((lesson.startMs - busyEnd) / 60_000));
-    }
-    busyEnd = Math.max(busyEnd ?? lesson.endMs, lesson.endMs);
-  }
-
   for (const lesson of visibleDayLessons) {
     const item = itinerary.byUid.get(lesson.lessonUid);
     if (!item) continue;
@@ -5377,31 +5210,20 @@ function buildLessonList(itinerary, visibleDayLessons, focusInfo) {
     const room = getRoomById(effRoomId || lesson.roomId);
     const isOnline = displayModeClass(lesson.mode) === "online";
     const modeClass = isOnline ? "online" : "offline";
-    const placeCode = isOnline ? "线上" : (room?.id || "线上");
+    const placeCode = isOnline ? "线上" : (room?.id || "待定");
     const onlineRoomChipText = isOnline ? (effRoomId || "工位") : null;
     const names = lessonStudentNames(lesson);
     const primaryName = lessonPrimaryName(lesson);
     const isCurrent = focusInfo.kind === "current" && focusInfo.lesson?.lessonUid === lesson.lessonUid;
     const isSelected = state.selectedLessonUid === lesson.lessonUid;
-    const ringEl = createHoursRingElement(getLessonHoursRingInfo(lesson), { size: 18 });
+    const ringEl = createHoursRingElement(getLessonHoursRingInfo(lesson), { size: 28 });
 
     const prevVisible = item.chainedWithPrev &&
       itinerary.lessons[item.seq - 2] &&
       visibleUidSet.has(itinerary.lessons[item.seq - 2].lesson.lessonUid);
 
-    const gap = breaks.get(lesson.lessonUid);
-    if (gap && visibleUidSet.has(itinerary.lessons[item.seq - 2]?.lesson.lessonUid)) {
-      const h = Math.floor(gap / 60);
-      const m = gap % 60;
-      list.appendChild(htmlEl("li", {
-        class: "lesson-break",
-        text: h ? `间隔 ${h}h${m ? ` ${m}m` : ""}` : `间隔 ${m} 分`,
-      }));
-    }
-
-    // Tempo-inspired 2-tier row: tabular time | vertical mode bar | student + course / room + online | 360° hours ring
     const placeBadge = htmlEl("span", { class: `te-place is-${modeClass}` }, [
-      htmlEl("span", { text: placeCode }),
+      createIconSvg(isOnline ? "video" : "pin",14), htmlEl("span", { text: placeCode }),
     ]);
 
     const isPast = Boolean(lesson.endMs && lesson.endMs <= Date.now());
@@ -5417,7 +5239,7 @@ function buildLessonList(itinerary, visibleDayLessons, focusInfo) {
         htmlEl("span", { class: "lesson-start", text: lesson.startTime }),
         htmlEl("span", { class: "lesson-end", text: lesson.endTime }),
       ]),
-      htmlEl("span", { class: `lesson-accent-bar is-${modeClass}`, "aria-hidden": "true" }),
+      htmlEl("span", { class:"sy-node", "aria-hidden":"true" }, [htmlEl("i",{class:"sy-course-node","data-online":isOnline})]),
       htmlEl("div", { class: "lesson-main" }, [
         htmlEl("div", { class: "lesson-top-line" }, [
           htmlEl("span", { class: "lesson-title", text: primaryName }),
@@ -5431,11 +5253,13 @@ function buildLessonList(itinerary, visibleDayLessons, focusInfo) {
             text: onlineRoomChipText,
           }) : null,
           lesson.isGroup && names ? htmlEl("span", { class: "lesson-students", text: names }) : null,
-          !lesson.isGroup && room?.name ? htmlEl("span", { class: "lesson-alias", text: room.name }) : null,
+          !isOnline && !lesson.isGroup && room?.name ? htmlEl("span", { class: "lesson-alias", text: room.name }) : null,
         ]),
       ]),
       htmlEl("div", { class: "lesson-right" }, [
+        isCurrent || isPast ? htmlEl("span", {class:"sy-indicator", "aria-hidden":"true", text:isPast ? "✓" : ""}) : null,
         ringEl,
+        htmlEl("span", {class:"sy-chevron", "aria-hidden":"true", text:"›"}),
       ]),
     ]);
 
@@ -5475,11 +5299,13 @@ function buildLessonDetailView(itinerary, { compact = false } = {}) {
   const modeClass = displayModeClass(lesson.mode);
 
   const pane = htmlEl("div", { class: "detail-pane" });
+  const previousEnd = Math.max(...itinerary.lessons.slice(0, item.seq - 1).map(it => it.lesson.endMs));
+  const gap = Math.round((lesson.startMs - previousEnd) / 60000);
 
   if (!compact) {
     pane.appendChild(htmlEl("div", { class: "detail-nav-row" }, [
       htmlEl("button", { type: "button", class: "detail-back-btn", text: "‹ 返回课表", onClick: () => closeSubView() }),
-      htmlEl("span", { class: "detail-seq-pill", text: `第 ${item.seq} 节` }),
+      htmlEl("span", { class: "detail-seq-pill", text: `第 ${item.seq} 节` + (Number.isFinite(gap) && gap > 0 ? ` · 间隔 ${gap} 分` : "") }),
     ]));
   }
 
@@ -5643,15 +5469,12 @@ function buildLessonDetailView(itinerary, { compact = false } = {}) {
     card.appendChild(htmlEl("button", {
       type: "button",
       class: "detail-action-link",
-      onClick: async () => {
-        try {
-          await navigator.clipboard?.writeText?.(infoText);
-          state.copyMessage = "已复制课程信息";
-        } catch {
-          state.copyMessage = "请手动复制";
-        }
-        updateUI();
-        setTimeout(() => { state.copyMessage = null; if (state.unlocked) updateUI(); }, 2000);
+      onClick: async event => {
+        const label = event.currentTarget.firstElementChild;
+        const copied = await copyTextSafe(infoText);
+        label.textContent = copied ? "已复制课程信息" : "复制失败，重试";
+        clearTimeout(label.restore);
+        label.restore = setTimeout(() => { label.textContent = "复制线上课信息"; }, 1100);
       },
     }, [htmlEl("span", { text: state.copyMessage || "复制线上课信息" })]));
   }
@@ -5872,6 +5695,8 @@ function buildStudentPickerView() {
 
 function renderMapDynamicLayers(itinerary, focusInfo, nowMs) {
   if (!dom.svg) return;
+  const pillParent = desktopLayout.matches ? dom.mapHeader : dom.mapStage;
+  if (dom.routePill.parentNode !== pillParent) pillParent.append(dom.routePill);
   const gStates = dom.svg.querySelector("#layer-room-states");
   const gRoutes = dom.svg.querySelector("#layer-routes");
   const gLabels = dom.svg.querySelector("#layer-labels-and-markers");
@@ -5898,6 +5723,9 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
 
   const liveLesson = isToday && focusInfo.kind === "current" && focusInfo.lesson ? focusInfo.lesson : null;
   const liveRoomId = itinerary.byUid.get(liveLesson?.lessonUid)?.effectivePhysicalRoomId || null;
+  const next = isToday && state.occupancyMinute === null
+    ? (liveLesson ? focusInfo.nextLesson : focusInfo.kind === "upcoming" ? focusInfo.lesson : null) : null;
+  const nextRoom = itinerary.byUid.get(next?.lessonUid)?.effectivePhysicalRoomId;
   const selectedItem = state.selectedLessonUid ? itinerary.byUid.get(state.selectedLessonUid) || null : null;
   const selectedRoomId = selectedItem && state.subView !== "room"
     ? selectedItem.effectivePhysicalRoomId : state.selectedRoomId;
@@ -5942,6 +5770,7 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
     gLabels.appendChild(svgEl("text", {
       class: labelCls,
       "data-room-label": room.id,
+      "data-next": room.id === nextRoom ? "true" : null,
       "data-favorite": String(favorites.has(room.id)),
       "data-max-label-units": w / (room.id.length * 0.74),
       "data-max-label-landscape": h / (room.id.length * 0.74),
@@ -5954,7 +5783,7 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
       gStates.appendChild(svgEl("rect", {
         class: comparePlan ? "fp-route-room-outline is-compared" : "fp-route-room-outline",
         "data-room-id": room.id,
-        "data-state": isLive ? "live" : "today",
+        "data-state": isLive ? "live" : room.id === nextRoom && !isSelected ? "next" : "today",
         "data-favorite": String(favorites.has(room.id)),
         x: x + 1.5, y: y + 1.5, width: w - 3, height: h - 3, rx: 6,
       }));
@@ -5965,9 +5794,10 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
       const [lx, ly] = room.labelPos;
       gLabels.appendChild(svgEl("text", {
         class: `fp-room-alias ${labelCls}`,
+        "data-scheduled": isMyScheduled && w >= 95 && h >= 130 ? "true" : null,
         "data-favorite": String(favorites.has(room.id)),
-        x: land ? lx - 15 : lx,
-        y: land ? ly : ly + 15,
+        x: land ? lx - 29 : lx,
+        y: land ? ly : ly + 29,
         "data-base-px": desktopLayout.matches ? "7.5" : "7",
       }, room.name));
     }
@@ -6102,7 +5932,7 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
     }
   }
 
-  if (singleRoute.kind === "none") {
+  if (singleRoute.kind === "none" || (desktopLayout.matches && !next && !showPreview && state.occupancyMinute === null)) {
     dom.routePill.hidden = true;
     dom.routePill.innerHTML = "";
   } else {
@@ -6114,7 +5944,10 @@ function renderScheduleModeMap(gStates, gRoutes, gLabels, gHits, itinerary, focu
         : `${singleRoute.label}${singleRoute.isOnline ? " · 线上课" : ""}${singleRoute.gapMinutes !== null && singleRoute.gapMinutes <= 15 ? ` · ${singleRoute.gapMinutes}分` : ""}`;
     const pillNodes = [
       htmlEl("span", { class: "route-pill-dot", "aria-hidden": "true" }),
-      htmlEl("span", { text: showPreview ? `预览 · ${text}` : text }),
+      desktopLayout.matches && !showPreview && next
+        ? htmlEl("span", {class:"sy-leg"}, [createIconSvg("route",15), "下一节", htmlEl("strong",{text:next.startTime}),
+          htmlEl("b",{text}), getRoomById(nextRoom)?.name || ""])
+        : htmlEl("span", { text: showPreview ? `预览 · ${text}` : text }),
     ];
     if (showPreview) {
       pillNodes.push(htmlEl("button", {
@@ -6246,6 +6079,7 @@ function renderOccupancyChart(nowMs) {
   const counts = getLargeRoomCounts(queryMin);
   const activeRooms = counts.free + counts.busy;
   chart.card.dataset.date = state.selectedDate;
+  dom.workspaceStage.toggleAttribute("data-no-occupancy", !available);
   chart.scrubber.disabled = !available;
   const today = state.selectedDate === getBjtParts(nowMs).ymd;
   const dateLabel = today ? "" : `${state.selectedDate.slice(5).replace("-", "/")} · `;
@@ -6278,7 +6112,7 @@ function renderOccupancyChart(nowMs) {
 
 function buildMapLegend() {
   const items = [
-    ["is-busy", "占用"], ["is-large", "空大房"], ["is-small", "空小房"], ["is-live", "已选"],
+    ["is-live", "当前"], ["is-next", "下节"], ["is-busy", "占用"], ["is-large", "空闲"],
   ];
   return htmlEl("div", { class: "map-legend", "aria-label": "平面图图例" }, items.map(([cls, label]) =>
     htmlEl("span", { class: "map-legend-item" }, [
@@ -6292,13 +6126,14 @@ function applyMapDisplay() {
   dom.mapStage.dataset.showZones = String(state.showZones);
   dom.mapStage.dataset.showAliases = String(state.showAliases);
   dom.mapStage.dataset.showDesks = String(state.showDesks);
+  dom.mapHeader.dataset.showRoutes = String(state.showRoutes);
   dom.mapStage.dataset.showRoutes = String(state.showRoutes);
 }
 
 function renderMapOptionsPopover() {
   if (!dom.mapOptionsPopover || !dom.mapOptionsBtn) return;
   dom.mapOptionsBtn.setAttribute("aria-expanded", String(state.mapOptionsOpen));
-  dom.mapOptionsPopover.hidden = !state.mapOptionsOpen;
+  popoverVisibility(dom.mapOptionsPopover, state.mapOptionsOpen);
   if (!state.mapOptionsOpen) return;
 
   const land = isMapLandscape();
@@ -6486,10 +6321,7 @@ function setMapTransform(scale, tx, ty, animate = false) {
 function focusRoomGentlyOnMap(roomId) {
   const room = getRoomById(roomId);
   if (!room || !dom.mapStage || !dom.mapViewport) return;
-  if (desktopLayout.matches && isMapLandscape() && state.scale <= 1.05) {
-    // Full landscape floorplan already shows all 63 rooms clearly; keep steady without jerky zoom!
-    return;
-  }
+
   const pt = svgPointToStageCoords(...room.labelPos);
   const vp = dom.mapViewport.getBoundingClientRect();
   const stage = dom.mapStage.getBoundingClientRect();
@@ -6566,6 +6398,12 @@ function svgPointToStageCoords(sx, sy) {
   return { x: offsetX + vx * scale, y: offsetY + vy * scale };
 }
 
+function interruptMapMotion() {
+  if (!dom.mapTransform?.classList.contains("is-animating")) return;
+  const m = new DOMMatrixReadOnly(getComputedStyle(dom.mapTransform).transform);
+  setMapTransform(m.a, m.m41, m.m42);
+}
+
 function bindMapGestures() {
   const stage = dom.mapStage;
   if (!stage) return;
@@ -6581,6 +6419,7 @@ function bindMapGestures() {
 
   stage.addEventListener("pointerdown", (ev) => {
     if (ev.target.closest("button, .map-island-wrap, .mobile-sheet, .route-pill")) return;
+    interruptMapMotion();
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     moved = false;
 
@@ -6641,6 +6480,7 @@ function bindMapGestures() {
   stage.addEventListener("wheel", (ev) => {
     if (ev.target.closest(".map-island-wrap, .mobile-sheet")) return;
     ev.preventDefault();
+    interruptMapMotion();
     const factor = ev.deltaY < 0 ? 1.12 : 1 / 1.12;
     setMapTransform(state.scale * factor, state.tx, state.ty, false);
   }, { passive: false });
@@ -6719,6 +6559,12 @@ function syncMobileSheetPosition(animate = false, initialVelocity = 0) {
   }
   if (sheetSpring.rafId !== null) return;
 
+  if (typeof requestAnimationFrame !== "function") {
+    dom.mobileSheet.classList.add("is-css-fallback");
+    sheetSpring.x = target;
+    setSheetTranslateY(target);
+    return;
+  }
   const K = 420;
   const C = 34;
   const DT = 1 / 240;
@@ -6782,7 +6628,7 @@ function bindMobileSheetGestures() {
   let metrics = null;
 
   const onDown = (ev) => {
-    if (desktopLayout.matches || ev.target.closest(".sheet-peek-action")) return;
+    if (desktopLayout.matches || ev.button !== 0 || ev.target.closest(".sheet-peek-action,.sy-focus")) return;
     stopSheetSpring();
     sheetSpring.dragging = true;
     startY = ev.clientY;
@@ -6790,7 +6636,7 @@ function bindMobileSheetGestures() {
     delta = 0;
     metrics = computeMobileSheetMetrics();
     samples = [{ y: ev.clientY, t: performance.now() }];
-    ev.currentTarget.setPointerCapture?.(ev.pointerId);
+    (ev.target.closest(".sheet-grabber-btn") || ev.currentTarget).setPointerCapture?.(ev.pointerId);
   };
 
   const onMove = (ev) => {
@@ -6820,6 +6666,9 @@ function bindMobileSheetGestures() {
     else syncMobileSheetPosition(true, vel);
   };
 
+  header.addEventListener("click", ev => {
+    if (ev.detail && Math.abs(delta) > 6) ev.stopImmediatePropagation();
+  }, true);
   for (const el of [header, peekBar]) {
     el.addEventListener("pointerdown", onDown);
     el.addEventListener("pointermove", onMove);
@@ -6830,8 +6679,13 @@ function bindMobileSheetGestures() {
 
 function renderMobileSheet(fullItinerary = null, nowMs = Date.now()) {
   if (!dom.mobileSheet || !state.schedule) return;
-  // Full floor view needs no drawer until a room or lesson is chosen.
-  dom.mobileSheet.hidden = !state.selectedLessonUid && !state.selectedRoomId;
+  const focus = getFocusLessonInfo(state.selectedDate, getDayLessons(state.selectedDate, true), nowMs);
+  const showClock = !state.selectedRoomId && !state.selectedLessonUid && ["current","upcoming"].includes(focus.kind);
+  dom.mobileSheet.hidden = !showClock && !state.selectedLessonUid && !state.selectedRoomId;
+  dom.workspaceStage.toggleAttribute("data-clock", showClock);
+  dom.sheetPeekBar.classList.toggle("is-clock", showClock);
+  dom.sheetHeader.hidden = showClock;
+  dom.sheetPeekBar.inert = false;
   dom.mobileSheet.dataset.state = state.mobileSheetState;
   dom.workspaceStage.dataset.sheet = dom.mobileSheet.hidden ? "none" : state.mobileSheetState;
   dom.sheetBody.inert = state.mobileSheetState !== "expanded";
@@ -6848,6 +6702,15 @@ function renderMobileSheet(fullItinerary = null, nowMs = Date.now()) {
   );
   const queryMin = getOccupancyMinute(nowMs);
 
+  if (showClock) {
+    dom.sheetPeekBar.replaceChildren(buildScheduleHeroCard(itin, focus, nowMs));
+    dom.sheetBody.replaceChildren();
+    state.mobileSheetState = "peek";
+    dom.workspaceStage.dataset.sheet = dom.mobileSheet.dataset.state = "peek";
+    dom.sheetBody.inert = true;
+    syncMobileSheetPosition();
+    return;
+  }
   let title = "苏悦 12F 平面图";
   let sub = formatDateShort(state.selectedDate);
   let bodyContent = null;
@@ -6892,7 +6755,13 @@ async function init() {
   }, true);
   window.addEventListener("resize", hideHoursPopover);
   window.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") hideHoursPopover();
+    if (ev.key !== "Escape" || ev.defaultPrevented || document.querySelector("dialog[open]")) return;
+    hideHoursPopover();
+    if (!state.unlocked) return;
+    if (state.moreMenuOpen) { closeMoreMenu(); dom.moreBtn.focus(); }
+    else if (state.mapOptionsOpen) { state.mapOptionsOpen = false; renderMapOptionsPopover(); }
+    else if (state.monthOpen) { state.monthOpen = false; updateUI(); dom.monthTrigger.focus(); }
+    else if (state.mobileMapOpen && state.mobileSheetState === "expanded") setMobileSheetState("peek");
   });
 
   lockSync = createLockSync(() => {
@@ -6939,7 +6808,11 @@ async function init() {
         selectDate(nowBjt, { userSelected: false, closeMonth: false });
       }
       state.lastKnownBjtDate = nowBjt;
-      updateUI();
+      const now = Date.now();
+      const focus = getFocusLessonInfo(state.selectedDate, getDayLessons(state.selectedDate, true), now);
+      const key = [nowBjt, state.selectedDate, focus.kind, focus.lesson?.lessonUid || "", focus.nextLesson?.lessonUid || ""].join("|");
+      if (key === lastClockBoundaryKey) patchLiveClockNodes(focus, now, true);
+      else updateUI();
       refreshCiphertextInBackground();
     }
   });
@@ -6987,7 +6860,7 @@ async function init() {
       const key=await deriveAesKey("suyue-v4-sample",envelope);
       const schedule=await decryptSchedule(envelope,key);
       if(gen!==state.unlockGeneration)return;
-      state.activeStage=location.hash==="#run"?"workbench":"homework";
+      state.activeStage=location.hash==="#schedule" ? null : location.hash==="#run" ? "workbench" : "homework";
       applyUnlockedSchedule(schedule,envelope,key);
       return;
     }
