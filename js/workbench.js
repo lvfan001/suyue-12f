@@ -1,4 +1,4 @@
-/* suyue-shell-v5.1.1 */
+/* suyue-shell-v5.2.0 */
 // Workbench Tasks cockpit, Obsidian Pine Run capsule, pure-graphic row actions,
 // Augustas-style editorial slide-over review drawers (Feedback & Mock Report),
 // local 127.0.0.1 bridge client, and multi-teacher onboarding importer.
@@ -7,7 +7,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=5.1.1";
+} from "./analytics.js?v=5.2.0";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-teacher-bot-v1";
@@ -1755,16 +1755,18 @@ export function renderWorkbenchView(root, {
     panel.inert = !open;
     (open ? input : button).focus({preventScroll:true});
   };
-  const cmdLabel = el("span", {class:"wb-cmd-lbl", text:"指令", role:"status"});
+  const cmdLabel = el("span", {class:"wb-cmd-lbl sr-only", text:"指令", role:"status"});
   const cmdBtn = el("button", {
-    type:"button", class:"wb-tool-btn wb-cmd-btn", "aria-expanded":String(Boolean(ui.commandOpen)),
+    type:"button", class:"wb-icon-btn wb-cmd-btn" + (ui.commandOpen ? " is-active" : ""),
+    "aria-expanded":String(Boolean(ui.commandOpen)),
+    "aria-label":"展开并复制完整 Run 指令",
     title:"展开并复制完整 Run 指令，再次点击收起",
     onClick:async () => {
       toggle(cmdBtn,commandPane,"commandOpen",preview);
       if (!ui.commandOpen) return;
       await copyCommand();
     }
-  }, [cmdLabel]);
+  }, [icon("command", 16), cmdLabel]);
   let copyTimer, copyRevision = 0;
   async function copyCommand() {
     const revision = ++copyRevision;
@@ -1809,34 +1811,27 @@ export function renderWorkbenchView(root, {
     runTextEl,
   ]);
 
-  // Stage 1: Clean single-row bar — Obsidian Pine Run capsule on left; 备注 / 指令 / ↻ / ↑ on right
+  // Stage 1: Clean single-row bar — Run capsule on left; uniform icon-only 备注 / 指令 / 刷新 on right
   const actionBar = el("header", { class: "wb-action-bar", "aria-label": "工作台操作栏" }, [
     el("div", { class: "wb-bar-primary" }, [runBtn]),
     el("div", { class: "wb-bar-tools" }, [
       el("button", {
         type: "button",
-        class: "wb-tool-btn" + (noteOpen ? " is-active" : "") + (hasNote ? " has-dot" : ""),
+        class: "wb-icon-btn wb-note-btn" + (noteOpen ? " is-active" : "") + (hasNote ? " has-dot" : ""),
         title: "补充备注",
+        "aria-label": "补充备注",
         "aria-expanded": String(noteOpen),
         onClick: e => toggle(e.currentTarget,notePane,"noteOpen",noteInput),
-        text: "备注",
-      }),
+      }, [icon("note", 16)]),
       cmdBtn,
       el("button", {
         type: "button",
-        class: "wb-icon-btn" + (ui.refreshing ? " is-spinning" : ""),
+        class: "wb-icon-btn wb-refresh-btn" + (ui.refreshing ? " is-spinning" : ""),
         disabled: Boolean(ui.refreshing),
         title: ui.refreshing ? "扫描中…" : "实时扫描",
         "aria-label": "实时扫描",
         onClick: onRefreshBridge,
-      }, [icon("refresh", 15)]),
-      el("button", {
-        type: "button",
-        class: "wb-icon-btn",
-        title: "数据源与接入",
-        "aria-label": "数据源与接入",
-        onClick: onOpenSetup,
-      }, [icon("upload", 15)]),
+      }, [icon("refresh", 16)]),
     ]),
   ]);
 

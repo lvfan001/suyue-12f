@@ -287,22 +287,24 @@
 /* ---------- 1. Header landscape: hero art masked into paper ---------- */
 
 .landscape > .subject-stage {
-  content: ""; position: absolute; inset: 0 0 auto 0; height: var(--hero-h, 236px); z-index: -1;
+  content: ""; position: absolute; inset: 0 0 auto 0; height: var(--hero-h, 224px); z-index: -1;
   background: var(--art-header) var(--art-header-pos) / var(--art-header-size) no-repeat;
-  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
-          mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
-  opacity: .96; pointer-events: none;
+  -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,.92) 0%, rgba(0,0,0,.48) 46%, transparent 92%);
+          mask-image: linear-gradient(180deg, rgba(0,0,0,.92) 0%, rgba(0,0,0,.48) 46%, transparent 92%);
+  opacity: .48; pointer-events: none;
 }
-/* vector subject heroes: keep the drawing in the top band beside the date, never under the week strip */
+/* vector subject heroes: keep the drawing soft in the top band beside the date, never competing with week strip */
 :root:is([data-theme^="chem"], [data-theme^="econ"]) .landscape > .subject-stage {
-  background-size: auto var(--art-band, 168px);
-  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 82%);
-          mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 82%);
+  background-size: auto var(--art-band, 162px);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,.88) 0%, rgba(0,0,0,.42) 52%, transparent 80%);
+          mask-image: linear-gradient(180deg, rgba(0,0,0,.88) 0%, rgba(0,0,0,.42) 52%, transparent 80%);
+  opacity: .38;
 }
 :root[data-theme="green"] .landscape > .subject-stage {
-  -webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0,0,0,.85) 50%, transparent 100%),
-                      linear-gradient(90deg, rgba(0,0,0,.35), #000 60%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,.92) 0%, rgba(0,0,0,.48) 48%, transparent 92%),
+                      linear-gradient(90deg, rgba(0,0,0,.22), #000 62%);
   -webkit-mask-composite: source-in; mask-composite: intersect;
+  opacity: .48;
 }
 
 /* ---------- 2. Week strip: selected-day chip shape + load glyph ---------- */
@@ -411,22 +413,18 @@
 .subject-footer { background: var(--motif-footer) center bottom / 100% 100% no-repeat; opacity: .9; pointer-events: none; }
 :root[data-theme="green"] .subject-footer { background-size: auto 100%; background-repeat: repeat-x; }
 
-/* ---------- 7. Tab bar / rail active glyph ---------- */
-:is(.mobile-nav,.app-rail) button[data-nav-id][aria-pressed=true]::before {
-  content: ""; position: absolute; inset: 2px 0 auto; height:32px; pointer-events:none;
-  background: var(--motif-glyph) center / contain no-repeat; opacity: .28;
-}
+/* ---------- 7. Tab bar / rail active state (minimalist, zero subject motifs) ---------- */
 :is(.mobile-nav,.app-rail) button[data-nav-id][aria-pressed=true] { color: var(--key); }
 
 .map-stage { background-color: var(--map-canvas); }
-.map-stage::before { /* texture in the empty canvas, never on rooms (rooms paint on top) */
+.map-stage::before { /* subtle texture in the empty canvas, never competing with rooms */
   content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: var(--motif-texture) 0 0 / auto repeat; opacity: .9;
-  -webkit-mask-image: radial-gradient(130% 100% at 100% 100%, #000 0%, transparent 70%);
-          mask-image: radial-gradient(130% 100% at 100% 100%, #000 0%, transparent 70%);
+  background: var(--motif-texture) 0 0 / auto repeat; opacity: .34;
+  -webkit-mask-image: radial-gradient(120% 90% at 100% 100%, #000 0%, transparent 68%);
+          mask-image: radial-gradient(120% 90% at 100% 100%, #000 0%, transparent 68%);
 }
 .map-stage::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: var(--art-ambient) center / cover no-repeat; opacity: .55;
+  background: var(--art-ambient) center / cover no-repeat; opacity: .20;
 }
-:root[data-theme="green"] .map-stage::after { opacity: .28; }
+:root[data-theme="green"] .map-stage::after { opacity: .16; }

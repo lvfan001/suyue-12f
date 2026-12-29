@@ -1,8 +1,8 @@
-/* suyue-shell-v5.1.1 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.1.1";
-import { createStudio, landscape } from "./studio.js?v=5.1.1";
-import { receipts, mode as siteMode, pagesGateway } from "./receipts.js?v=5.1.1";
-import { parseAndStripClaimHash, clearPendingClaim, hasPendingClaim, createDirectGateway } from "./direct-gateway.js?v=5.1.1";
+/* suyue-shell-v5.2.0 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.2.0";
+import { createStudio, landscape } from "./studio.js?v=5.2.0";
+import { receipts, mode as siteMode, pagesGateway } from "./receipts.js?v=5.2.0";
+import { parseAndStripClaimHash, clearPendingClaim, hasPendingClaim, createDirectGateway } from "./direct-gateway.js?v=5.2.0";
 import {
   viewBox,
   shell,
@@ -12,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.1.1";
+} from "./floorplan-data.js?v=5.2.0";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -24,7 +24,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.1.1";
+} from "./crypto.js?v=5.2.0";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -38,7 +38,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.1.1";
+} from "./proxy-client.js?v=5.2.0";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -51,16 +51,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.1.1";
-import { createPreferences } from "./preferences.js?v=5.1.1";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.1.1";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.1.1";
+} from "./routing.js?v=5.2.0";
+import { createPreferences } from "./preferences.js?v=5.2.0";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.2.0";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.2.0";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.1.1";
+} from "./analytics.js?v=5.2.0";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -76,7 +76,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.1.1";
+} from "./workbench.js?v=5.2.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const lite = location.pathname.startsWith("/suyue-12f-lite/");
@@ -695,6 +695,12 @@ function createIconSvg(name, size = 18) {
   } else if (name === "online") {
     svg.appendChild(svgEl("rect", { x: 2.5, y: 6, width: 13.5, height: 12, rx: 2.5, "stroke-width": 2 }));
     svg.appendChild(svgEl("path", { d: "m16 10 5-2.8v9.6L16 14", "stroke-width": 2 }));
+  } else if (name === "note") {
+    svg.appendChild(svgEl("path", { d: "M12 20h8" }));
+    svg.appendChild(svgEl("path", { d: "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" }));
+  } else if (name === "command") {
+    svg.appendChild(svgEl("polyline", { points: "5 8 10 12 5 16" }));
+    svg.appendChild(svgEl("line", { x1: 12, y1: 16, x2: 19, y2: 16 }));
   }
   return svg;
 }
@@ -1574,7 +1580,7 @@ function syncRefreshButtons() {
         ? "刷新失败 · 点击重试"
         : state.updateAvailable
           ? "发现新版本 · 点击刷新更新"
-          : `点击刷新 · 上次同步 ${formatUpdatedClock()}`;
+          : `点击刷新数据 · 上次同步 ${formatUpdatedClock()}`;
 
   const buttons = [dom.railRefreshBtn, dom.mobileRefreshBtn].filter(Boolean);
   for (const btn of buttons) {
@@ -3071,13 +3077,20 @@ function createDesktopRail() {
 
   const railRefreshBtn = bindPress(htmlEl("button", {
     type: "button",
-    class: "rail-btn rail-refresh-btn",
+    class: "sy-rail-mark rail-refresh-btn",
     "data-rail-id": "refresh",
     "data-refresh-state": state.refreshUiState || "idle",
-    "data-tooltip": `点击刷新 · 上次同步 ${formatUpdatedClock()}`,
-    "aria-label": `点击刷新 · 上次同步 ${formatUpdatedClock()}`,
+    "data-tooltip": `点击刷新数据 · 上次同步 ${formatUpdatedClock()}`,
+    title: "点击刷新数据",
+    "aria-label": "刷新数据",
     onClick: () => manualRefresh(),
-  }, [createRefreshButtonInner(20)]));
+  }, [
+    htmlEl("span", { class: "rail-mark-text", "aria-hidden": "true" }, [
+      "12",
+      htmlEl("sup", { text: "f" }),
+    ]),
+    htmlEl("span", { class: "rail-mark-spin", "aria-hidden": "true" }, [createRefreshButtonInner(17)]),
+  ]));
 
   const exportBtn = htmlEl("button", {
     type: "button",
@@ -3120,12 +3133,12 @@ function createDesktopRail() {
   });
 
   const rail = htmlEl("nav", { class: "app-rail", "aria-label": "主导航栏" }, [
-    htmlEl("span", {class:"sy-rail-mark",text:"12ᶠ", "aria-hidden":"true"}),
+    railRefreshBtn,
     htmlEl("div", { class: "rail-divider", "aria-hidden": "true" }),
     navGroup,
     htmlEl("div", { class: "rail-spacer", "aria-hidden": "true" }),
     htmlEl("div", { class: "rail-divider", "aria-hidden": "true" }),
-    htmlEl("div", { class: "rail-group rail-util-group" }, [railRefreshBtn, exportBtn, lockBtn]),
+    htmlEl("div", { class: "rail-group rail-util-group" }, [exportBtn, lockBtn]),
   ]);
 
   return {

@@ -17,9 +17,52 @@
 html,body { background:var(--paper) }
 .app-shell .wb-group-head small,.app-shell .day-rec-date { color:var(--muted) }
 .time-header .time-meta span { color:var(--data) }
+/* Calm, solid Timeline canvas & crisp foreground/background separation across all 5 themes */
+.timeline > .landscape { opacity:.12; pointer-events:none }
+.timeline .time-header { background:var(--surface); border-bottom:1px solid var(--rule-strong) }
+.timeline .time-scroll { background:var(--paper) }
+.timeline .time-heads { background:var(--surface); border-bottom:1px solid var(--rule-strong) }
+.timeline .time-corner, .timeline .time-axis { background:var(--surface); border-right:1px solid var(--rule) }
+.timeline .time-column { background-color:var(--surface); border-left:1px solid var(--rule) }
+.timeline .time-column.is-outside, .timeline .time-outside { background-color:var(--paper) }
+.timeline .time-column.is-selected { background-color:color-mix(in srgb, var(--key) 7%, var(--surface)) }
+.timeline .time-heading[aria-current="date"] { background:color-mix(in srgb, var(--key) 10%, var(--surface)) }
+.timeline .time-now { background:var(--key); height:2px; z-index:4 }
+.timeline .time-now::before { background:var(--key); box-shadow:0 0 0 3px var(--key-soft) }
+.timeline .time-clock { background:var(--key); color:var(--on-key); font-weight:700 }
+.timeline .time-event {
+  background:color-mix(in srgb, var(--bar) 16%, var(--surface));
+  border:1px solid color-mix(in srgb, var(--bar) 42%, var(--rule-strong));
+  box-shadow:var(--specular), 0 2px 6px -2px rgba(0,0,0,.14);
+}
+:root:is([data-theme="green"],[data-theme="chem-dark"],[data-theme="econ-dark"]) .timeline .time-event {
+  background:color-mix(in srgb, var(--bar) 20%, var(--surface-2));
+  border-color:color-mix(in srgb, var(--bar) 46%, var(--rule-strong));
+  box-shadow:var(--specular), 0 4px 12px -4px rgba(0,0,0,.45);
+}
+.timeline .time-event .te-time { color:var(--ink) }
+.timeline .time-event .time-names { color:var(--ink) }
+.timeline .time-event .time-course { color:var(--ink-2) }
+.timeline .time-month { background:var(--paper); border-top:1px solid var(--rule) }
+.timeline .time-month-head { background:var(--surface); border-bottom:1px solid var(--rule-strong) }
+.timeline .time-cell { background:var(--surface); border-color:var(--rule) }
+.timeline .time-cell:disabled { background:var(--paper) }
+.timeline .time-cell[aria-current="date"] { background:color-mix(in srgb, var(--key) 9%, var(--surface)); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--key) 38%, transparent) }
 .time-cell[aria-pressed=true] .time-month-track.has-lessons { background:var(--surface-2) }
 .time-month-bar,.time-month.is-zoom-detailed .time-month-bar {
-  background:color-mix(in srgb,var(--bar) 17%,var(--surface)); color:var(--ink); box-shadow:var(--specular)
+  background:color-mix(in srgb,var(--bar) 18%,var(--surface));
+  border:1px solid color-mix(in srgb,var(--bar) 38%,var(--rule-strong));
+  color:var(--ink); box-shadow:var(--specular);
+}
+:root:is([data-theme="green"],[data-theme="chem-dark"],[data-theme="econ-dark"]) :is(.time-month-bar,.time-month.is-zoom-detailed .time-month-bar) {
+  background:color-mix(in srgb,var(--bar) 22%,var(--surface-2));
+}
+.sy-schedule .sy-header::after {
+  content:""; position:absolute; inset:0; z-index:-1; pointer-events:none;
+  background:linear-gradient(180deg, color-mix(in srgb, var(--paper) 28%, transparent) 0%, color-mix(in srgb, var(--paper) 68%, transparent) 100%);
+}
+.sy-schedule .week-strip-wrap {
+  background:linear-gradient(180deg, color-mix(in srgb, var(--paper) 68%, transparent) 0%, var(--paper) 100%);
 }
 :root[data-theme=green] .week-strip .sy-day .day-wd { color:var(--data) }
 :root[data-theme=green] .week-strip .sy-day:is([aria-pressed=true],[data-today=true]) .day-wd { color:var(--key) }
@@ -132,8 +175,9 @@ html,body { background:var(--paper) }
 @media(min-width:1024px) {
   .sy-tools .mobile-refresh-btn { display:none }
   :is(.studio-stage,.workbench-stage,.analytics-stage,.timeline) > .landscape > .subject-stage { display:none }
-  :is(.studio-stage,.workbench-stage,.analytics-stage,.timeline) > .landscape { background:var(--art-ambient) center/cover no-repeat }
-  :root[data-theme=green] :is(.studio-stage,.workbench-stage,.analytics-stage,.timeline) > .landscape { opacity:.55 }
+  :is(.studio-stage,.workbench-stage,.analytics-stage) > .landscape { background:var(--art-ambient) center/cover no-repeat; opacity:.34 }
+  :root[data-theme=green] :is(.studio-stage,.workbench-stage,.analytics-stage) > .landscape { opacity:.32 }
+  .timeline > .landscape { background:none; opacity:0 }
   .studio .people { background:var(--surface); border-radius:18px; padding:0 16px; border:1px solid var(--rule); box-shadow:var(--elev-card) }
   .studio .search { max-width:240px; width:40% }
   .app-shell .wb-action-bar,.app-shell .workbench-stage .wb-scroll,.app-shell .wb-note-bar { width:min(100%,920px); margin-inline:auto; padding-inline:45px }
@@ -176,9 +220,31 @@ html,body { background:var(--paper) }
 .app-shell .wb-run-btn { width:100px; height:38px; padding:0 6px; gap:5px; background:var(--key); color:var(--on); box-shadow:var(--specular); opacity:1; transition:transform 160ms var(--ease-out),background-color 180ms var(--ease-out) }
 .app-shell .wb-run-btn:active:not(:disabled) { transform:scale(.96); transition-duration:90ms,180ms }
 .app-shell .wb-run-btn:is([data-result="已超时"],[data-result="失败"],[data-result="待核对"]) { background:var(--surface); color:var(--warn); border-color:currentColor }
-.app-shell .wb-action-bar :is(.wb-tool-btn,.wb-icon-btn) { background:var(--surface); min-height:36px }
-.app-shell .wb-action-bar .wb-cmd-btn { width:60px; padding:0 5px }
-.app-shell .wb-action-bar [aria-expanded=true] { color:var(--key); border-color:var(--key) }
+.app-shell .wb-action-bar .wb-bar-tools { gap:8px }
+.app-shell .wb-action-bar .wb-icon-btn {
+  position:relative; width:36px; height:36px; min-width:36px; min-height:36px; padding:0;
+  border-radius:10px; display:inline-grid; place-items:center;
+  background:var(--surface); border:1px solid var(--rule-strong);
+  box-shadow:var(--specular); color:var(--data);
+  transition:background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 120ms var(--ease-out);
+}
+.app-shell .wb-action-bar .wb-icon-btn:hover:not(:disabled) {
+  background:var(--key-soft); color:var(--key); border-color:color-mix(in srgb,var(--key) 45%,var(--rule-strong));
+}
+.app-shell .wb-action-bar .wb-icon-btn:active:not(:disabled) { transform:scale(.95) }
+.app-shell .wb-action-bar .wb-icon-btn:is([aria-expanded=true],.is-active) {
+  background:var(--key-soft); color:var(--key); border-color:var(--key);
+}
+.app-shell .wb-action-bar .wb-icon-btn.has-dot::after {
+  content:""; position:absolute; top:6px; right:6px; width:6px; height:6px;
+  border-radius:50%; background:var(--key); box-shadow:0 0 0 1.5px var(--surface);
+}
+.app-shell .wb-action-bar .wb-cmd-btn[data-copied=true] { color:var(--key); border-color:var(--key) }
+.app-shell .wb-action-bar .wb-cmd-btn[data-copied=false] { color:var(--data) }
+.sr-only {
+  position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+  overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;
+}
 .wb-disclosure { display:grid; flex:none; grid-template-rows:0fr; transition:grid-template-rows 170ms var(--ease-out) }
 .wb-disclosure[data-open=true] { grid-template-rows:1fr; transition-duration:220ms }
 .wb-clip { overflow:hidden; min-height:0; display:flex; align-items:center; gap:8px }
@@ -201,19 +267,14 @@ html,body { background:var(--paper) }
   .workspace-stage[data-no-occupancy] .occupancy-head { margin:0 }
   .workspace-stage[data-no-occupancy] { --tools-bottom:calc(54px + var(--peek-height)) }
   .studio .v-heading { height:104px }
-  .studio .themegrid { gap:10px }
   .studio.settings { padding-inline:14px }
-  .studio.settings .sy-swatch { aspect-ratio:2 }
-  .studio .settings-line { background:var(--surface); padding:6px 10px }
-  .studio .settings-line:first-of-type { margin-top:10px }
   .app-shell .wb-mobile-top { padding-block:18px 16px }
   .app-shell .workbench-stage .landscape .subject-stage { mask-image:linear-gradient(#000 0,transparent 84px) }
 }
 @media(max-width:360px) {
   .workbench-stage .wb-action-bar { padding-inline:9px }
   .app-shell .wb-run-btn { width:84px }
-  .app-shell .wb-action-bar .wb-cmd-btn { width:52px }
-  .app-shell .wb-action-bar .wb-icon-btn { width:32px; min-width:32px }
+  .app-shell .wb-action-bar .wb-icon-btn { width:36px; height:36px; min-width:36px; min-height:36px }
   .studio.library .seg button { padding-inline:10px }
 }
 @media(prefers-reduced-motion:reduce) {
@@ -221,9 +282,12 @@ html,body { background:var(--paper) }
   .is-pressed,.wb-run-btn:active,.themegrid button:active,.wb-tool-btn:active,.wb-act-btn:active,.day-cell:active { transform:none!important }
 }
 
-.settings-actions { background:var(--surface); border-radius:16px; align-self:start; border:1px solid var(--rule); box-shadow:var(--elev-card); overflow:hidden }
-.studio .settings-actions .settings-line { display:grid; gap:0; padding:5px 10px; font-size:11px; border-radius:0 }
+.settings-actions { background:var(--surface); border-radius:16px; border:1px solid var(--rule); box-shadow:var(--elev-card); overflow:hidden }
+.studio .settings-actions .settings-line { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; font-size:13px; border-radius:0; background:transparent; margin-top:0 }
 .studio .settings-actions .settings-line:first-child { border-top:none }
-.studio .settings-actions .settings-line button { font-size:13px; color:var(--ink); background:none; box-shadow:none; border:none; padding:6px 0; flex-direction:row; justify-content:space-between; min-height:35px; text-align:left }
-.settings-line button::after { content:"›"; color:var(--key); float:right }
-@media(max-width:1023px) { .studio.settings .sy-swatch { aspect-ratio:1.7 } }
+.studio .settings-actions .settings-line .settings-line-label { color:var(--ink); font-weight:500 }
+.studio .settings-actions .settings-line .settings-line-note { color:var(--muted); font-size:12px }
+.studio .settings-actions .settings-line button { font-size:13px; color:var(--key); background:var(--key-soft); box-shadow:none; border:1px solid color-mix(in srgb,var(--key) 28%,var(--rule)); border-radius:999px; padding:6px 14px; min-height:32px; flex:none }
+.studio .settings-actions .settings-line button:hover { border-color:var(--key) }
+.studio .settings-actions .settings-line button::after { content:none }
+@media(max-width:767px) { .studio.settings .sy-swatch { aspect-ratio:1.65 } }

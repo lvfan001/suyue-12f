@@ -1,4 +1,4 @@
-/* suyue-shell-v5.1.1 */
+/* suyue-shell-v5.2.0 */
 // Student learning analytics view: unified Quiet-Luxury Warm-Paper / Pine / Slate
 // editorial format compatible with encrypted snapshots, local 127.0.0.1 bridge,
 // raw full_student_data.json, existing dashboard HTML exports, and built-in AI prompt import.
@@ -738,16 +738,6 @@ export function renderAnalyticsView(root, {
         class: "wb-source-pill tabular",
         text: dataset.updatedAt,
       }) : null,
-    ]),
-    el("div", { class: "wb-header-actions" }, [
-      el("button", {
-        type: "button", class: "wb-ghost-btn",
-        onClick: onOpenSetup,
-      }, [icon("upload", 15), "数据源"]),
-      onJumpWorkbench ? el("button", {
-        type: "button", class: "wb-ghost-btn",
-        onClick: () => onJumpWorkbench(ui.selectedStudent !== "__ALL__" ? ui.selectedStudent : null),
-      }, ["工作台 →"]) : null,
     ]),
   ]);
 

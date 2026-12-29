@@ -1,5 +1,5 @@
-/* suyue-shell-v5.1.1 */
-import { sparkline, updateDial } from "../kit/dial.js?v=5.1.1";
+/* suyue-shell-v5.2.0 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.2.0";
 
 const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
 
@@ -167,26 +167,35 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
           : mode === "sample"
             ? "样例 · Run 沙盒"
             : "公网只读壳 · 尚未认领设备";
-    const panel = el("section", { class: "studio settings" }, [
-      header("设置"),
-      el("h2", { text: "外观" }),
-      el("div", { class: "themegrid" }, [...choices, el("section",{class:"settings-actions"}, [
+    const actionRows = [
       el("div", { class: "settings-line" }, [
-        label("", connLabel),
+        label("settings-line-label", connLabel),
         directInfo
           ? btn("解除本机绑定", () => revokeDevice?.())
           : mode === "private" || mode === "workspace"
             ? btn("设备授权", setup)
-            : label("", "请用 Mac 认领链接打开本页"),
+            : label("settings-line-note", "请用 Mac 认领链接打开本页"),
       ]),
-      !directInfo && mode === "workspace" ? el("div", {class:"settings-line"}, [
-        label("", "本地数据"), btn("导入文件", localFiles),
+      !directInfo && mode === "workspace" ? el("div", { class: "settings-line" }, [
+        label("settings-line-label", "本地数据"),
+        btn("导入文件", localFiles),
       ]) : null,
-      el("div", { class: "settings-line" }, [
-        label("", "苏悦 12F · v5.1.1"),
-        directInfo ? label("", "免口令直连") : btn("锁定", lock),
-      ]),
-      ])]),
+      !directInfo ? el("div", { class: "settings-line" }, [
+        label("settings-line-label", "会话安全"),
+        btn("锁定", lock),
+      ]) : null,
+    ].filter(Boolean);
+    const footerNotes = [
+      label("settings-version", "苏悦 12F · v5.2.0"),
+      directInfo ? label("settings-mode-tag", "免口令直连") : null,
+    ].filter(Boolean);
+    const panel = el("section", { class: "studio settings" }, [
+      header("设置"),
+      el("h2", { text: "外观" }),
+      el("div", { class: "themegrid", role: "group", "aria-label": "外观主题" }, choices),
+      el("h2", { class: "settings-subhead", text: "连接与设备" }),
+      el("section", { class: "settings-actions" }, actionRows),
+      el("footer", { class: "settings-footer" }, footerNotes),
     ]);
     root.replaceChildren(landscape(), panel);
   }
@@ -376,16 +385,59 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
     ]));
   }
 
+  function resolveQuestionPage(item, pages) {
+    const count = Array.isArray(pages) ? pages.length : 0;
+    if (!item || !count) return null;
+    const validZero = v => Number.isInteger(v) && v >= 0 && v < count ? v : null;
+    const validOne = v => Number.isInteger(v) && v >= 1 && v <= count ? v - 1 : null;
+    for (const k of ["page", "pageIndex", "answerCardIndex"]) {
+      const idx = validZero(item[k]);
+      if (idx !== null) return idx;
+    }
+    for (const k of ["answerPage", "pageNo", "pageNum"]) {
+      const idx = validOne(item[k]);
+      if (idx !== null) return idx;
+    }
+    if (Array.isArray(item.pages) && item.pages.length) {
+      for (const entry of item.pages) {
+        const idx = validZero(entry);
+        if (idx !== null) return idx;
+        if (typeof entry === "string") {
+          const found = pages.indexOf(entry);
+          if (found >= 0) return found;
+        }
+      }
+    }
+    const regionSources = [
+      ...(Array.isArray(item.regions) ? item.regions : []),
+      ...(Array.isArray(item.boxes) ? item.boxes : []),
+      ...(Array.isArray(item.answerRegions) ? item.answerRegions : []),
+      ...(item.box && typeof item.box === "object" ? [item.box] : []),
+    ];
+    for (const reg of regionSources) {
+      const idx = resolveQuestionPage(reg, pages);
+      if (idx !== null) return idx;
+    }
+    return null;
+  }
+
   function applyResolvedSrc(img, src) {
     if (!src) return;
+    img.dataset.loading = "true";
+    const clearLoading = () => { delete img.dataset.loading; };
+    img.onload = clearLoading;
+    img.onerror = () => { clearLoading(); img.alt = "图片加载失败"; };
     if (resolveImage && !src.startsWith("data:") && !src.startsWith("blob:")) {
+      const changed = img.dataset.rawSrc !== src;
       img.dataset.rawSrc = src;
+      if (changed) img.removeAttribute("src");
       Promise.resolve(resolveImage(src)).then(resolved => {
         if (img.dataset.rawSrc === src && resolved) img.src = resolved;
       }).catch(() => {
-        if (img.dataset.rawSrc === src) img.alt = "图片加载失败";
+        if (img.dataset.rawSrc === src) { clearLoading(); img.alt = "图片加载失败"; }
       });
     } else {
+      img.dataset.rawSrc = src;
       img.src = src;
     }
   }
@@ -450,62 +502,83 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
     score.textContent = !data.submitted ? "未交" : !data.graded ? "待批改" :
       (data.score ?? row.score ?? "—") + " / " + (data.total ?? row.total ?? "—");
     num.textContent = data.count + " 道大题 · " + questions.length + " 个小问";
-    let current = questions[0], lost = false, page = current.page ?? 0, zoom = 1, side = 0;
+    let current = questions[0], lost = false, page = resolveQuestionPage(current, pages) ?? 0, zoom = 1;
     const strip = el("div", { class: "question-strip" });
     const bodies = el("div", { class: "lecture-bodies" });
-    const chooser = el("div", { class: "seg mobile-sides" });
     const { input, wrap } = inputSearch("题号、来源卷、知识点");
     const filter = btn("失分题", () => { lost = !lost; drawStrip(); }, { "aria-pressed": "false", class: "lost" });
     const controls = el("div", { class: "question-tools" }, [filter, wrap]);
     const source = el("div", { class: "question-meta" });
     const answer = el("details", { class: "answer-key" });
-    canvas.append(controls, strip, source, chooser, bodies, answer);
+    canvas.append(controls, strip, source, bodies);
     input.addEventListener("input", drawStrip);
 
-    function showSide(i) {
-      side = i;
-      bodies.dataset.side = String(i);
-      chooser.replaceChildren(...["原题", "学生作答"].map((t, n) => btn(t, () => showSide(n), { "aria-pressed": String(i === n) })));
-    }
     function drawBodies() {
       const q = current;
-      source.replaceChildren(label("number", q.label), label("", [q.source, ...q.tags].filter(Boolean).join(" · ")));
-      const original = el("section", { class: "pane original" }, [el("h3", { text: "原题" }),
-        el("div", { class: "paper-sheet" }, renderContentBlocks(q.stem, "暂无题干"))]);
-      const response = el("section", { class: "pane response" }, [el("h3", { text: "学生作答" })]);
-      const note = label("page-note", q.page == null ? "手动翻页" : "已定位");
+      const mappedPage = resolveQuestionPage(q, pages);
+      if (mappedPage != null) page = mappedPage;
+      else if (page >= pages.length) page = 0;
+
+      const scoreTag = q.earned != null && q.max != null ? `${fmtNum(q.earned)} / ${fmtNum(q.max)}` : (q.max != null ? `满分 ${fmtNum(q.max)}` : "");
+      source.replaceChildren(
+        label("number", q.label),
+        scoreTag ? el("span", { class: `class-q-pill ${q.earned != null && q.max > 0 ? rateTier(Math.round(q.earned * 100 / q.max)) : ""}`, text: scoreTag }) : null,
+        label("", [q.source, ...q.tags].filter(Boolean).join(" · ")),
+      );
+
+      answer.open = false;
+      answer.replaceChildren(el("summary", { text: "标答" }), el("div", { class: "paper-sheet" }, renderContentBlocks(q.solution, "暂无标答")));
+      const original = el("section", { class: "pane original" }, [
+        el("div", { class: "pane-head" }, [el("h3", { text: "原题" })]),
+        el("div", { class: "paper-sheet" }, renderContentBlocks(q.stem, "暂无题干")),
+        answer,
+      ]);
+
+      const response = el("section", { class: "pane response" });
+      const titleLabel = el("h3", { text: scoreTag ? `学生作答 · ${scoreTag}` : "学生作答" });
+      const note = label("page-note", mappedPage === page ? "已定位" : "手动翻页");
+      const toolbarLeft = el("div", { class: "response-toolbar-left" }, [titleLabel, pages.length ? note : null]);
+      const toolbar = el("div", { class: "response-toolbar" }, [toolbarLeft]);
+      response.append(toolbar);
+
       if (q.student.length || !pages.length) {
         response.append(el("div", { class: "paper-sheet" }, renderContentBlocks(q.student, data.submitted ? "暂无作答内容" : "未交")));
       }
       if (pages.length) {
         const viewer = el("div", { class: "page-window" });
         const image = el("img", { alt: "手写答卷", referrerpolicy: "no-referrer" });
-        const index = label("", ""), scale = label("", "");
+        const index = label("page-index", ""), scale = label("page-scale", "");
         const prev = btn("‹", () => flip(page - 1), { "aria-label": "上一页" });
         const next = btn("›", () => flip(page + 1), { "aria-label": "下一页" });
         function resize(n) {
-          zoom = Math.min(4, Math.max(0.5, n));
-          image.style.width = zoom * 100 + "%"; scale.textContent = Math.round(zoom * 100) + "%";
+          zoom = Math.min(3, Math.max(0.5, n));
+          image.style.width = zoom * 100 + "%";
+          viewer.dataset.zoomed = String(zoom > 1.01);
+          scale.textContent = Math.round(zoom * 100) + "%";
         }
         function flip(n) {
           page = Math.max(0, Math.min(n, pages.length - 1));
+          image.dataset.page = String(page);
           applyResolvedSrc(image, pages[page]);
-          viewer.scrollTo(0, 0);
           prev.disabled = page === 0; next.disabled = page === pages.length - 1;
-          index.textContent = (page + 1) + " / " + pages.length;
-          note.textContent = q.page === page ? "已定位" : "手动翻页";
+          index.textContent = `第 ${page + 1} / ${pages.length} 页`;
+          const located = mappedPage != null && mappedPage === page;
+          note.textContent = located ? "已定位" : "手动翻页";
+          note.classList.toggle("is-located", located);
+          viewer.dataset.page = String(page + 1);
         }
         viewer.append(image);
-        response.append(el("div", { class: "page-tools" }, [note, prev, index, next,
+        toolbar.append(el("div", { class: "page-tools" }, [
+          prev, index, next,
+          el("span", { class: "page-tools-sep", "aria-hidden": "true" }),
           btn("−", () => resize(zoom - 0.25), { "aria-label": "缩小" }), scale,
-          btn("+", () => resize(zoom + 0.25), { "aria-label": "放大" })]), viewer);
+          btn("+", () => resize(zoom + 0.25), { "aria-label": "放大" }),
+        ]));
+        response.append(viewer);
         flip(page); resize(zoom);
       }
       if (q.remark) response.append(el("p", { class: "remark", text: q.remark }));
       bodies.replaceChildren(original, response);
-      answer.open = false;
-      answer.replaceChildren(el("summary", { text: "标答" }), el("div", { class: "paper-sheet" }, renderContentBlocks(q.solution, "暂无标答")));
-      showSide(side);
     }
     function drawStrip() {
       const term = input.value.trim().toLowerCase();
@@ -514,7 +587,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
         [q.label, q.label.replace(/[()]/g, ""), q.source, ...q.tags].some(v => String(v).toLowerCase().includes(term)));
       filter.setAttribute("aria-pressed", String(lost));
       strip.replaceChildren();
-      for (const node of [source, chooser, bodies, answer]) node.hidden = !visible.length;
+      for (const node of [source, bodies]) node.hidden = !visible.length;
       if (!visible.length) { strip.append(label("no-record", "没有匹配的小问")); return; }
       if (!visible.includes(current)) current = visible[0];
       for (const q of visible) {
@@ -525,7 +598,8 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
           el("b", { text: q.label }), el("small", { text: (q.earned ?? "—") + "/" + (q.max ?? "—") }),
         ]));
       }
-      if (current.page != null) page = current.page;
+      const mapped = resolveQuestionPage(current, pages);
+      if (mapped != null) page = mapped;
       drawBodies();
     }
     drawStrip();
@@ -598,7 +672,6 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
     let selectedUid = data.students?.find(s => s.submitted)?.studentUid || data.students?.[0]?.studentUid || "";
     let page = 0;
     let zoom = 1;
-    let side = 0;
 
     const sortSeg = el("div", { class: "seg sort-seg", role: "group", "aria-label": "题目排序" });
     const hardFilter = btn("易错题", () => { onlyHard = !onlyHard; drawStrip(); }, { "aria-pressed": "false", class: "lost" });
@@ -607,10 +680,9 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
     const strip = el("div", { class: "question-strip is-class-strip" });
     const source = el("div", { class: "question-meta" });
     const switcher = el("div", { class: "student-switcher", role: "tablist", "aria-label": "切换学生作答" });
-    const chooser = el("div", { class: "seg mobile-sides" });
     const bodies = el("div", { class: "lecture-bodies" });
     const answer = el("details", { class: "answer-key" });
-    canvas.append(controls, strip, source, switcher, chooser, bodies, answer);
+    canvas.append(controls, strip, source, switcher, bodies);
     input.addEventListener("input", drawStrip);
 
     function drawSortSeg() {
@@ -624,12 +696,6 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       }, { "aria-pressed": String(sortByHard === val), "data-sort": val ? "hardest" : "order" })));
     }
 
-    function showSide(i) {
-      side = i;
-      bodies.dataset.side = String(i);
-      chooser.replaceChildren(...["原题", "学生作答"].map((t, n) => btn(t, () => showSide(n), { "aria-pressed": String(i === n) })));
-    }
-
     function drawBodies() {
       const q = current;
       const attempts = q.attempts || [];
@@ -637,7 +703,8 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       if (attempt) selectedUid = attempt.studentUid;
       const stu = studentsByUid.get(selectedUid) || {};
       const pages = stu.pages || [];
-      if (attempt?.page != null) page = attempt.page;
+      const mappedPage = resolveQuestionPage(attempt, pages) ?? resolveQuestionPage(q, pages);
+      if (mappedPage != null) page = mappedPage;
       else if (page >= pages.length) page = 0;
 
       const rateText = q.avgRate != null ? `得分率 ${Math.round(q.avgRate)}%` : "待批改";
@@ -670,7 +737,9 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
           "aria-pressed": String(a.studentUid === selectedUid),
           onClick: () => {
             selectedUid = a.studentUid;
-            if (a.page != null) page = a.page;
+            const nextStu = studentsByUid.get(selectedUid) || {};
+            const nextPage = resolveQuestionPage(a, nextStu.pages || []);
+            if (nextPage != null) page = nextPage;
             drawBodies();
           },
         }, [
@@ -679,16 +748,25 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
         ]);
       }));
 
+      answer.open = false;
+      answer.replaceChildren(el("summary", { text: "标答" }), el("div", { class: "paper-sheet" }, renderContentBlocks(q.solution, "暂无标答")));
       const original = el("section", { class: "pane original" }, [
-        el("h3", { text: "原题" }),
+        el("div", { class: "pane-head" }, [el("h3", { text: "原题" })]),
         el("div", { class: "paper-sheet" }, renderContentBlocks(q.stem, "暂无题干")),
+        answer,
       ]);
 
       const stuHeader = attempt
         ? `${attempt.student} 作答 · ${!attempt.submitted ? "未交" : attempt.earned != null ? `${fmtNum(attempt.earned)} / ${fmtNum(attempt.max)}` : "待批改"}`
         : "学生作答";
-      const response = el("section", { class: "pane response" }, [el("h3", { text: stuHeader })]);
-      const note = label("page-note", attempt?.page == null ? "手动翻页" : "已定位");
+      const response = el("section", { class: "pane response" });
+      const note = label("page-note", mappedPage === page ? "已定位" : "手动翻页");
+      const toolbarLeft = el("div", { class: "response-toolbar-left" }, [
+        el("h3", { text: stuHeader }),
+        attempt?.submitted && pages.length ? note : null,
+      ]);
+      const toolbar = el("div", { class: "response-toolbar" }, [toolbarLeft]);
+      response.append(toolbar);
 
       if (!attempt?.submitted) {
         response.append(el("div", { class: "paper-sheet" }, [label("no-record", `${attempt?.student || "该生"} 未提交本次作答`)]));
@@ -699,36 +777,41 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
         if (pages.length) {
           const viewer = el("div", { class: "page-window" });
           const image = el("img", { alt: `${attempt.student} 手写答卷`, referrerpolicy: "no-referrer" });
-          const index = label("", ""), scale = label("", "");
+          const index = label("page-index", ""), scale = label("page-scale", "");
           const prev = btn("‹", () => flip(page - 1), { "aria-label": "上一页" });
           const next = btn("›", () => flip(page + 1), { "aria-label": "下一页" });
           function resize(n) {
-            zoom = Math.min(4, Math.max(0.5, n));
+            zoom = Math.min(3, Math.max(0.5, n));
             image.style.width = zoom * 100 + "%";
+            viewer.dataset.zoomed = String(zoom > 1.01);
             scale.textContent = Math.round(zoom * 100) + "%";
           }
           function flip(n) {
             page = Math.max(0, Math.min(n, pages.length - 1));
+            image.dataset.page = String(page);
             applyResolvedSrc(image, pages[page]);
-            viewer.scrollTo(0, 0);
             prev.disabled = page === 0;
             next.disabled = page === pages.length - 1;
-            index.textContent = (page + 1) + " / " + pages.length;
-            note.textContent = attempt.page === page ? "已定位" : "手动翻页";
+            index.textContent = `第 ${page + 1} / ${pages.length} 页`;
+            const located = mappedPage != null && mappedPage === page;
+            note.textContent = located ? "已定位" : "手动翻页";
+            note.classList.toggle("is-located", located);
+            viewer.dataset.page = String(page + 1);
           }
           viewer.append(image);
-          response.append(el("div", { class: "page-tools" }, [note, prev, index, next,
+          toolbar.append(el("div", { class: "page-tools" }, [
+            prev, index, next,
+            el("span", { class: "page-tools-sep", "aria-hidden": "true" }),
             btn("−", () => resize(zoom - 0.25), { "aria-label": "缩小" }), scale,
-            btn("+", () => resize(zoom + 0.25), { "aria-label": "放大" })]), viewer);
+            btn("+", () => resize(zoom + 0.25), { "aria-label": "放大" }),
+          ]));
+          response.append(viewer);
           flip(page); resize(zoom);
         }
         if (attempt.remark) response.append(el("p", { class: "remark", text: attempt.remark }));
       }
 
       bodies.replaceChildren(original, response);
-      answer.open = false;
-      answer.replaceChildren(el("summary", { text: "标答" }), el("div", { class: "paper-sheet" }, renderContentBlocks(q.solution, "暂无标答")));
-      showSide(side);
     }
 
     function drawStrip() {
@@ -743,7 +826,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       }
       hardFilter.setAttribute("aria-pressed", String(onlyHard));
       strip.replaceChildren();
-      for (const node of [source, switcher, chooser, bodies, answer]) node.hidden = !visible.length;
+      for (const node of [source, switcher, bodies]) node.hidden = !visible.length;
       if (!visible.length) { strip.append(label("no-record", "没有匹配的小问")); return; }
       if (!visible.includes(current)) current = visible[0];
       for (const q of visible) {
