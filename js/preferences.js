@@ -1,4 +1,4 @@
-/* suyue-shell-v5.1.0 */
+/* suyue-shell-v5.1.1 */
 const ENDPOINT = "https://suyue-12f-preferences.suyue-12f-lvfan.workers.dev/v1/preferences";
 const LEGACY_KEY = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-favorite-rooms";
 const LOCAL_KEY = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-preferences-v1";

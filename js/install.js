@@ -1,4 +1,4 @@
-/* suyue-shell-v5.1.0 */
+/* suyue-shell-v5.1.1 */
 
     (() => {
       // Apply stored paper before the body can paint, including offline reloads.
@@ -7,7 +7,13 @@
         document.documentElement.dataset.theme = value === "sea" ? "chem-light"
           : /^(?:chem|econ)-(?:light|dark)$/.test(value) ? value : "green";
       } catch { document.documentElement.dataset.theme = "green"; }
-      if (["sample","local"].includes(document.querySelector('meta[name="suyue-mode"]')?.content) || !("serviceWorker" in navigator)) return;
+      const pageMode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
+      const claimKey = (location.pathname.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-pending-claim-v1";
+      if (!pageMode && location.hash.startsWith("#claim=")) {
+        // Stash one-time claim payload before any SW controllerchange reload can drop it.
+        try { sessionStorage.setItem(claimKey, location.hash); } catch {}
+      }
+      if (["sample","local"].includes(pageMode) || !("serviceWorker" in navigator)) return;
       const workers = navigator.serviceWorker;
       let controller = workers.controller;
       let registration;
@@ -18,6 +24,7 @@
       async function checkShell() {
         if (document.visibilityState === "hidden" || reloading) return;
         if (reloadPending) {
+          if (window.__suyueClaimInFlight) return;
           reloading = true;
           location.reload();
           return;
@@ -33,6 +40,7 @@
           checking = false;
         }
       }
+      window.__suyueFlushShellReload = checkShell;
 
       workers.addEventListener("controllerchange", () => {
         const next = workers.controller;

@@ -1,5 +1,5 @@
-/* suyue-shell-v5.1.0 */
-import { sparkline, updateDial } from "../kit/dial.js?v=5.1.0";
+/* suyue-shell-v5.1.1 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.1.1";
 
 const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
 
@@ -166,7 +166,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
           ? "本机只读 · Run 沙盒"
           : mode === "sample"
             ? "样例 · Run 沙盒"
-            : privateUrl ? "公网壳 · 已配置私网" : "公网壳 · 私网与数据源";
+            : "公网只读壳 · 尚未认领设备";
     const panel = el("section", { class: "studio settings" }, [
       header("设置"),
       el("h2", { text: "外观" }),
@@ -175,13 +175,15 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
         label("", connLabel),
         directInfo
           ? btn("解除本机绑定", () => revokeDevice?.())
-          : btn(mode === "private" || mode === "workspace" ? "设备授权" : "私网与数据源", setup),
+          : mode === "private" || mode === "workspace"
+            ? btn("设备授权", setup)
+            : label("", "请用 Mac 认领链接打开本页"),
       ]),
       !directInfo && mode === "workspace" ? el("div", {class:"settings-line"}, [
         label("", "本地数据"), btn("导入文件", localFiles),
       ]) : null,
       el("div", { class: "settings-line" }, [
-        label("", "苏悦 12F · v5.1.0"),
+        label("", "苏悦 12F · v5.1.1"),
         directInfo ? label("", "免口令直连") : btn("锁定", lock),
       ]),
       ])]),

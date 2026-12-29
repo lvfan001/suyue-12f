@@ -1,5 +1,7 @@
-/* suyue-shell-v5.1.0 */
-const DB_NAME = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-direct-device-v1";
+/* suyue-shell-v5.1.1 */
+const LITE_PREFIX = globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "";
+const DB_NAME = LITE_PREFIX + "suyue-direct-device-v1";
+export const PENDING_CLAIM_KEY = LITE_PREFIX + "suyue-pending-claim-v1";
 const DB_VERSION = 1;
 const STORE_NAME = "device";
 const IDENTITY_KEY = "identity";
@@ -56,16 +58,44 @@ export function parseClaimPayload(encoded) {
   return { gatewayOrigin, token };
 }
 
-export function parseAndStripClaimHash() {
-  const hash = String(globalThis.location?.hash || "");
-  if (!hash.startsWith("#claim=")) return null;
-  const encoded = hash.slice("#claim=".length);
+export function clearPendingClaim() {
+  try { globalThis.sessionStorage?.removeItem?.(PENDING_CLAIM_KEY); } catch {}
+}
+
+export function hasPendingClaim() {
   try {
-    globalThis.history?.replaceState?.(null, "", location.pathname + location.search);
-  } catch {}
-  try {
-    return parseClaimPayload(encoded);
+    const raw = String(globalThis.sessionStorage?.getItem?.(PENDING_CLAIM_KEY) || "");
+    return raw.startsWith("#claim=");
   } catch {
+    return false;
+  }
+}
+
+export function parseAndStripClaimHash() {
+  const liveHash = String(globalThis.location?.hash || "");
+  let raw = "";
+  let fromPending = false;
+  if (liveHash.startsWith("#claim=")) {
+    raw = liveHash;
+    try { globalThis.sessionStorage?.setItem?.(PENDING_CLAIM_KEY, liveHash); } catch {}
+    try {
+      globalThis.history?.replaceState?.(null, "", location.pathname + location.search);
+    } catch {}
+  } else {
+    try {
+      const stashed = String(globalThis.sessionStorage?.getItem?.(PENDING_CLAIM_KEY) || "");
+      if (stashed.startsWith("#claim=")) {
+        raw = stashed;
+        fromPending = true;
+      }
+    } catch {}
+  }
+  if (!raw) return null;
+  const encoded = raw.slice("#claim=".length);
+  try {
+    return { ...parseClaimPayload(encoded), fromPending };
+  } catch {
+    clearPendingClaim();
     return { error: "认领链接格式无效或已损坏" };
   }
 }
@@ -347,13 +377,21 @@ export function createDirectGateway({ onRevoked } = {}) {
         body: { token, publicKeyJwk },
         timeoutMs: 15000,
       });
-    } catch {
-      throw makeError("offline", "无法连接本机工作台，请确认 Mac 在线后重试", 0);
+    } catch (cause) {
+      if (cause?.name === "TimeoutError") {
+        throw makeError("claim_timeout", "连接本机工作台超时，请确认 Mac 在线或检查当前网络/代理后点击重试", 0);
+      }
+      throw makeError("offline", "无法连接本机工作台，请确认 Mac 在线后点击重试", 0);
     }
     const json = await res.json().catch(() => ({}));
     if (!res.ok || !json.deviceId) {
-      throw makeError(json.error || "claim_invalid", json.error, res.status);
+      const code = json.error || "claim_invalid";
+      if (["claim_invalid", "claim_used", "claim_expired", "origin_forbidden"].includes(code)) {
+        clearPendingClaim();
+      }
+      throw makeError(code, json.error, res.status);
     }
+    clearPendingClaim();
     identity = {
       gatewayOrigin: cleanOrigin,
       deviceId: json.deviceId,

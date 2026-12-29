@@ -1,8 +1,8 @@
-/* suyue-shell-v5.1.0 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.1.0";
-import { createStudio, landscape } from "./studio.js?v=5.1.0";
-import { receipts, mode as siteMode, pagesGateway } from "./receipts.js?v=5.1.0";
-import { parseAndStripClaimHash, createDirectGateway } from "./direct-gateway.js?v=5.1.0";
+/* suyue-shell-v5.1.1 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.1.1";
+import { createStudio, landscape } from "./studio.js?v=5.1.1";
+import { receipts, mode as siteMode, pagesGateway } from "./receipts.js?v=5.1.1";
+import { parseAndStripClaimHash, clearPendingClaim, hasPendingClaim, createDirectGateway } from "./direct-gateway.js?v=5.1.1";
 import {
   viewBox,
   shell,
@@ -12,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.1.0";
+} from "./floorplan-data.js?v=5.1.1";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -24,7 +24,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.1.0";
+} from "./crypto.js?v=5.1.1";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -38,7 +38,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.1.0";
+} from "./proxy-client.js?v=5.1.1";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -51,16 +51,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.1.0";
-import { createPreferences } from "./preferences.js?v=5.1.0";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.1.0";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.1.0";
+} from "./routing.js?v=5.1.1";
+import { createPreferences } from "./preferences.js?v=5.1.1";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.1.1";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.1.1";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.1.0";
+} from "./analytics.js?v=5.1.1";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -76,7 +76,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.1.0";
+} from "./workbench.js?v=5.1.1";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const lite = location.pathname.startsWith("/suyue-12f-lite/");
@@ -301,6 +301,41 @@ const directGateway = createDirectGateway({
 async function revokeDirectDevice() {
   await directGateway.revokeSelf();
   await lockApp(false, "已解除本机绑定，请重新打开认领链接");
+}
+
+async function runDirectClaimFlow(claim) {
+  if (!claim) return;
+  if (claim.error) {
+    clearPendingClaim();
+    renderUnlockScreen(claim.error, "teacher");
+    return;
+  }
+  state.unlocked = false;
+  state.unlockGeneration++;
+  state.unlocking = true;
+  runs.reset();
+  globalThis.__suyueClaimInFlight = true;
+  appRoot.replaceChildren(
+    landscape(),
+    htmlEl("main", { class: "unlock-screen" }, [
+      htmlEl("div", { class: "unlock-card" }, [
+        htmlEl("h1", { class: "unlock-title", text: "苏悦 12F" }),
+        htmlEl("p", { class: "unlock-subtitle", text: "正在认领本机设备…" }),
+      ]),
+    ]),
+  );
+  try {
+    const res = await directGateway.claim(claim);
+    clearPendingClaim();
+    try { navigator.storage?.persist?.().catch(() => {}); } catch {}
+    applyUnlockedSchedule(res.schedule, null, null, false, { directGateway: true, offline: res.offline });
+  } catch (err) {
+    state.unlocking = false;
+    renderUnlockScreen(err?.message || "设备认领失败，请重新生成认领链接", "teacher");
+  } finally {
+    globalThis.__suyueClaimInFlight = false;
+    try { globalThis.__suyueFlushShellReload?.(); } catch {}
+  }
 }
 
 const runs = receipts({
@@ -2594,6 +2629,20 @@ function renderUnlockScreen(initialError = "", mode = "teacher") {
       submitBtn,
       errorEl,
       htmlEl("p", { class: "unlock-privacy-note", text: pagesGateway ? "使用教师身份登录，离开本页后需重新验证" : workspace ? "样例账号 teacher-a 或 teacher-b，样例密码 sample-only" : "支持一次认领链接免口令直连本机工作台；浏览器不保存明文密码" }),
+      !directGateway.isActive() && !siteMode && !pagesGateway && hasPendingClaim() ? htmlEl("button", {
+        type: "button",
+        class: "unlock-submit",
+        "data-action": "retry-direct-claim",
+        onClick: async () => {
+          const pending = parseAndStripClaimHash();
+          if (!pending) {
+            errorEl.textContent = "待认领链接已失效，请重新打开 Mac 生成的认领链接";
+            return;
+          }
+          await runDirectClaimFlow(pending);
+        },
+        text: "重试认领本机设备",
+      }) : null,
       directGateway.isActive() ? htmlEl("button", {
         type: "button",
         class: "unlock-submit",
@@ -3666,51 +3715,7 @@ function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null) 
     const gen=state.unlockGeneration;
     return runs.request("refresh").then(async fresh=>{
       if(!state.unlocked || gen!==state.unlockGeneration) return false;
-      if (!siteMode && !pagesGateway) {
-    const claim = parseAndStripClaimHash();
-    if (claim) {
-      if (claim.error) {
-        renderUnlockScreen(claim.error, "teacher");
-        return;
-      }
-      state.unlocking = true;
-      appRoot.replaceChildren(
-        landscape(),
-        htmlEl("main", { class: "unlock-screen" }, [
-          htmlEl("div", { class: "unlock-card" }, [
-            htmlEl("h1", { class: "unlock-title", text: "苏悦 12F" }),
-            htmlEl("p", { class: "unlock-subtitle", text: "正在认领本机设备…" }),
-          ]),
-        ]),
-      );
-      try {
-        const res = await directGateway.claim(claim);
-        try { navigator.storage?.persist?.().catch(() => {}); } catch {}
-        applyUnlockedSchedule(res.schedule, null, null, false, { directGateway: true, offline: res.offline });
-        return;
-      } catch (err) {
-        state.unlocking = false;
-        renderUnlockScreen(err?.message || "设备认领失败，请重新生成认领链接", "teacher");
-        return;
-      }
-    }
-    if (await directGateway.hasDevice()) {
-      try {
-        const res = await directGateway.bootstrap();
-        applyUnlockedSchedule(res.schedule, null, null, false, { directGateway: true, offline: res.offline });
-        return;
-      } catch (err) {
-        if (err?.code === "device_revoked" || err?.code === "device_unknown") {
-          renderUnlockScreen(err.message || "本机设备绑定已解除，请重新打开认领链接", "teacher");
-          return;
-        }
-        renderUnlockScreen(err?.message || "本机工作台离线且暂无本地缓存", "teacher");
-        return;
-      }
-    }
-  }
-
-  if (pagesGateway) {
+      if (pagesGateway) {
         const data=await decryptSchedule(fresh.envelope,state.aesKey);
         if(!state.unlocked || gen!==state.unlockGeneration) return false;
         applyUnlockedSchedule(data,fresh.envelope,state.aesKey,true);
@@ -4196,10 +4201,26 @@ function displayWorkbench(now) {
   }
   if (!siteMode && !directGateway.isActive() && !state.guestMode && !wb?.isDemo) {
     const run = dom.workbenchStage.querySelector(".wb-run-btn");
-    run.disabled = true;
-    run.classList.remove("is-live");
-    run.title = run.ariaLabel = "请使用个人版 Mac 私网入口";
-    run.querySelector(".wb-run-text").textContent = "私网 Run";
+    if (run) {
+      run.disabled = true;
+      run.classList.remove("is-live");
+      run.title = run.ariaLabel = "当前为只读离线壳，请用 Mac 签发的一次性认领链接打开以启用直连 Run";
+      const labelEl = run.querySelector(".wb-run-text");
+      if (labelEl) labelEl.textContent = "需认领设备";
+    }
+    const scrollBox = dom.workbenchStage.querySelector(".wb-scroll");
+    if (scrollBox && !scrollBox.querySelector(".receipt-unclaimed")) {
+      scrollBox.prepend(
+        htmlEl("section", { class: "receipt receipt-unclaimed", role: "status", "aria-label": "设备未认领提示" }, [
+          htmlEl("div", { class: "receipt-title" }, [
+            htmlEl("b", { text: "只读模式 · 尚未认领本机设备" }),
+          ]),
+          htmlEl("p", {
+            text: "请直接打开 Mac 生成的一次性认领链接以启用免口令直连 Run；若刚从旧版升级，请重新打开该认领链接一次。",
+          }),
+        ]),
+      );
+    }
   } else if (!wb?.isDemo) runs.mount(dom.workbenchStage);
   const scrollEl = dom.workbenchStage.querySelector(".wb-scroll");
   if (scrollEl) scrollEl.scrollTop = top;
@@ -7033,9 +7054,9 @@ async function init() {
   });
 
   window.addEventListener("hashchange", () => {
-    if (!state.unlocked && !siteMode && !pagesGateway && location.hash.startsWith("#claim=")) {
+    if (!siteMode && !pagesGateway && location.hash.startsWith("#claim=")) {
       const claim = parseAndStripClaimHash();
-      if (claim) void handleDirectClaim(claim);
+      if (claim) void runDirectClaimFlow(claim);
       return;
     }
     if (!state.unlocked) return;
@@ -7044,35 +7065,10 @@ async function init() {
     if (workspace && (!location.hash || location.hash === "#schedule")) showSchedule();
   });
 
-  async function handleDirectClaim(claim) {
-    if (claim.error) {
-      renderUnlockScreen(claim.error, "teacher");
-      return;
-    }
-    state.unlocking = true;
-    appRoot.replaceChildren(
-      landscape(),
-      htmlEl("main", { class: "unlock-screen" }, [
-        htmlEl("div", { class: "unlock-card" }, [
-          htmlEl("h1", { class: "unlock-title", text: "苏悦 12F" }),
-          htmlEl("p", { class: "unlock-subtitle", text: "正在认领本机设备…" }),
-        ]),
-      ]),
-    );
-    try {
-      const res = await directGateway.claim(claim);
-      try { navigator.storage?.persist?.().catch(() => {}); } catch {}
-      applyUnlockedSchedule(res.schedule, null, null, false, { directGateway: true, offline: res.offline });
-    } catch (err) {
-      state.unlocking = false;
-      renderUnlockScreen(err?.message || "设备认领失败，请重新生成认领链接", "teacher");
-    }
-  }
-
   if (!siteMode && !pagesGateway) {
     const claim = parseAndStripClaimHash();
     if (claim) {
-      await handleDirectClaim(claim);
+      await runDirectClaimFlow(claim);
       return;
     }
     if (await directGateway.hasDevice()) {
