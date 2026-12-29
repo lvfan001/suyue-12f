@@ -1,4 +1,4 @@
-/* suyue-shell-v5.0.0 */
+/* suyue-shell-v5.1.0 */
 // Stateless VisionESchool proxy client for teacher account + password live login.
 // Security: NEVER stores plaintext passwords; stores only session token + profile.
 // Supports both Official Edition (includeOccupancy: true) and Lite Edition (includeOccupancy: false).

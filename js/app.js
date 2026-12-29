@@ -1,7 +1,8 @@
-/* suyue-shell-v5.0.0 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.0.0";
-import { createStudio, landscape } from "./studio.js?v=5.0.0";
-import { receipts, mode as siteMode } from "./receipts.js?v=5.0.0";
+/* suyue-shell-v5.1.0 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.1.0";
+import { createStudio, landscape } from "./studio.js?v=5.1.0";
+import { receipts, mode as siteMode, pagesGateway } from "./receipts.js?v=5.1.0";
+import { parseAndStripClaimHash, createDirectGateway } from "./direct-gateway.js?v=5.1.0";
 import {
   viewBox,
   shell,
@@ -11,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.0.0";
+} from "./floorplan-data.js?v=5.1.0";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -23,7 +24,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.0.0";
+} from "./crypto.js?v=5.1.0";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -37,7 +38,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.0.0";
+} from "./proxy-client.js?v=5.1.0";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -50,16 +51,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.0.0";
-import { createPreferences } from "./preferences.js?v=5.0.0";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.0.0";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.0.0";
+} from "./routing.js?v=5.1.0";
+import { createPreferences } from "./preferences.js?v=5.1.0";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.1.0";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.1.0";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.0.0";
+} from "./analytics.js?v=5.1.0";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -75,13 +76,20 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.0.0";
+} from "./workbench.js?v=5.1.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+const lite = location.pathname.startsWith("/suyue-12f-lite/");
+const workspace = siteMode === "workspace";
+const editionKey = key => lite ? "lite:"+key : key;
+const tabSession = editionKey("suyue-workspace-session");
+const resumeOwner = editionKey("suyue-resume-owner");
+document.documentElement.dataset.edition = lite ? "lite" : "official";
 const DATA_URL = "./data/schedule.enc.json";
 const VERSION_URL = "./data/version.json";
 const BRIDGE_COOLDOWN_MS = 5 * 60_000;
-const DATA_CACHE = "suyue-12f-data-v1";
+const LEGACY_DATA_CACHE = "suyue-12f-data-v1";
+const DATA_CACHE = editionKey(LEGACY_DATA_CACHE);
 const BJT_OFFSET_MS = 8 * 3600_000;
 const MIN_SCALE = 1;
 const MAX_SCALE = 3.2;
@@ -103,7 +111,7 @@ const desktopLayout = window.matchMedia("(min-width: 1024px)");
 const appRoot = document.getElementById("app");
 const favorites = new Set();
 
-const TIMELINE_ZOOM_KEY = "suyue-12f-timeline-zoom-v1";
+const TIMELINE_ZOOM_KEY = editionKey("suyue-12f-timeline-zoom-v1");
 
 function loadSavedTimelineZoom() {
   try {
@@ -227,7 +235,7 @@ function applyReceipt(keys) {
   }
   if(state.activeStage==="workbench") updateUI();
 }
-const PRIVATE_SITE_URL_KEY = "suyue-private-url-v1";
+const PRIVATE_SITE_URL_KEY = editionKey("suyue-private-url-v1");
 function normalizePrivateSiteUrl(raw) {
   const txt = String(raw || "").trim();
   if (!txt) return "";
@@ -240,6 +248,7 @@ function normalizePrivateSiteUrl(raw) {
   }
 }
 function getPrivateSiteUrl() {
+  if (workspace) return "";
   try {
     const saved = normalizePrivateSiteUrl(localStorage.getItem(PRIVATE_SITE_URL_KEY));
     if (saved) return saved;
@@ -270,6 +279,7 @@ function savePrivateSiteUrl(raw) {
   return { ok: true, url: normalized };
 }
 function openPrivateSite(hash = "") {
+  if (workspace) return false;
   const base = getPrivateSiteUrl();
   if (!base) {
     openSetupModal();
@@ -280,14 +290,35 @@ function openPrivateSite(hash = "") {
   return true;
 }
 
+const directGateway = createDirectGateway({
+  onRevoked: (reason) => {
+    if (state.unlocked || state.unlocking) {
+      void lockApp(false, reason || "本机设备绑定已解除，请重新打开认领链接");
+    }
+  },
+});
+
+async function revokeDirectDevice() {
+  await directGateway.revokeSelf();
+  await lockApp(false, "已解除本机绑定，请重新打开认领链接");
+}
+
 const runs = receipts({
   el:htmlEl,
   onComplete:applyReceipt,
-  token:()=>state.authMode==="owner_offline" && state.unlocked && state.schedule?.localBridge?.token,
+  account:()=>directGateway.isActive() ? "direct:"+(directGateway.getInfo()?.deviceId || "owner") : state.liveSession ? "teacher:"+state.liveSession.teacherUid : "owner",
+  onExpired:()=>{if (state.unlocked) void lockApp(false,"登录会话已过期，请重新登录");},
+  ownerAccess:()=>state.unlocked && state.authMode==="owner_offline" && state.aesKey ? {
+    url:state.schedule?.privateSiteUrl || state.schedule?.localBridge?.privateSiteUrl,
+    decrypt:env=>decryptSchedule(env,state.aesKey),
+  } : null,
+  token:()=>workspace && state.liveSession ? state.liveSession.token : !pagesGateway && state.authMode==="owner_offline" && state.unlocked && state.schedule?.localBridge?.token,
   refreshSession:()=>siteMode==="private" ? refreshCiphertextInBackground() : Promise.resolve("skipped"),
+  directGateway,
 });
 async function requestPaper(route, body) {
-  if (siteMode) return runs.request(route, body);
+  if (directGateway.isActive()) return directGateway.request(route, body);
+  if (siteMode && !state.guestMode) return runs.request(route, body);
   if ((route === "paper" || route === "class-paper") && desktopLayout.matches && state.authMode === "owner_offline" && state.unlocked && state.bridgeConfig?.token) {
     const {port, token}=state.bridgeConfig;
     const path = route === "class-paper" ? "/api/workbench/class-paper" : "/api/workbench/paper";
@@ -302,7 +333,10 @@ async function requestPaper(route, body) {
   throw err;
 }
 const studio = createStudio({el:htmlEl, request:requestPaper, download:handleDownloadPaper,
-  setup:openSetupModal, openPrivateSite, getPrivateSiteUrl, lock:()=>lockApp(true), mode:siteMode});
+  setup:openSetupModal, localFiles:()=>openSetupModal(true), openPrivateSite, getPrivateSiteUrl,
+  lock:()=>lockApp(true), mode:siteMode,
+  resolveImage:url=>directGateway.isActive() ? directGateway.fetchAssetObjectUrl(url) : Promise.resolve(url),
+  directGateway, revokeDevice:revokeDirectDevice});
 const studioStages = {settings:"设置"};
 const navTitles = {schedule:"课表", timeline:"时间轴", workbench:"工作台", analytics:"学情", ...studioStages};
 const preferences = createPreferences(
@@ -329,17 +363,17 @@ let refreshFeedbackTimer = null;
 let scheduleRefresh = null;
 let stayPollTimer = null;
 
-const RAIL_ORDER_KEY = "suyue-12f-rail-order-v1";
-const MOBILE_ORDER_KEY = "suyue-12f-mobile-order-v1";
-const GUEST_STARS_KEY = "suyue-12f-guest-stars-v1";
-const LIVE_SESSION_KEY = "suyue-12f-live-session-v1";
-const LIVE_CACHE_KEY = "suyue-12f-live-cache-v1";
-const PROXY_URL_KEY = "suyue-12f-proxy-url-v1";
+const RAIL_ORDER_KEY = editionKey("suyue-12f-rail-order-v1");
+const MOBILE_ORDER_KEY = editionKey("suyue-12f-mobile-order-v1");
+const GUEST_STARS_KEY = editionKey("suyue-12f-guest-stars-v1");
+const LIVE_SESSION_KEY = editionKey("suyue-12f-live-session-v1");
+const LIVE_CACHE_KEY = editionKey("suyue-12f-live-cache-v1");
+const PROXY_URL_KEY = editionKey("suyue-12f-proxy-url-v1");
 const DEFAULT_RAIL_ORDER = ["schedule", "timeline", "workbench", "analytics", "settings"];
 const DEFAULT_MOBILE_ORDER = ["schedule", "map", "workbench", "settings"];
 
 function teacherStarsKey(uid) {
-  return `suyue-12f-teacher-stars-${String(uid || "local").replace(/[^A-Za-z0-9_-]/g, "_")}`;
+  return editionKey(`suyue-12f-teacher-stars-${encodeURIComponent(uid || "local")}`);
 }
 
 function loadNavOrder(storageKey, defaults) {
@@ -683,13 +717,19 @@ async function fetchEnvelope() {
 
 async function loadStartupEnvelope() {
   try {
-    if (!siteMode && !navigator.onLine) throw new Error("offline");
+    if ((!siteMode || pagesGateway) && !navigator.onLine) throw new Error("offline");
     const envelope = await fetchEnvelope();
     state.usedCacheFallback = false;
     return envelope;
   } catch (err) {
     if (["sample", "local"].includes(siteMode)) throw err;
-    const cached = await window.caches?.match(DATA_URL, { cacheName: DATA_CACHE });
+    // The original releases shared a cache name but stored separate absolute URLs.
+    // Only consider the exact Lite snapshot and still require authenticated decryption.
+    const url = new URL(DATA_URL, location.href).href;
+    let cached = await window.caches?.match(url, { cacheName: DATA_CACHE });
+    if (!cached && pagesGateway && lite) {
+      cached = await window.caches?.match(url, { cacheName: LEGACY_DATA_CACHE });
+    }
     if (!cached) throw err;
     const envelope = await cached.json();
     validateEnvelope(envelope);
@@ -1115,7 +1155,7 @@ function getLessonProgressRatio(focusInfo, nowMs) {
 
 function hasOccupancyData(date = state.selectedDate) {
   return Boolean(
-    state.schedule?.classroomOccupancy?.activeRooms?.length &&
+    !lite && state.schedule?.classroomOccupancy?.activeRooms?.length &&
     (state.schedule.classroomOccupancy.coveredDates?.includes(date) ?? true) &&
     state.schedule.windowDays.some((d) => d.date === date)
   );
@@ -1580,10 +1620,11 @@ async function manualRefresh() {
   try {
     // On desktop with an authenticated local bridge, trigger a live VisionESchool refresh first
     // so cancelled/added lessons and 63-room occupancy update immediately without waiting for Pages.
-    let usedLiveBridge = siteMode && await probeAndSyncLocalBridge(true);
+    const isDirect = directGateway.isActive();
+    let usedLiveBridge = (siteMode || isDirect) && await probeAndSyncLocalBridge(true);
     if(usedLiveBridge) result="updated";
     const cfg = state.bridgeConfig;
-    const bridgeAllowed = !siteMode && desktopLayout.matches && navigator.onLine && cfg?.token && Number.isInteger(cfg.port) &&
+    const bridgeAllowed = !siteMode && !isDirect && desktopLayout.matches && navigator.onLine && cfg?.token && Number.isInteger(cfg.port) &&
       Date.now() >= state.bridgeCooldownUntil;
     if (bridgeAllowed) {
       const health = await probeLocalBridge(cfg.port, cfg.token);
@@ -1595,10 +1636,10 @@ async function manualRefresh() {
         state.bridgeCooldownUntil = Date.now() + BRIDGE_COOLDOWN_MS;
       }
     }
-    if (!usedLiveBridge && !siteMode) {
+    if (!usedLiveBridge && !siteMode && !isDirect) {
       result = await refreshCiphertextInBackground();
-    } else if (siteMode && !usedLiveBridge) {
-      state.refreshError = "未能连接 Mac 或读取 VA，已保留上次数据";
+    } else if ((siteMode || isDirect) && !usedLiveBridge) {
+      state.refreshError = navigator.onLine ? "未能连接 Mac 或读取 VA，已保留上次数据" : "当前离线，已保留本地缓存课表";
     }
   } finally {
     state.refreshing = false;
@@ -1625,7 +1666,7 @@ async function manualRefresh() {
 }
 
 function refreshCiphertextInBackground() {
-  if (!state.unlocked || !state.aesKey) return Promise.resolve("skipped");
+  if (pagesGateway || !state.unlocked || !state.aesKey) return Promise.resolve("skipped");
   const gen = state.unlockGeneration;
   if (scheduleRefresh?.gen === gen) return scheduleRefresh.promise;
   const promise = checkPublishedSchedule(gen).finally(() => {
@@ -1741,7 +1782,7 @@ async function checkStayRoute() {
   if (result === "error") showToast(state.refreshError, true, 4200);
   if (result === "unchanged" ||
       (result === "updated" && state.stayNotice === notice && state.stayAlert === alert)) {
-    showToast("课表与教室闲忙无变化", false, 1800);
+    showToast(lite ? "课表无变化" : "课表与教室闲忙无变化", false, 1800);
   }
 }
 
@@ -1768,20 +1809,31 @@ async function handleExportMonth(event) {
 
 // ===== Auth Lifecycle =====
 
-function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = false) {
+function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = false, options = {}) {
+  const isDirect = Boolean(options.directGateway);
   const panelScroll = preserveSelection ? dom.panelStage?.scrollTop : 0;
-  if (envelope && !["local", "sample"].includes(siteMode) && "caches" in window) {
+  const canCache = !isDirect && (!lite || !("classroomOccupancy" in schedule));
+  if (lite) delete schedule.classroomOccupancy;
+  if (canCache && envelope && !["local", "sample"].includes(siteMode) && "caches" in window) {
     caches.open(DATA_CACHE)
       .then((cache) => cache.put(
         new URL(DATA_URL, location.href),
         new Response(JSON.stringify(envelope), { headers: { "Content-Type": "application/json" } })
       ))
+      .then(async () => {
+        if (pagesGateway && lite && await caches.has(LEGACY_DATA_CACHE)) {
+          // Retire this one legacy entry only after the new cache write succeeds.
+          const shared = await caches.open(LEGACY_DATA_CACHE);
+          await shared.delete(new URL(DATA_URL, location.href));
+        }
+      })
       .catch(() => {});
   }
   state.unlocking = false;
   state.unlocked = true;
-  state.guestMode = !envelope && !aesKey;
-  state.authMode = state.guestMode ? "guest_local" : "owner_offline";
+  state.guestMode = !isDirect && !envelope && !aesKey;
+  state.authMode = isDirect ? "direct_gateway" : state.guestMode ? "guest_local" : "owner_offline";
+  state.directOffline = isDirect ? Boolean(options.offline) : false;
   state.liveSession = null;
   state.envelope = envelope;
   state.envelopeSha256 = "";
@@ -1794,9 +1846,18 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   state.schedule = schedule;
   state.studentsById = new Map(schedule.students.map((s) => [s.id, s]));
 
+  if (isDirect) {
+    runs.bindAccount();
+  } else if (workspace && !state.guestMode) {
+    runs.bindAccount();
+    if (!pagesGateway) try {localStorage.setItem(resumeOwner,"yes");} catch {}
+  }
   if (!preserveSelection && location.hash === "#homework") state.activeStage = "homework";
   if (!preserveSelection && location.hash === "#run") state.activeStage = "workbench";
-  if (siteMode) {
+  if (isDirect) {
+    state.bridgeConfig={port:0,token:"",botName:"蟹蟹你"};
+    state.bridgeInfo={botName:"蟹蟹你",reachable:!options.offline,authenticated:!options.offline,orcaAgents:[]};
+  } else if (siteMode) {
     state.bridgeConfig={port:0,token:"",botName:"蟹蟹你"};
     state.bridgeInfo={botName:"蟹蟹你",reachable:true,authenticated:true,orcaAgents:[]};
   } else if (schedule.localBridge?.token) {
@@ -1854,7 +1915,7 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   } else {
     preferences.connect(schedule.preferenceSync);
   }
-  if (!siteMode && desktopLayout.matches && navigator.onLine) void probeAndSyncLocalBridge(false);
+  if (!siteMode && !isDirect && desktopLayout.matches && navigator.onLine) void probeAndSyncLocalBridge(false);
   if (panelScroll && dom.panelStage) dom.panelStage.scrollTop = panelScroll;
 }
 
@@ -1941,8 +2002,18 @@ async function loadTeacherWorkspace(session, options, preserveSelection) {
   const requestId = ++liveRequestId;
   const generation = state.unlockGeneration;
   const current = () => generation === state.unlockGeneration && requestId === liveRequestId;
+  if (workspace) {
+    const data=await runs.request("workspace",{},false,session.token);
+    if (!current()) return false;
+    if (data.teacherUid!==session.teacherUid || data.schedule.localBridge ||
+        (lite && "classroomOccupancy" in data.schedule)) throw new Error("教师工作区不匹配");
+    validateSchedule(data.schedule, data.schedule.generatedAt);
+    if (!pagesGateway) try { sessionStorage.setItem(tabSession,JSON.stringify(session)); } catch {}
+    applyLiveTeacherWorkspace(session,data,{preserveSelection});
+    return true;
+  }
   const fast = await fetchLiveTeacherWorkspace(session, {
-    ...options, includeOccupancy: true, progressive: true,
+    ...options, includeOccupancy: !lite, progressive: true,
     existingWorkbench: preserveSelection ? state.workbenchData : null,
   });
   void fast.backgroundPromise.then(full => {
@@ -2015,6 +2086,11 @@ function applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveS
   state.authMode = "teacher_live";
   state.liveSession = session;
   state.guestMode = false;
+  if (workspace) {
+    runs.bindAccount();
+    if (!preserveSelection && location.hash==="#homework") state.activeStage="homework";
+    if (!preserveSelection && location.hash==="#run") state.activeStage="workbench";
+  }
   state.envelope = null;
   state.aesKey = null;
   state.schedule = schedule;
@@ -2029,6 +2105,11 @@ function applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveS
     state.analyticsData = null;
   }
 
+  if (workspace) {
+    state.analyticsData = normalizeAnalyticsDataset(schedule.analytics);
+    state.bridgeConfig = {port:0,token:"",botName:session.teacherName};
+    state.bridgeInfo = {reachable:true,authenticated:true,botName:session.teacherName,orcaAgents:[]};
+  }
   occupancySchedule = null;
   occupancyDate = null;
   occupancyRooms.clear();
@@ -2082,6 +2163,16 @@ function applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveS
 }
 
 async function lockApp(broadcast = true, errorMessage = "") {
+  if (directGateway.isActive()) {
+    void directGateway.request("logout").catch(() => {});
+    directGateway.revokeObjectUrls();
+  }
+  if (workspace && !state.guestMode) {
+    if (!pagesGateway) try { sessionStorage.removeItem(tabSession); } catch {}
+    if (!pagesGateway && !state.liveSession) try {localStorage.removeItem(resumeOwner);} catch {}
+    // A reload drops the API session. Only explicit lock/logout forgets the pairing.
+    void runs.request(pagesGateway && !broadcast ? "suspend" : "logout").catch(()=>{});
+  }
   studio.clear();runs.reset();
   const prevAuthMode = state.authMode;
   const wasGuest = state.guestMode;
@@ -2155,13 +2246,13 @@ async function lockApp(broadcast = true, errorMessage = "") {
   dom = {};
   appRoot.replaceChildren();
   if (prevAuthMode === "teacher_live") {
-    clearProxySession(LIVE_SESSION_KEY, LIVE_CACHE_KEY);
-  } else if (!wasGuest) {
+    if (!workspace) clearProxySession(LIVE_SESSION_KEY, LIVE_CACHE_KEY);
+  } else if (!wasGuest && !pagesGateway) {
     await clearRememberedKey();
     if (broadcast && lockSync) lockSync.broadcastLock();
   }
   const nextLoginMode = errorMessage && errorMessage.includes("口令") ? "owner" : "teacher";
-  renderUnlockScreen(errorMessage, siteMode ? "owner" : nextLoginMode);
+  renderUnlockScreen(errorMessage, siteMode && !workspace ? "owner" : nextLoginMode);
 }
 
 function buildEmptyGuestSchedule() {
@@ -2192,6 +2283,7 @@ function buildEmptyGuestSchedule() {
 function applyBridgeSchedule(raw, { force = false } = {}) {
   if (!raw) return false;
   const { localBridge, preferenceSync, privateSiteUrl, ...schedule } = raw;
+  if (lite) delete schedule.classroomOccupancy;
   validateSchedule(schedule, schedule.generatedAt);
   if (!state.guestMode && !force && state.schedule?.generatedAt && schedule.generatedAt <= state.schedule.generatedAt) {
     return false;
@@ -2338,7 +2430,7 @@ function renderUnlockScreen(initialError = "", mode = "teacher") {
 
             if (gen !== state.unlockGeneration) return;
             input.value = "";
-            await saveRememberedKey(envelope, aesKey);
+            if (!pagesGateway) await saveRememberedKey(envelope, aesKey);
             try { navigator.storage?.persist?.().catch(() => {}); } catch { /* ignore */ }
             if (gen !== state.unlockGeneration) return;
             applyUnlockedSchedule(schedule, envelope, aesKey, false);
@@ -2371,7 +2463,8 @@ function renderUnlockScreen(initialError = "", mode = "teacher") {
       ]
     );
 
-    if (siteMode) {
+    if (workspace) form.querySelector(".unlock-subtitle").textContent=pagesGateway ? "个人加密快照 · 仅本页解锁" : "本地沙盒 · 样例快照";
+    if (siteMode && !workspace) {
       form.querySelector(".unlock-alt-row")?.remove();
       form.querySelector(".unlock-subtitle").textContent=siteMode==="local"?"个人课表 · 本机只读":siteMode==="sample"?"样例 · 刷新重新打开":"个人课表";
     }
@@ -2456,6 +2549,12 @@ function renderUnlockScreen(initialError = "", mode = "teacher") {
         errorEl.textContent = "";
 
         try {
+          if (workspace) {
+            const session=await runs.request("login",{userName,password});
+            pwdInput.value="";
+            if(gen===state.unlockGeneration) await loadTeacherWorkspace(session,{},false);
+            return;
+          }
           const proxyUrl = resolveProxyUrl(PROXY_URL_KEY);
           const { session, initialTimetable, win } = await loginWithTeacherAccount({
             userName,
@@ -2484,7 +2583,7 @@ function renderUnlockScreen(initialError = "", mode = "teacher") {
     [
       htmlEl("div", { class: "unlock-brand" }, [
         htmlEl("h1", { class: "unlock-title", text: "苏悦 12F" }),
-        htmlEl("p", { class: "unlock-subtitle", text: "教师工作台课表、待办与教室导览" }),
+        htmlEl("p", { class: "unlock-subtitle", text: workspace && !pagesGateway ? (lite ? "青春版" : "正式版")+" · 本地沙盒，请勿输入真实账号" : "教师工作台课表、待办与教室导览" }),
       ]),
       htmlEl("div", { class: "unlock-fields-stack" }, [
         htmlEl("label", { class: "sr-only", for: "teacher-username-input", text: "教师工作台账号" }),
@@ -2494,7 +2593,21 @@ function renderUnlockScreen(initialError = "", mode = "teacher") {
       ]),
       submitBtn,
       errorEl,
-      htmlEl("p", { class: "unlock-privacy-note", text: "直连工作台实时拉取，浏览器不保存明文密码" }),
+      htmlEl("p", { class: "unlock-privacy-note", text: pagesGateway ? "使用教师身份登录，离开本页后需重新验证" : workspace ? "样例账号 teacher-a 或 teacher-b，样例密码 sample-only" : "支持一次认领链接免口令直连本机工作台；浏览器不保存明文密码" }),
+      directGateway.isActive() ? htmlEl("button", {
+        type: "button",
+        class: "unlock-submit",
+        "data-action": "resume-direct-gateway",
+        onClick: async () => {
+          try {
+            const res = await directGateway.bootstrap();
+            applyUnlockedSchedule(res.schedule, null, null, false, { directGateway: true, offline: res.offline });
+          } catch (err) {
+            errorEl.textContent = err?.message || "恢复连接失败，请重试";
+          }
+        },
+        text: "恢复本机直连（免口令）",
+      }) : null,
       htmlEl("div", { class: "unlock-alt-row" }, [
         htmlEl("button", {
           type: "button",
@@ -2927,13 +3040,15 @@ function createDesktopRail() {
     onClick: handleExportMonth,
   }, [createIconSvg("download", 17)]);
 
-  const lockLabel = state.authMode === "teacher_live" ? "退出登录" : state.guestMode ? "退出教师模式" : "锁定";
+  const lockLabel = directGateway.isActive()
+    ? "暂离锁屏（保留本机绑定）"
+    : state.authMode === "teacher_live" ? "退出登录" : state.guestMode ? "退出教师模式" : "锁定";
   const lockBtn = htmlEl("button", {
     type: "button",
     class: "rail-btn is-lock",
     "data-rail-id": "lock",
     "data-tooltip": lockLabel,
-    "aria-label": "锁定应用",
+    "aria-label": directGateway.isActive() ? "暂离锁屏（保留本机绑定）" : "锁定应用",
     title: lockLabel,
     onClick: () => lockApp(true),
   }, [createIconSvg("lock", 17)]);
@@ -3285,11 +3400,11 @@ function renderApp() {
     sheetMask, mobileSheet,
   ]);
 
-  const occupancy = createOccupancyChart();
+  const occupancy = lite ? null : createOccupancyChart();
   const mapHeader = htmlEl("header", { class: "sy-map-header" }, [
     htmlEl("h2", {}, ["教室地图", htmlEl("small", {text:"12F"})]),
   ]);
-  const workspaceStage = htmlEl("div", { class: "workspace-stage" }, [mapHeader, mapStage, occupancy.card]);
+  const workspaceStage = htmlEl("div", { class: "workspace-stage" }, [mapHeader, mapStage, occupancy?.card]);
 
   // Popover Menu (⋯)
   const moreMenu = htmlEl("div", { class: "more-menu", role: "menu", hidden: true });
@@ -3469,7 +3584,7 @@ function renderMoreMenuItems() {
       role: "menuitem",
       onClick: () => { closeMoreMenu(); handleExportMonth({currentTarget:dom.moreBtn}); },
     }, [htmlEl("span", { text: "下载本月课表" }), htmlEl("span", { class: "more-menu-meta", text: "PDF" })]),
-    htmlEl("button", {
+    directGateway.isActive() ? null : htmlEl("button", {
       type: "button",
       class: "more-menu-item",
       role: "menuitem",
@@ -3481,7 +3596,7 @@ function renderMoreMenuItems() {
       class: "more-menu-item is-danger",
       role: "menuitem",
       onClick: () => { closeMoreMenu(); lockApp(true); },
-    }, [htmlEl("span", { text: state.authMode === "teacher_live" ? "退出登录" : state.guestMode ? "退出教师模式" : "锁定" })]),
+    }, [htmlEl("span", { text: directGateway.isActive() ? "暂离锁屏" : state.authMode === "teacher_live" ? "退出登录" : state.guestMode ? "退出教师模式" : "锁定" })]),
   ];
   dom.moreMenu.replaceChildren(...menuItems.filter(Boolean));
 }
@@ -3535,11 +3650,72 @@ function showAnalytics(focusStudent = null) {
 
 let bridgeRequest;
 function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null) {
-  if (siteMode) {
+  if (directGateway.isActive()) {
+    if (!forceRefresh) return Promise.resolve(false);
+    if (!navigator.onLine) return Promise.resolve(false);
+    const gen = state.unlockGeneration;
+    return directGateway.request("refresh").then((fresh) => {
+      if (!state.unlocked || gen !== state.unlockGeneration || !fresh?.schedule) return false;
+      applyUnlockedSchedule(fresh.schedule, null, null, true, { directGateway: true, offline: false });
+      return true;
+    }).catch(() => false);
+  }
+  if (workspace && state.liveSession) return forceRefresh ? refreshLiveTeacherSession({silentToast:true}) : Promise.resolve(false);
+  if (siteMode && !state.guestMode) {
     if(!forceRefresh) return Promise.resolve(false);
     const gen=state.unlockGeneration;
-    return runs.request("refresh").then(async()=>{
+    return runs.request("refresh").then(async fresh=>{
       if(!state.unlocked || gen!==state.unlockGeneration) return false;
+      if (!siteMode && !pagesGateway) {
+    const claim = parseAndStripClaimHash();
+    if (claim) {
+      if (claim.error) {
+        renderUnlockScreen(claim.error, "teacher");
+        return;
+      }
+      state.unlocking = true;
+      appRoot.replaceChildren(
+        landscape(),
+        htmlEl("main", { class: "unlock-screen" }, [
+          htmlEl("div", { class: "unlock-card" }, [
+            htmlEl("h1", { class: "unlock-title", text: "苏悦 12F" }),
+            htmlEl("p", { class: "unlock-subtitle", text: "正在认领本机设备…" }),
+          ]),
+        ]),
+      );
+      try {
+        const res = await directGateway.claim(claim);
+        try { navigator.storage?.persist?.().catch(() => {}); } catch {}
+        applyUnlockedSchedule(res.schedule, null, null, false, { directGateway: true, offline: res.offline });
+        return;
+      } catch (err) {
+        state.unlocking = false;
+        renderUnlockScreen(err?.message || "设备认领失败，请重新生成认领链接", "teacher");
+        return;
+      }
+    }
+    if (await directGateway.hasDevice()) {
+      try {
+        const res = await directGateway.bootstrap();
+        applyUnlockedSchedule(res.schedule, null, null, false, { directGateway: true, offline: res.offline });
+        return;
+      } catch (err) {
+        if (err?.code === "device_revoked" || err?.code === "device_unknown") {
+          renderUnlockScreen(err.message || "本机设备绑定已解除，请重新打开认领链接", "teacher");
+          return;
+        }
+        renderUnlockScreen(err?.message || "本机工作台离线且暂无本地缓存", "teacher");
+        return;
+      }
+    }
+  }
+
+  if (pagesGateway) {
+        const data=await decryptSchedule(fresh.envelope,state.aesKey);
+        if(!state.unlocked || gen!==state.unlockGeneration) return false;
+        applyUnlockedSchedule(data,fresh.envelope,state.aesKey,true);
+        return true;
+      }
       const env=await fetchEnvelope();
       const data=await decryptSchedule(env,state.aesKey);
       if(!state.unlocked || gen!==state.unlockGeneration) return false;
@@ -3638,7 +3814,7 @@ async function handleRefreshBridge({ silentToast = false } = {}) {
   dom.workbenchKey = "";
   if (state.unlocked && dom.shellEl) updateUI();
   if (!silentToast) {
-    if (ok) showToast("已同步本机工作台与学情状态", false, 2200);
+    if (ok) showToast(workspace ? "已更新当前教师的工作台与学情" : "已同步本机工作台与学情状态", false, 2200);
     else showToast("扫描未完成，已保留上次数据。请检查本机服务和工作台登录状态。", true, 3800);
   }
   return ok;
@@ -3690,6 +3866,14 @@ async function handleRunOrca({ preset, teacherNote, copyOnly }) {
     return { ok: copied, mode: copied ? "copied" : "copy_failed" };
   }
 
+  if (directGateway.isActive() && !wb?.isDemo) {
+    if (!navigator.onLine) {
+      showToast("当前离线，恢复连网后可直接在原网址执行 Run", true, 3200);
+      return { ok: false, mode: "offline" };
+    }
+    await runs.run(preset, teacherNote || "", [...state.workbenchUi.selectedKeys]);
+    return { mode: "receipt" };
+  }
   if (siteMode && !state.guestMode && !wb?.isDemo) {
     await runs.run(preset,teacherNote || "",[...state.workbenchUi.selectedKeys]);
     return {mode:"receipt"}; // Success comes only from the verified receipt.
@@ -3731,8 +3915,9 @@ function loadDemoDatasets() {
   dom.workbenchStage.querySelector(".wb-scroll")?.scrollTo(0, 0);
 }
 
-function openSetupModal() {
-  if (siteMode==="private") {runs.pair();return;}
+function openSetupModal(localFiles=false) {
+  if (directGateway.isActive()) { showStudio("settings"); return; }
+  if (siteMode==="private" || (workspace && !state.guestMode && localFiles!==true)) {runs.pair();return;}
   const nowYmd = getBjtParts().ymd;
   const generation = state.unlockGeneration;
   state.bridgeCooldownUntil = 0;
@@ -3740,7 +3925,7 @@ function openSetupModal() {
     appRoot,
     localOnly: Boolean(siteMode),
     siteMode,
-    isMobile: !desktopLayout.matches,
+    isMobile: !workspace && !desktopLayout.matches,
     privateSiteUrl: getPrivateSiteUrl(),
     onSavePrivateUrl: savePrivateSiteUrl,
     onOpenPrivateSite: () => openPrivateSite("#homework"),
@@ -3841,7 +4026,7 @@ async function loadDetailViaActiveChannel(kind, params) {
   if (isDemo || String(params.feedbackId || params.homeworkUid || params.mockExamUid || params.uid || "").startsWith("demo-")) {
     return getDemoWorkbenchDetail(kind, params.feedbackId || params.homeworkUid || params.mockExamUid || params.uid);
   }
-  if (siteMode) {
+  if (siteMode || directGateway.isActive()) {
     return runs.request("detail",{kind:({homework:"homeworkQP",mock:"mockQP"})[kind]||kind,params});
   }
   if (Object.values(params).some(v=>String(v).startsWith("offline_"))) {
@@ -4009,7 +4194,7 @@ function displayWorkbench(now) {
     next.focus({preventScroll:true});
     next.setSelectionRange(input.selectionStart,input.selectionEnd);
   }
-  if (!siteMode && !state.guestMode && !wb?.isDemo) {
+  if (!siteMode && !directGateway.isActive() && !state.guestMode && !wb?.isDemo) {
     const run = dom.workbenchStage.querySelector(".wb-run-btn");
     run.disabled = true;
     run.classList.remove("is-live");
@@ -4439,7 +4624,7 @@ function roomDirectoryRow(room, queryMin) {
     }, [
       htmlEl("strong", { text: room.id }),
       room.name ? htmlEl("span", { class: "directory-alias", text: room.name }) : null,
-      htmlEl("span", { class: `directory-status is-${av.status}`, text: status }),
+      lite ? null : htmlEl("span", { class: `directory-status is-${av.status}`, text: status }),
     ]),
     favoriteButton(room),
   ]);
@@ -5459,7 +5644,7 @@ function buildLessonDetailView(itinerary, { compact = false } = {}) {
       class: "detail-action-link",
       onClick: () => openRoomDetail(roomObj.id),
     }, [
-      htmlEl("span", { text: `查看 ${roomObj.id} 全天闲忙（08:00–22:00）` }),
+      htmlEl("span", { text: lite ? `查看 ${roomObj.id} 我的课程` : `查看 ${roomObj.id} 全天闲忙（08:00–22:00）` }),
       htmlEl("span", { "aria-hidden": "true", text: "›" }),
     ]));
   }
@@ -5528,7 +5713,7 @@ function buildRoomDetailView(roomId, fullItinerary, nowMs, { compact = false } =
   card.querySelector(".detail-title-row").appendChild(favoriteButton(room));
 
   // Live status readout
-  card.appendChild(htmlEl("div", {
+  if (!lite) card.appendChild(htmlEl("div", {
     class: `room-status-banner is-${av.status}`,
     "data-live-free-text": "true",
     text: formatRoomDetailStatus(av, queryMin),
@@ -5539,7 +5724,7 @@ function buildRoomDetailView(roomId, fullItinerary, nowMs, { compact = false } =
     const axisBar = htmlEl("div", {
       class: "day-axis-bar",
       role: "img",
-      "aria-label": "08:00 至 22:00 教学时段占用轴",
+      "aria-label": lite ? "我的课程时间轴" : "08:00 至 22:00 教学时段占用轴",
     });
 
     const appendBlocks = (intervals, isMine) => {
@@ -6071,6 +6256,7 @@ function repaintOccupancy(nowMs) {
 }
 
 function renderOccupancyChart(nowMs) {
+  if (lite) return;
   const chart = dom.occupancy;
   const available = hasOccupancyData();
   const queryMin = getOccupancyMinute(nowMs);
@@ -6111,7 +6297,7 @@ function renderOccupancyChart(nowMs) {
 }
 
 function buildMapLegend() {
-  const items = [
+  const items = lite ? [["is-large","大教室"],["is-small","小教室"],["is-live","已选"]] : [
     ["is-live", "当前"], ["is-next", "下节"], ["is-busy", "占用"], ["is-large", "空闲"],
   ];
   return htmlEl("div", { class: "map-legend", "aria-label": "平面图图例" }, items.map(([cls, label]) =>
@@ -6719,7 +6905,7 @@ function renderMobileSheet(fullItinerary = null, nowMs = Date.now()) {
     const room = getRoomById(state.selectedRoomId);
     const av = getRoomAvailabilityAt(state.selectedRoomId, state.selectedDate, queryMin);
     title = room?.name ? `${room.id} · ${room.name}` : state.selectedRoomId;
-    sub = state.mobileSheetState === "expanded" ? formatDateShort(state.selectedDate) : formatRoomHeadlineStatus(av, queryMin);
+    sub = lite || state.mobileSheetState === "expanded" ? formatDateShort(state.selectedDate) : formatRoomHeadlineStatus(av, queryMin);
     bodyContent = buildRoomDetailView(state.selectedRoomId, itin, nowMs, { compact: true });
   } else if (state.selectedLessonUid && itin.byUid.has(state.selectedLessonUid)) {
     const it = itin.byUid.get(state.selectedLessonUid);
@@ -6817,17 +7003,25 @@ async function init() {
     }
   });
 
-  window.addEventListener("focus", () => {
-    if (state.unlocked) refreshCiphertextInBackground();
+  function resumeSession() {
+    if (!state.unlocked) return;
+    void runs.query();
+    if (workspace && state.liveSession) void refreshLiveTeacherSession({silentToast:true});
+    else refreshCiphertextInBackground();
+  }
+  window.addEventListener("focus", resumeSession);
+
+  window.addEventListener("pagehide", () => {
+    if (pagesGateway && (state.unlocked || state.unlocking)) void lockApp(false);
   });
 
   window.addEventListener("pageshow", (event) => {
-    if (event.persisted && state.unlocked) refreshCiphertextInBackground();
+    if (event.persisted) resumeSession();
   });
 
   window.addEventListener("online", () => {
     state.isOffline = false;
-    if (state.unlocked) refreshCiphertextInBackground();
+    resumeSession();
   });
 
   window.addEventListener("offline", () => {
@@ -6839,11 +7033,91 @@ async function init() {
   });
 
   window.addEventListener("hashchange", () => {
+    if (!state.unlocked && !siteMode && !pagesGateway && location.hash.startsWith("#claim=")) {
+      const claim = parseAndStripClaimHash();
+      if (claim) void handleDirectClaim(claim);
+      return;
+    }
     if (!state.unlocked) return;
     if (location.hash === "#homework") showStudio("homework");
     if (location.hash === "#run") showWorkbench();
+    if (workspace && (!location.hash || location.hash === "#schedule")) showSchedule();
   });
 
+  async function handleDirectClaim(claim) {
+    if (claim.error) {
+      renderUnlockScreen(claim.error, "teacher");
+      return;
+    }
+    state.unlocking = true;
+    appRoot.replaceChildren(
+      landscape(),
+      htmlEl("main", { class: "unlock-screen" }, [
+        htmlEl("div", { class: "unlock-card" }, [
+          htmlEl("h1", { class: "unlock-title", text: "苏悦 12F" }),
+          htmlEl("p", { class: "unlock-subtitle", text: "正在认领本机设备…" }),
+        ]),
+      ]),
+    );
+    try {
+      const res = await directGateway.claim(claim);
+      try { navigator.storage?.persist?.().catch(() => {}); } catch {}
+      applyUnlockedSchedule(res.schedule, null, null, false, { directGateway: true, offline: res.offline });
+    } catch (err) {
+      state.unlocking = false;
+      renderUnlockScreen(err?.message || "设备认领失败，请重新生成认领链接", "teacher");
+    }
+  }
+
+  if (!siteMode && !pagesGateway) {
+    const claim = parseAndStripClaimHash();
+    if (claim) {
+      await handleDirectClaim(claim);
+      return;
+    }
+    if (await directGateway.hasDevice()) {
+      try {
+        const res = await directGateway.bootstrap();
+        applyUnlockedSchedule(res.schedule, null, null, false, { directGateway: true, offline: res.offline });
+        return;
+      } catch (err) {
+        if (err?.code === "device_revoked" || err?.code === "device_unknown") {
+          renderUnlockScreen(err.message || "本机设备绑定已解除，请重新打开认领链接", "teacher");
+          return;
+        }
+        renderUnlockScreen(err?.message || "本机工作台离线且暂无本地缓存", "teacher");
+        return;
+      }
+    }
+  }
+
+  if (pagesGateway) {
+    // v4.1.3 shared a single remembered owner key and live teacher cache across
+    // both paths. A rollback must not silently sign a different user back in.
+    clearProxySession("suyue-12f-live-session-v1", "suyue-12f-live-cache-v1");
+    try { indexedDB.deleteDatabase("suyue-12f-auth"); } catch {}
+    renderUnlockScreen("", "teacher");
+    return;
+  }
+  if (workspace) {
+    let session;
+    try {session=JSON.parse(sessionStorage.getItem(tabSession));} catch {}
+    if (session?.teacherUid && session?.token) {
+      try {await loadTeacherWorkspace(session, {}, false);return;}
+      catch (err) {
+        if(err.code==="session_expired") sessionStorage.removeItem(tabSession);
+        renderUnlockScreen(err.message,"teacher");
+        return;
+      }
+    }
+    // Until an explicit owner unlock, no teacher needs to fetch even an encrypted owner snapshot.
+    let remembered=false;
+    try {remembered=localStorage.getItem(resumeOwner)==="yes";} catch {}
+    if (!remembered) {
+      renderUnlockScreen("", "teacher");
+      return;
+    }
+  }
   // 1. Attempt auto-unlock with remembered owner CryptoKey (seamless mobile reopen)
   const gen = ++state.unlockGeneration;
   let envelope = null;
@@ -6910,7 +7184,7 @@ async function init() {
   }
 
   // 3. Default login screen: Teacher Workbench Account + Password (with quiet Owner Passphrase option)
-  renderUnlockScreen("", siteMode ? "owner" : "teacher");
+  renderUnlockScreen("", siteMode && !workspace ? "owner" : "teacher");
 }
 
 init();

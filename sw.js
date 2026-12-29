@@ -1,8 +1,9 @@
-const SHELL_RELEASE = "suyue-12f-shell-v5.0.0";
+const SHELL_RELEASE = "suyue-12f-shell-v5.1.0";
 const SHELL_VERSION = SHELL_RELEASE.split("-v").at(-1);
 // Older workers delete any unrecognized cache starting with "suyue-12f-".
-const SHELL_CACHE = `pwa-${SHELL_RELEASE}`;
-const DATA_CACHE = "suyue-12f-data-v1";
+const lite = new URL(self.registration.scope).pathname === "/suyue-12f-lite/";
+const SHELL_CACHE = lite ? `pwa-lite-${SHELL_RELEASE}` : `pwa-${SHELL_RELEASE}`;
+const DATA_CACHE = lite ? "lite:suyue-12f-data-v1" : "suyue-12f-data-v1";
 
 function scopedUrl(path) {
   return new URL(path, self.registration.scope).href;
@@ -13,6 +14,7 @@ const VERSIONED_PATHS = [
   "./js/install.js",
   "./js/studio.js",
   "./js/receipts.js",
+  "./js/direct-gateway.js",
   "./css/mineral.css",
 
   "./index.html",
@@ -32,7 +34,7 @@ const VERSIONED_PATHS = [
   "./js/app.js",
 ];
 const RELEASE_STAMPED_PATHS = new Set([
-  "./js/install.js", "./js/studio.js", "./js/receipts.js", "./css/mineral.css",
+  "./js/install.js", "./js/studio.js", "./js/receipts.js", "./js/direct-gateway.js", "./css/mineral.css",
   "./index.html", "./css/tokens.css", "./css/app.css", "./js/routing.js", "./js/app.js",
   "./js/crypto.js", "./js/proxy-client.js", "./js/preferences.js", "./js/pdf.js", "./js/milestones.js", "./js/timeline.js",
   "./js/analytics.js", "./js/workbench.js",
@@ -94,10 +96,15 @@ async function installShell() {
   ].map(async ([url, stamped]) => {
     const response = await fetch(url, { cache: "reload" });
     if (!response.ok) throw new Error(`shell_fetch_${response.status}`);
-    if (stamped && !(await response.clone().text()).includes(`suyue-shell-v${SHELL_VERSION}`)) {
+    // Drain each stream before waiting for the rest. Mobile HTTP connection pools are small.
+    const bytes = await response.arrayBuffer();
+    if (stamped && !new TextDecoder().decode(bytes).includes(`suyue-shell-v${SHELL_VERSION}`)) {
       throw new Error("shell_release_mismatch");
     }
-    return [url, response];
+    const headers = new Headers(response.headers);
+    headers.delete("Content-Encoding");
+    headers.delete("Content-Length");
+    return [url, new Response(bytes, {headers})];
   }));
   const cache = await caches.open(SHELL_CACHE);
   try {
@@ -117,7 +124,8 @@ self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
     await Promise.all(keys.filter(key => {
-      const match = /^(?:pwa-)?suyue-12f-shell-v(\d+(?:\.\d+\.\d+)?)$/.exec(key);
+      if (!lite && key.startsWith("pwa-lite-")) return false;
+      const match = /^(?:pwa-(?:lite-)?)?suyue-12f-shell-v(\d+(?:\.\d+\.\d+)?)$/.exec(key);
       if (!match || key === SHELL_CACHE) return false;
       // Single-number releases predate the semver series.
       if (!match[1].includes(".")) return true;
@@ -125,7 +133,14 @@ self.addEventListener("activate", (event) => {
       const current = SHELL_VERSION.split(".").map(Number);
       const firstDifference = installed.findIndex((part, index) => part !== current[index]);
       return firstDifference !== -1 && installed[firstDifference] < current[firstDifference];
-    }).map(key => caches.delete(key)));
+    }).map(async key => {
+      // Both v4.1.3 workers used the same cache name. The sibling may still
+      // be offline on that version, so retire only entries in our own scope.
+      const cache = await caches.open(key);
+      const owned = (await cache.keys()).filter(req => req.url.startsWith(self.registration.scope));
+      await Promise.all(owned.map(req => cache.delete(req)));
+      if (!(await cache.keys()).length) await caches.delete(key);
+    }));
     await self.clients.claim();
   })());
 });

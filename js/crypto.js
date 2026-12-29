@@ -1,10 +1,10 @@
-/* suyue-shell-v5.0.0 */
-const DB_NAME = "suyue-12f-auth";
+/* suyue-shell-v5.1.0 */
+const DB_NAME = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-auth";
 const DB_VERSION = 1;
 const STORE_NAME = "keys";
 const KEY_RECORD_ID = "current";
-const LOCK_CHANNEL_NAME = "suyue-12f-lock";
-const LOCK_STORAGE_KEY = "suyue-12f-lock-ts";
+const LOCK_CHANNEL_NAME = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-lock";
+const LOCK_STORAGE_KEY = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-lock-ts";
 
 const ENVELOPE_KEYS = [
   "alg",

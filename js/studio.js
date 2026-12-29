@@ -1,5 +1,5 @@
-/* suyue-shell-v5.0.0 */
-import { sparkline, updateDial } from "../kit/dial.js?v=5.0.0";
+/* suyue-shell-v5.1.0 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.1.0";
 
 const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
 
@@ -12,7 +12,7 @@ export const THEMES = [
 ];
 
 const THEME_MAP = new Map(THEMES.map(t => [t.id, t]));
-const THEME_KEY = "suyue-theme-v4";
+const THEME_KEY = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-theme-v4";
 
 export function normalizeTheme(value) {
   if (value === "sea") return "chem-light";
@@ -125,7 +125,7 @@ function cohortStats(rows) {
 
 const dateTag = date => date?.slice(5, 10).replace("-", "/") || "—";
 
-export function createStudio({ el, request, download, setup, openPrivateSite, getPrivateSiteUrl, lock, mode }) {
+export function createStudio({ el, request, download, setup, localFiles, openPrivateSite, getPrivateSiteUrl, lock, mode, resolveImage, directGateway, revokeDevice }) {
   const btn = (text, onClick, attrs = {}) => el("button", { type: "button", text, onClick, ...attrs });
   const label = (cls, text) => el("span", { class: cls, text });
   const header = title => el("header", { class: "v-heading" }, [
@@ -156,23 +156,34 @@ export function createStudio({ el, request, download, setup, openPrivateSite, ge
         el("span", { class: "theme-sub", text: theme.sub }),
       ]);
     });
+    const directInfo = directGateway?.isActive() ? directGateway.getInfo() : null;
     const privateUrl = getPrivateSiteUrl?.() || "";
-    const connLabel = mode === "private"
-      ? "个人私网直连"
-      : mode === "local"
-        ? "本机只读 · Run 沙盒"
-        : mode === "sample"
-          ? "样例 · Run 沙盒"
-          : privateUrl ? "公网壳 · 已配置私网" : "公网壳 · 私网与数据源";
+    const connLabel = directInfo
+      ? (directInfo.online ? `已连接本机工作台 · ${directInfo.label}` : `离线只读 · ${directInfo.label}`)
+      : mode === "workspace" ? "当前教师 · 本地沙盒" : mode === "private"
+        ? "个人私网直连"
+        : mode === "local"
+          ? "本机只读 · Run 沙盒"
+          : mode === "sample"
+            ? "样例 · Run 沙盒"
+            : privateUrl ? "公网壳 · 已配置私网" : "公网壳 · 私网与数据源";
     const panel = el("section", { class: "studio settings" }, [
       header("设置"),
       el("h2", { text: "外观" }),
       el("div", { class: "themegrid" }, [...choices, el("section",{class:"settings-actions"}, [
       el("div", { class: "settings-line" }, [
         label("", connLabel),
-        btn(mode === "private" ? "设备授权" : "私网与数据源", setup),
+        directInfo
+          ? btn("解除本机绑定", () => revokeDevice?.())
+          : btn(mode === "private" || mode === "workspace" ? "设备授权" : "私网与数据源", setup),
       ]),
-      el("div", { class: "settings-line" }, [label("", "苏悦 12F · v5.0.0"), btn("锁定", lock)]),
+      !directInfo && mode === "workspace" ? el("div", {class:"settings-line"}, [
+        label("", "本地数据"), btn("导入文件", localFiles),
+      ]) : null,
+      el("div", { class: "settings-line" }, [
+        label("", "苏悦 12F · v5.1.0"),
+        directInfo ? label("", "免口令直连") : btn("锁定", lock),
+      ]),
       ])]),
     ]);
     root.replaceChildren(landscape(), panel);
@@ -347,7 +358,7 @@ export function createStudio({ el, request, download, setup, openPrivateSite, ge
 
   function renderFallbackCard(canvas, { message, remark, needsPrivateSite, onRetry, onDownload }) {
     const actions = [];
-    if (needsPrivateSite && (openPrivateSite || setup)) {
+    if (needsPrivateSite && !directGateway?.isActive() && (openPrivateSite || setup)) {
       const hasUrl = Boolean(getPrivateSiteUrl?.());
       actions.push(btn(hasUrl ? "打开个人私网" : "配置个人私网", () => {
         if (hasUrl && openPrivateSite) openPrivateSite("#homework");
@@ -363,11 +374,28 @@ export function createStudio({ el, request, download, setup, openPrivateSite, ge
     ]));
   }
 
+  function applyResolvedSrc(img, src) {
+    if (!src) return;
+    if (resolveImage && !src.startsWith("data:") && !src.startsWith("blob:")) {
+      img.dataset.rawSrc = src;
+      Promise.resolve(resolveImage(src)).then(resolved => {
+        if (img.dataset.rawSrc === src && resolved) img.src = resolved;
+      }).catch(() => {
+        if (img.dataset.rawSrc === src) img.alt = "图片加载失败";
+      });
+    } else {
+      img.src = src;
+    }
+  }
+
   function renderContentBlocks(list, empty = "") {
     if (!list || !list.length) return empty ? [label("no-record", empty)] : [];
-    return list.map(block => block.image
-      ? el("img", { src: block.image, referrerpolicy: "no-referrer", alt: "试题图片", onError: e => { e.target.alt = "图片加载失败"; } })
-      : el("p", { text: block.text }));
+    return list.map(block => {
+      if (!block.image) return el("p", { text: block.text });
+      const img = el("img", { referrerpolicy: "no-referrer", alt: "试题图片", onError: e => { e.target.alt = "图片加载失败"; } });
+      applyResolvedSrc(img, block.image);
+      return img;
+    });
   }
 
   async function review(row) {
@@ -459,7 +487,7 @@ export function createStudio({ el, request, download, setup, openPrivateSite, ge
         }
         function flip(n) {
           page = Math.max(0, Math.min(n, pages.length - 1));
-          image.src = pages[page];
+          applyResolvedSrc(image, pages[page]);
           viewer.scrollTo(0, 0);
           prev.disabled = page === 0; next.disabled = page === pages.length - 1;
           index.textContent = (page + 1) + " / " + pages.length;
@@ -679,7 +707,7 @@ export function createStudio({ el, request, download, setup, openPrivateSite, ge
           }
           function flip(n) {
             page = Math.max(0, Math.min(n, pages.length - 1));
-            image.src = pages[page];
+            applyResolvedSrc(image, pages[page]);
             viewer.scrollTo(0, 0);
             prev.disabled = page === 0;
             next.disabled = page === pages.length - 1;

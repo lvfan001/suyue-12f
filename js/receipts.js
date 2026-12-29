@@ -1,7 +1,92 @@
-/* suyue-shell-v5.0.0 */
+/* suyue-shell-v5.1.0 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
-const storageKey = "suyue-original-batch";
+const workspace = mode === "workspace";
+export const pagesGateway = document.querySelector('meta[name="suyue-gateway"]')?.content || "";
+const edition = location.pathname.split("/")[1];
+function apiOrigin(owner) {
+  const testOwner = location.hostname === "localhost" && document.querySelector('meta[name="suyue-loopback"]')?.content;
+  const url = new URL(owner ? testOwner || owner : pagesGateway);
+  if (url.protocol !== "https:" || url.username || url.password || url.origin === location.origin ||
+      (owner && !(testOwner && url.hostname==="127.0.0.1") && !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(url.hostname))) {
+    throw new Error("执行端配置不正确");
+  }
+  return url.origin;
+}
+// Only a browser-created, non-exportable AES wrapping key goes into IndexedDB.
+// The device secret and both session capabilities stay in memory. The sealed
+// proof seed remains on the gateway, released only after fresh authentication.
+const utf8 = text => new TextEncoder().encode(text);
+function wrappingKey(slot, handle, operation, key) {
+  return new Promise((resolve,reject)=>{
+    const open=indexedDB.open("suyue-browser-wrap-v1",1);
+    const timeout=setTimeout(()=>reject(new Error("storage_timeout")),2500);
+    open.onupgradeneeded=()=>open.result.createObjectStore("wrap");
+    open.onerror=open.onblocked=()=>{clearTimeout(timeout);reject(new Error("storage_unavailable"));};
+    open.onsuccess=()=>{
+      const db=open.result;
+      try {
+        const tx=db.transaction("wrap",operation==="get"?"readonly":"readwrite");
+        const store=tx.objectStore("wrap");
+        const req=operation==="put"?store.put(key,[slot,handle]):store[operation]([slot,handle]);
+        tx.oncomplete=()=>{clearTimeout(timeout);resolve(req.result);};
+        tx.onabort=()=>{clearTimeout(timeout);reject(new Error("storage_failed"));};
+      } catch(e) {clearTimeout(timeout);reject(e);}
+      finally {db.close();}
+    };
+  });
+}
+function savedPair(slot) {
+  try {
+    const value=JSON.parse(localStorage.getItem(slot));
+    if (/^[a-f0-9]{32}$/.test(value?.handle)) return value;
+  } catch {}
+  return null;
+}
+function forgetPair(slot, old=savedPair(slot)) {
+  if (!old) return;
+  try {if (savedPair(slot)?.handle===old.handle) localStorage.removeItem(slot);} catch {}
+  void wrappingKey(slot,old.handle,"delete").catch(()=>{});
+}
+async function sealPair(slot,origin,{handle,seed},current,save) {
+  if (!handle || !seed) return false;
+  try {
+    const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","unwrapKey"]);
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const params={name:"AES-GCM",iv,additionalData:utf8(JSON.stringify([origin,slot,handle]))};
+    const sealed=await crypto.subtle.encrypt(params,key,utf8(seed));
+    await wrappingKey(slot,handle,"put",key);
+    // Some browsers accept a structured clone but cannot recover its CryptoKey.
+    const restored=await wrappingKey(slot,handle,"get");
+    if (restored.extractable || !current()) throw new Error();
+    await crypto.subtle.unwrapKey("raw",sealed,restored,params,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+    if (!current()) throw new Error();
+    const response=await save({handle,iv:btoa(String.fromCharCode(...iv)),
+      sealed:btoa(String.fromCharCode(...new Uint8Array(sealed)))});
+    if (!response.ok || (await response.json()).data!==true) throw new Error();
+    if (!current()) throw new Error();
+    const previous=savedPair(slot);
+    localStorage.setItem(slot,JSON.stringify({handle}));
+    if (previous) forgetPair(slot,previous);
+    return true;
+  } catch {
+    void wrappingKey(slot,handle,"delete").catch(()=>{});
+    return false;
+  }
+}
+async function provePair(slot,origin,{handle},{iv,sealed,nonce}) {
+  const key=await wrappingKey(slot,handle,"get");
+  if (!key || key.extractable || !/^[a-f0-9]{64}$/.test(nonce)) throw new Error();
+  const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+  const proofKey=await crypto.subtle.unwrapKey("raw",bytes(sealed),key,{name:"AES-GCM",iv:bytes(iv),
+    additionalData:utf8(JSON.stringify([origin,slot,handle]))},{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const signature=await crypto.subtle.sign("HMAC",proofKey,utf8(nonce));
+  return Array.from(new Uint8Array(signature),b=>b.toString(16).padStart(2,"0")).join("");
+}
 const messages = {
+  login_denied:pagesGateway?"教师身份或工作区权限不匹配":"请输入沙盒教师账号及样例密码",
+  write_disabled:"当前执行端未开通写权限",
+  session_expired:"会话已过期，请重新登录",
+  pair_required:"请先授权当前设备",
   unauthorized:"设备未授权，请检查私网与设备密钥",
   session_stale:"私网会话已更新，请刷新页面后重试",
   device_unregistered:"当前设备未登记写权限（只读看卷无需授权）",
@@ -9,10 +94,83 @@ const messages = {
   invalid_reply:"请补充具体章节或范围", invalid_text:"请使用 300 字以内的单行备注",
   invalid_request:"未找到对应记录", unavailable:"Mac 暂时无法读取 VA"
 };
-export function receipts({el, token, onComplete, refreshSession}) {
+export function receipts({el, token, onComplete, refreshSession, account, onExpired, ownerAccess, directGateway}) {
   let timer, target, error="", busy=false, generation=0, receipt=null, pending="", checked=false;
   let lastStart=-Infinity, runningSince=0;
   let device="", retry=null, missing=false;
+  let storageKey="", ownerSession=null, grant="";
+  let pairNotice="";
+  const directActive=()=>Boolean(directGateway?.isActive());
+  const pairSlot=()=>"suyue-pair-v1:"+edition+":"+account();
+  if (pagesGateway) window.addEventListener("storage",e=>{
+    if (e.key===null || e.key===pairSlot()) grant="";
+  });
+  async function endpoint(route, body, key, gen) {
+    const leaving=route==="logout" || route==="suspend";
+    const slot=pairSlot();
+    if (route==="logout") {
+      const old=savedPair(slot);
+      if (old) {body={handle:old.handle};forgetPair(slot,old);}
+    }
+    const owner = account()==="owner" && !["login","workspace"].includes(route);
+    const access = owner ? ownerAccess() : null;
+    if (owner && !access?.url) throw new Error("离线快照尚未配置个人执行端");
+    const origin=apiOrigin(access?.url);
+    const post=async (action, payload, bearer)=>{
+      if (!leaving && gen!==generation) throw new Error("会话已变更");
+      const headers={"Content-Type":"application/json","X-Suyue-Edition":edition};
+      if (bearer) headers.Authorization="Bearer "+bearer;
+      if (action==="pair") headers["X-Suyue-Device"]=device;
+      if (grant && ["start","reply"].includes(action)) headers["X-Suyue-Grant"]=grant;
+      const res=await fetch(origin+"/pages/v1/"+action,{
+        method:"POST",mode:"cors",credentials:"omit",cache:"no-store",redirect:"error",
+        referrerPolicy:"no-referrer",keepalive:leaving,headers,body:JSON.stringify(payload),
+        signal:AbortSignal.timeout(action==="refresh"?190000:70000)
+      });
+      if (gen!==generation) throw new Error("会话已变更");
+      return res;
+    };
+    if (owner) {
+      if (!ownerSession && leaving) return new Response('{"data":true}');
+      ownerSession ??= (async()=>{
+        const res=await post("bootstrap",{},null);
+        if (!res.ok) throw new Error("个人执行端未授权");
+        const snapshot=await access.decrypt((await res.json()).data);
+        if (gen!==generation || !snapshot.localBridge?.token) throw new Error("会话已变更");
+        return snapshot.localBridge.token;
+      })().catch(err=>{if(gen===generation) ownerSession=null; throw err;});
+      key=await ownerSession;
+      if(gen!==generation && !leaving) throw new Error("会话已变更");
+    }
+    if (!grant && ["start","reply"].includes(route)) {
+      const old=savedPair(slot);
+      if (old) {
+        const {handle}=old;
+        const challenge=await post("challenge",{handle},key);
+        if (!challenge.ok) return challenge;
+        const envelope=(await challenge.json()).data;
+        let proof;
+        try { proof=await provePair(slot,origin,old,envelope); }
+        catch { forgetPair(slot,old); }
+        if (proof && savedPair(slot)?.handle===handle) {
+          const res=await post("resume",{handle,proof},key);
+          if (!res.ok) return res;
+          const data=(await res.json()).data;
+          if (gen!==generation || savedPair(slot)?.handle!==handle) throw new Error("会话已变更");
+          grant=data.grant;
+          pairNotice="已恢复本机配对";
+        }
+      }
+    }
+    const response=await post(route,body,key);
+    if (route==="pair" && response.ok && body.remember) {
+      const data=(await response.clone().json()).data;
+      if (gen!==generation) throw new Error("会话已变更");
+      const saved=await sealPair(slot,origin,data,()=>gen===generation,value=>post("seal",value,key));
+      if (gen===generation) pairNotice=saved?"本机已配对，最长 30 天":"本次授权有效，刷新后需重新配对";
+    }
+    return response;
+  }
   const drafts = new Map();
   const remember = value => {
     pending=value;
@@ -21,23 +179,50 @@ export function receipts({el, token, onComplete, refreshSession}) {
   const restore = () => {
     try { pending=localStorage.getItem(storageKey)||""; } catch {}
   };
-  restore();
-  async function request(route, body={}, retried=false) {
-    const key=token();
-    if(!mode || !key) throw new Error("请连接个人版 Mac 私网");
+  function bindAccount() {
+    const next="suyue-original-batch:"+location.pathname.replace(/index\.html$/, "")+":"+account();
+    if (next===storageKey) return;
+    reset();
+    storageKey=next;
+    restore();
+  }
+  async function request(route, body={}, retried=false, key=token()) {
+    const gen=generation;
+    if (directActive()) {
+      const data = await directGateway.request(route, body);
+      if (gen!==generation) throw new Error("会话已变更");
+      return data;
+    }
+    if(!mode || (!key && route!=="login" && !(pagesGateway && account()==="owner" && ownerAccess()))) throw new Error("请先登录");
+    if (!pagesGateway && workspace && account()==="owner" && !["owner","login","workspace","logout"].includes(route)) {
+      ownerSession ??= request("owner").catch(error=>{ if(gen===generation) ownerSession=null; throw error; });
+      await ownerSession;
+      if (gen!==generation) throw new Error("会话已变更");
+    }
     let response;
     try {
-      response = await fetch("./v4/"+route,{
+      response = pagesGateway ? await endpoint(route,body,key,gen) : await fetch("./v4/"+route,{
         method:"POST",cache:"no-store",redirect:"error",credentials:"same-origin",
-        headers:{"Content-Type":"application/json",Authorization:"Bearer "+key,"X-Suyue-Device":device},
+        headers:{"Content-Type":"application/json",...(key ? {Authorization:"Bearer "+key} : {}),...(route==="pair" && device ? {"X-Suyue-Device":device} : {})},
         signal:AbortSignal.timeout(route==="refresh"?190000:route==="class-paper"?60000:route==="paper"||route==="detail"?45000:12000),
         body:JSON.stringify(body)
       });
     } catch (cause) {
-      throw new Error(cause.name === "TimeoutError" ? "请求超时，请核对原批次" : "Mac 离线或私网未连接");
+      if (pagesGateway && ["离线快照尚未配置个人执行端","个人执行端未授权","执行端配置不正确","会话已变更"].includes(cause.message)) throw cause;
+      if (cause.name === "TimeoutError") throw new Error("请求超时，请核对原批次");
+      throw new Error(workspace ? "执行端暂时离线，请稍后重试" : "Mac 离线或私网未连接");
     }
     const obj=await response.json();
+    if(gen!==generation) throw new Error("会话已变更");
     if (!response.ok) {
+      if (pagesGateway && ["pair_required","write_disabled"].includes(obj.error) && ["start","reply"].includes(route)) {
+        grant="";pairNotice="";forgetPair(pairSlot());
+      }
+      if (pagesGateway && account()==="owner" && obj.error==="session_expired" && !retried && !["logout","workspace"].includes(route)) {
+        ownerSession=null;grant="";
+        return request(route,body,true);
+      }
+      if(workspace && route!=="logout" && obj.error==="session_expired") onExpired?.();
       if (response.status===403 && obj.error==="session_stale" && !retried && typeof refreshSession==="function") {
         try {
           await refreshSession();
@@ -45,24 +230,41 @@ export function receipts({el, token, onComplete, refreshSession}) {
         } catch {}
       }
       const failure=new Error(messages[obj.error]||"Mac 服务不可用");
+      failure.code=obj.error;
       failure.definite=response.status===400 || response.status===403;
       throw failure;
     }
+    if (pagesGateway && route==="pair") {
+      if (!obj.data?.grant) throw new Error("设备授权未完成");
+      grant=obj.data.grant;
+      return true;
+    }
     return obj.data;
   }
-  function pair() {
+  function pair(resume) {
+    if (document.querySelector("dialog.pairing[open]")) return;
+    const gen=generation;
+    const sandboxConfirm=workspace && !pagesGateway;
     const modal=el("dialog",{class:"pairing"});
     const input=el("input",{type:"password",autocomplete:"off",placeholder:"设备密钥","aria-label":"设备密钥"});
     const status=el("p",{role:"status"});
+    const rememberInput=el("input",{type:"checkbox",checked:true});
+    const rememberLabel=el("label",{},[rememberInput,"在此浏览器记住配对，最长 30 天。锁定后清除。"]);
     const close=()=>{modal.close();modal.remove();};
-    modal.append(el("h2",{text:"设备授权"}),input,status,
-      el("button",{text:"取消",onClick:close}),el("button",{text:"连接",onClick:async()=>{
-        device=input.value.trim();
+    modal.addEventListener("cancel",close);
+    modal.append(el("h2",{text:pagesGateway?"设备授权 · 仅沙盒":"设备授权"}),sandboxConfirm ?
+      el("p",{text:"仅授权本次登录的本地沙盒执行 Run 和回复，不会提交到 VA。"}) : input,...(pagesGateway?[el("p",{},[rememberLabel])]:[]),status,
+      el("button",{text:"取消",onClick:close}),el("button",{text:sandboxConfirm?"授权沙盒":"连接",onClick:async(e)=>{
+        const button=e.currentTarget;
+        button.disabled=true;
+        device=sandboxConfirm?"":input.value.trim();
         try {
-          await request("pair");
-          device="";
-          close();checked=false;void query();
-        } catch(e){device="";status.textContent=e.message;}
+          await request("pair",sandboxConfirm ? {confirmSandbox:true} : pagesGateway && rememberInput.checked ? {remember:true} : {});
+          if(gen!==generation || !modal.open) return;
+          close();checked=false;
+          if (typeof resume==="function") resume(); else void query();
+        } catch(e){status.textContent=e.message;}
+        finally {device="";input.value="";button.disabled=false;}
       }}));
     document.getElementById("app").append(modal);
     modal.showModal();
@@ -89,7 +291,10 @@ export function receipts({el, token, onComplete, refreshSession}) {
         items.some(i => i.state === "failed") || /失败|未执行/.test(receipt?.message) ? "失败" :
         receipt?.message === "暂无待办" ? "无待办" : "Run";
       button.disabled=Boolean(busy || working || waiting());
-      button.title=timeout ? "查询原批次，未自动重发" : error || (mode==="private" ? "蟹蟹你 · Run" : "沙盒演练");
+      const runTitle = directActive()
+        ? (directGateway.getInfo()?.siteMode === "private" ? "蟹蟹你 · Run" : "本机工作台 · Run")
+        : (mode==="private" ? "蟹蟹你 · Run" : "沙盒演练");
+      button.title=timeout ? "查询原批次，未自动重发" : error || runTitle;
       button.setAttribute("aria-label","Run · " + result);
       if (button.dataset.result !== result) {
         button.dataset.result = result;
@@ -101,13 +306,17 @@ export function receipts({el, token, onComplete, refreshSession}) {
     }
     target.replaceChildren();
     const refresh=el("button",{type:"button",text:"查询",onClick:()=>query()});
+    const headTitle = directActive()
+      ? (directGateway.getInfo()?.siteMode === "private" ? "蟹蟹你" : "本机工作台")
+      : (mode==="private" ? "蟹蟹你" : "沙盒演练");
     const head=el("div",{class:"receipt-title"},[
-      el("b",{text:mode==="private" ? "蟹蟹你" : "沙盒演练"}),
+      el("b",{text:headTitle}),
       receipt ? el("span",{text:"回执 · "+receipt.created.slice(11,16)}) : null,
       receipt ? el("span",{text:receipt.scanning?"扫描中":"VA 剩余 "+(receipt.remaining??"—")}) : null,
       refresh
     ]);
     target.append(head);
+    if (pairNotice) target.append(el("p",{role:"status",text:pairNotice}));
     if(receipt?.message) target.append(el("p",{class:"receipt-error",role:"status",text:receipt.message}));
     if(mode==="sample" && receipt && !active() && !waiting()) {
       head.append(el("button",{type:"button",text:"重置样例",disabled:busy,onClick:async()=>{
@@ -127,7 +336,7 @@ export function receipts({el, token, onComplete, refreshSession}) {
       head.append(retryOriginal);
     }
     if (error) target.append(el("div",{class:"receipt-error",role:"status"},[
-      error,mode==="private" && error.includes("授权") ? el("button",{text:"授权",onClick:pair}) : null
+      error,(!directActive() && (mode==="private" || pagesGateway) && error.includes("授权")) ? el("button",{text:"授权",onClick:pair}) : null
     ]));
     for (const item of receipt?.items||[]) {
       const state={queued:"待执行",checking:"预检中",running:"处理中",waiting:"待确认",failed:"失败",done:"已完成",
@@ -166,7 +375,7 @@ export function receipts({el, token, onComplete, refreshSession}) {
       const data=await request(route,body);
       if(gen!==generation)return;
       if(route==="receipt" && target===mounted && !pending && !error && checked && JSON.stringify(data)===JSON.stringify(receipt)
-         && !target.querySelector(".receipt-error")) {
+         && !target.querySelector(".receipt-error, form button:disabled")) {
         busy=false;
         if (active() && Date.now()-runningSince > 120000) paint();
         else if (active() || waiting()) timer=setTimeout(query,active()?1400:5000);
@@ -183,6 +392,13 @@ export function receipts({el, token, onComplete, refreshSession}) {
       }
     } catch(e) {
       if(gen!==generation)return;
+      if(workspace && e.code==="pair_required" && ["start","reply"].includes(route)) {
+        if(route==="start") remember("");
+        pair(()=>{
+          if(route==="start") {retry=body; remember(body.id);}
+          void send(route,body);
+        });
+      }
       if(e.definite && route==="start") {remember("");missing=false;retry=null;}
       error=e.message+(pending ? " · 正在查询原批次" : "");
     } finally {
@@ -208,17 +424,22 @@ export function receipts({el, token, onComplete, refreshSession}) {
     await send("start",retry);
   }
   function mount(root) {
-    if (!mode || !token()) return;
-    target=el("section",{class:"receipt","aria-label":"Run 回执"});
+    if (!directActive() && (!mode || (!token() && !(pagesGateway && ownerAccess())))) return;
+    bindAccount();
+    const mounted=el("section",{class:"receipt","aria-label":"Run 回执"});
+    target=mounted;
     root.querySelector(".wb-scroll")?.prepend(target);
     if(receipt?.completedKeys?.length) onComplete(receipt.completedKeys);
+    // Applying completed keys may synchronously replace the entire workbench.
+    if (target!==mounted) return;
     paint();
     if (!busy) void query();
   }
   function reset() {
     lastStart=-Infinity;runningSince=0;
-    generation++;clearTimeout(timer);target=null;receipt=null;busy=false;checked=false;
-    error="";device="";retry=null;missing=false;drafts.clear();
+    generation++;pairNotice="";clearTimeout(timer);target=null;receipt=null;busy=false;checked=false;
+    error="";device="";retry=null;missing=false;drafts.clear();pending="";storageKey="";ownerSession=null;grant="";
+    document.querySelector("dialog.pairing")?.remove();
   }
-  return {request,run,mount,reset,pair};
+  return {request,run,mount,reset,pair,query,bindAccount};
 }
