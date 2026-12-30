@@ -1,4 +1,4 @@
-/* suyue-shell-v5.2.0 */
+/* suyue-shell-v5.2.1 */
 const LITE_PREFIX = globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "";
 const DB_NAME = LITE_PREFIX + "suyue-direct-device-v1";
 export const PENDING_CLAIM_KEY = LITE_PREFIX + "suyue-pending-claim-v1";
@@ -52,50 +52,50 @@ export function parseClaimPayload(encoded) {
   if (!obj || typeof obj !== "object") throw new Error("invalid_claim_payload");
   const gatewayOrigin = normalizeGatewayOrigin(obj.g);
   const token = typeof obj.t === "string" ? obj.t.trim() : "";
-  if (!gatewayOrigin || token.length < 16 || token.length > 256) {
+  if (!gatewayOrigin || !/^[A-Za-z0-9_-]{16,256}$/.test(token)) {
     throw new Error("invalid_claim_payload");
   }
   return { gatewayOrigin, token };
 }
 
-export function clearPendingClaim() {
-  try { globalThis.sessionStorage?.removeItem?.(PENDING_CLAIM_KEY); } catch {}
-}
-
-export function hasPendingClaim() {
+// Accept only the complete link issued for this shell. Never navigate to it
+// or turn a paste into a URL, storage entry, clipboard read or log message.
+export function parseClaimLink(value, currentUrl = location.href) {
+  const invalid = { error: "请粘贴 Mac 为本站生成的完整一次性认领链接" };
+  const text = String(value || "").trim();
+  if (text.length > 2048 || /[\s\\]/.test(text)) return invalid;
+  const root = new URL("./", currentUrl);
+  const [page, encoded] = text.split("#claim=");
+  if (!encoded || (page !== root.href && page !== root.href + "index.html") ||
+      text !== page + "#claim=" + encoded) return invalid;
   try {
-    const raw = String(globalThis.sessionStorage?.getItem?.(PENDING_CLAIM_KEY) || "");
-    return raw.startsWith("#claim=");
+    const claim = parseClaimPayload(encoded);
+    if (root.protocol === "https:" && !claim.gatewayOrigin.startsWith("https:")) return invalid;
+    return claim;
   } catch {
-    return false;
+    return invalid;
   }
 }
 
 export function parseAndStripClaimHash() {
   const liveHash = String(globalThis.location?.hash || "");
-  let raw = "";
-  let fromPending = false;
-  if (liveHash.startsWith("#claim=")) {
-    raw = liveHash;
-    try { globalThis.sessionStorage?.setItem?.(PENDING_CLAIM_KEY, liveHash); } catch {}
+  const fromPending = !liveHash.startsWith("#claim=");
+  // Drain a pending fragment left by an older controller change exactly once.
+  let raw = liveHash;
+  try {
+    if (fromPending) raw = globalThis.sessionStorage?.getItem?.(PENDING_CLAIM_KEY) || "";
+    globalThis.sessionStorage?.removeItem?.(PENDING_CLAIM_KEY);
+  } catch {}
+  if (!fromPending) {
     try {
       globalThis.history?.replaceState?.(null, "", location.pathname + location.search);
     } catch {}
-  } else {
-    try {
-      const stashed = String(globalThis.sessionStorage?.getItem?.(PENDING_CLAIM_KEY) || "");
-      if (stashed.startsWith("#claim=")) {
-        raw = stashed;
-        fromPending = true;
-      }
-    } catch {}
   }
-  if (!raw) return null;
+  if (!raw.startsWith("#claim=")) return null;
   const encoded = raw.slice("#claim=".length);
   try {
     return { ...parseClaimPayload(encoded), fromPending };
   } catch {
-    clearPendingClaim();
     return { error: "认领链接格式无效或已损坏" };
   }
 }
@@ -151,10 +151,6 @@ async function readIdentity() {
   }
 }
 
-async function writeIdentity(rec) {
-  await idbOp("readwrite", (s) => s.put(rec, IDENTITY_KEY));
-}
-
 async function writeEncryptedSnapshot(cacheKey, schedule) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const plaintext = utf8(JSON.stringify(schedule));
@@ -179,6 +175,8 @@ const ERROR_MESSAGES = {
   claim_invalid: "认领链接无效或已过期，请重新生成",
   claim_used: "该认领链接已被使用，请重新生成",
   claim_expired: "认领链接已过期，请重新生成",
+  storage_unavailable: "无法保存本机密钥，请检查存储空间和网站数据权限。链接尚未使用。",
+  storage_failed: "本机绑定保存失败，请重开应用。若仍未配对，请用新链接重试。",
   device_revoked: "本机设备绑定已解除，请重新认领",
   device_unknown: "设备未登记或已清除，请重新认领",
   rate_limited: "请求过于频繁，请稍后再试",
@@ -258,7 +256,7 @@ export function createDirectGateway({ onRevoked } = {}) {
           await wipeLocal();
           onRevoked?.(ERROR_MESSAGES[code] || "本机设备绑定已解除");
         }
-        throw makeError(code, chJson.error, chRes.status);
+        throw makeError(code, "设备验证失败，请重试", chRes.status);
       }
       const { challengeId, challenge } = chJson;
       const payload = utf8(`suyue-v5-auth\n${location.origin}\n${identity.deviceId}\n${challengeId}\n${challenge}`);
@@ -280,7 +278,7 @@ export function createDirectGateway({ onRevoked } = {}) {
           await wipeLocal();
           onRevoked?.(ERROR_MESSAGES.device_revoked);
         }
-        throw makeError(code, vJson.error, vRes.status);
+        throw makeError(code, "设备验证失败，请重试", vRes.status);
       }
       sessionToken = vJson.token;
       sessionExpiresAt = Date.now() + Math.max(60, (Number(vJson.expiresIn) || 1800) - 30) * 1000;
@@ -354,6 +352,7 @@ export function createDirectGateway({ onRevoked } = {}) {
   }
 
   async function claim({ gatewayOrigin, token }) {
+    if (await hasDevice()) return bootstrap();
     const cleanOrigin = normalizeGatewayOrigin(gatewayOrigin);
     if (!cleanOrigin) throw makeError("origin_forbidden", "网关地址无效", 400);
 
@@ -369,6 +368,22 @@ export function createDirectGateway({ onRevoked } = {}) {
     );
     const fullJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
     const publicKeyJwk = { kty: fullJwk.kty, crv: fullJwk.crv, x: fullJwk.x, y: fullJwk.y };
+
+    // Test structured cloning in one transaction before consuming the link.
+    // add() also protects an identity created concurrently by another window.
+    try {
+      const check = await idbOp("readwrite", (s) => {
+        s.add({ privateKey: keyPair.privateKey, cacheKey }, "probe");
+        const read = s.get("probe");
+        s.delete("probe");
+        return read;
+      });
+      if (check?.privateKey?.extractable !== false || check?.cacheKey?.extractable !== false) {
+        throw new Error("invalid_keys");
+      }
+    } catch {
+      throw makeError("storage_unavailable");
+    }
 
     let res;
     try {
@@ -386,13 +401,9 @@ export function createDirectGateway({ onRevoked } = {}) {
     const json = await res.json().catch(() => ({}));
     if (!res.ok || !json.deviceId) {
       const code = json.error || "claim_invalid";
-      if (["claim_invalid", "claim_used", "claim_expired", "origin_forbidden"].includes(code)) {
-        clearPendingClaim();
-      }
-      throw makeError(code, json.error, res.status);
+      throw makeError(code, "设备认领失败，请检查链接后重试", res.status);
     }
-    clearPendingClaim();
-    identity = {
+    const device = {
       gatewayOrigin: cleanOrigin,
       deviceId: json.deviceId,
       label: json.label || "本机设备",
@@ -400,9 +411,14 @@ export function createDirectGateway({ onRevoked } = {}) {
       publicKey: keyPair.publicKey,
       cacheKey,
     };
+    try {
+      await idbOp("readwrite", (s) => s.add(device, IDENTITY_KEY));
+    } catch {
+      throw makeError("storage_failed");
+    }
+    identity = device;
     sessionToken = "";
     sessionExpiresAt = 0;
-    await writeIdentity(identity);
     return bootstrap();
   }
 

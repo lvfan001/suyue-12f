@@ -1,4 +1,4 @@
-/* suyue-shell-v5.2.0 */
+/* suyue-shell-v5.2.1 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
 const workspace = mode === "workspace";
 export const pagesGateway = document.querySelector('meta[name="suyue-gateway"]')?.content || "";
@@ -94,9 +94,9 @@ const messages = {
   invalid_reply:"请补充具体章节或范围", invalid_text:"请使用 300 字以内的单行备注",
   invalid_request:"未找到对应记录", unavailable:"Mac 暂时无法读取 VA"
 };
-export function receipts({el, token, onComplete, refreshSession, account, onExpired, ownerAccess, directGateway}) {
+export function receipts({el, token, onComplete, onNoteComplete, refreshSession, account, onExpired, ownerAccess, directGateway}) {
   let timer, target, error="", busy=false, generation=0, receipt=null, pending="", checked=false;
-  let lastStart=-Infinity, runningSince=0;
+  let lastStart=-Infinity, lost=false, sending=false, noteAction=null, notice="";
   let device="", retry=null, missing=false;
   let storageKey="", ownerSession=null, grant="";
   let pairNotice="";
@@ -271,30 +271,67 @@ export function receipts({el, token, onComplete, refreshSession, account, onExpi
   }
   const active=()=>receipt?.scanning || receipt?.items.some(i=>["queued","checking","running","verifying","uncertain"].includes(i.state));
   const waiting=()=>receipt?.items.some(i=>i.state==="waiting");
+  const stage=()=>target?.closest(".workbench-stage");
+  function resultLabel() {
+    // A request can time out while the server is still working. Only the
+    // authenticated batch receipt can report a terminal task outcome.
+    const items=receipt?.items || [];
+    if (lost || missing || (pending && !receipt && !sending)) return "待同步";
+    if (sending) return "提交中";
+    if (items.some(i=>i.state==="uncertain")) return "待核对";
+    if (active()) return "运行中";
+    if (waiting()) return "待确认";
+    if (error || items.some(i=>i.state==="failed") || /失败|未执行/.test(receipt?.message)) return "失败";
+    if (items.length && items.every(i=>i.state==="done")) return "已完成";
+    return receipt?.message==="暂无待办" ? "无待办" : "Run";
+  }
+  function syncNote() {
+    const root=stage();
+    const input=root?.querySelector(".wb-note-input");
+    const button=root?.querySelector(".wb-note-submit");
+    if (!input || !button) return;
+    const unanswered=receipt?.items.filter(i=>i.state==="waiting") || [];
+    const reply=unanswered.length===1;
+    const tooLong=reply && input.value.trim().length>180;
+    const label=resultLabel();
+    const unchanged=noteAction?.text===input.value && noteAction.id===receipt?.id;
+    button.disabled=Boolean(!input.value.trim() || !checked || sending || lost || missing ||
+      active() || (pending && !reply) || unanswered.length>1 || (reply && (tooLong || unchanged)));
+    button.textContent=reply ? "提交回复" : "提交";
+    button.title=reply ? "回复下方待确认任务并继续" : "提交备注并立即执行 Run";
+    const hint=lost || missing ? "状态待同步，正在核对原回执，请勿重发" :
+      sending ? "正在提交…" : notice || error ||
+      (label==="待核对" ? "接收状态待核对，未重发" :
+       active() ? "已受理 · 运行中，完成后将显示回执" :
+       unanswered.length>1 ? "有多项待确认，请在下方逐项回复" :
+       reply ? (tooLong ? "回复限 180 字" : "待确认 · " + unanswered[0].message) :
+       !checked ? "正在查询回执…" :
+       label==="失败" ? "执行失败，请核对下方回执后重试" :
+       label==="已完成" && !input.value ? "已完成，详见下方回执" :
+       label==="无待办" ? "暂无待办，未执行" : "提交即执行 Run · Enter 提交，Shift + Enter 换行");
+    root.querySelector(".wb-note-status").textContent=hint;
+  }
+  function offline() {
+    if (!target?.isConnected) return;
+    lost=true;
+    error="网络已断开，状态待同步";
+    paint();
+  }
   function paint() {
     clearTimeout(timer);
     if (!target?.isConnected) return;
     const focus=document.activeElement;
     const focused=target.contains(focus) ? focus.dataset.reply : "";
     const offset=focused ? focus.selectionStart : 0;
-    const button=target.closest(".workbench-stage")?.querySelector(".wb-run-btn");
+    const button=stage()?.querySelector(".wb-run-btn");
+    const result=resultLabel();
+    syncNote();
     if (button) {
-      const items = receipt?.items || [];
-      const uncertain = items.some(i => i.state === "uncertain");
-      const working = pending || active();
-      if (!working) runningSince = 0;
-      else runningSince ||= Date.now();
-      const timeout = error.includes("超时") || (working && Date.now() - runningSince > 120000);
-      const result = timeout ? "已超时" : error ? "失败" : uncertain ? "待核对" :
-        working ? "运行中" : waiting() ? "待确认" :
-        items.length && items.every(i => i.state === "done") ? "已完成" :
-        items.some(i => i.state === "failed") || /失败|未执行/.test(receipt?.message) ? "失败" :
-        receipt?.message === "暂无待办" ? "无待办" : "Run";
-      button.disabled=Boolean(busy || working || waiting());
+      button.disabled=Boolean(busy || pending || lost || active() || waiting());
       const runTitle = directActive()
         ? (directGateway.getInfo()?.siteMode === "private" ? "蟹蟹你 · Run" : "本机工作台 · Run")
         : (mode==="private" ? "蟹蟹你 · Run" : "沙盒演练");
-      button.title=timeout ? "查询原批次，未自动重发" : error || runTitle;
+      button.title=lost ? "状态待同步，未自动重发" : error || runTitle;
       button.setAttribute("aria-label","Run · " + result);
       if (button.dataset.result !== result) {
         button.dataset.result = result;
@@ -311,11 +348,14 @@ export function receipts({el, token, onComplete, refreshSession, account, onExpi
       : (mode==="private" ? "蟹蟹你" : "沙盒演练");
     const head=el("div",{class:"receipt-title"},[
       el("b",{text:headTitle}),
+      result!=="Run" ? el("span",{class:"receipt-summary",role:"status",
+        text:result==="运行中" ? "已受理 · 运行中" : result==="待同步" ? "状态待同步" : result}) : null,
       receipt ? el("span",{text:"回执 · "+receipt.created.slice(11,16)}) : null,
       receipt ? el("span",{text:receipt.scanning?"扫描中":"VA 剩余 "+(receipt.remaining??"—")}) : null,
       refresh
     ]);
     target.append(head);
+    if (notice) target.append(el("p",{role:"status",text:notice}));
     if (pairNotice) target.append(el("p",{role:"status",text:pairNotice}));
     if(receipt?.message) target.append(el("p",{class:"receipt-error",role:"status",text:receipt.message}));
     if(mode==="sample" && receipt && !active() && !waiting()) {
@@ -326,13 +366,10 @@ export function receipts({el, token, onComplete, refreshSession, account, onExpi
         } catch(e){error=e.message;paint();}
       }}));
     }
-    if (missing && pending && !busy) {
+    if (missing && pending && !busy && retry) {
       const retryOriginal=el("button",{text:"重试原批次",onClick:()=>{
-        const body=retry||{id:pending,preset:"daily_all",keys:[],note:""};
-        if(!retry) { remember("");missing=false;error="请核对备注后点击 Run";checked=false;paint();return; }
-        void send("start",body);
+        if (pending && retry?.id===pending && missing) void send("start",retry);
       }});
-      if(!retry) retryOriginal.textContent="返回核对";
       head.append(retryOriginal);
     }
     if (error) target.append(el("div",{class:"receipt-error",role:"status"},[
@@ -352,8 +389,8 @@ export function receipts({el, token, onComplete, refreshSession, account, onExpi
         const id=receipt.id;
         row.append(el("form",{onSubmit:e=>{
           e.preventDefault();
-          if (!busy) void send("reply",{id,item:item.id,revision:item.revision,answer:input.value});
-        }},[input,el("button",{type:"submit",text:"回复并继续",disabled:busy})]));
+          if (!busy && !lost && input.value.trim()) void send("reply",{id,item:item.id,revision:item.revision,answer:input.value});
+        }},[input,el("button",{type:"submit",text:"回复并继续",disabled:busy || lost})]));
       }
       target.append(row);
     }
@@ -361,34 +398,54 @@ export function receipts({el, token, onComplete, refreshSession, account, onExpi
       const next=target.querySelector('[data-reply="'+focused+'"]');
       next?.focus({preventScroll:true});next?.setSelectionRange(offset,offset);
     }
-    if (active() || pending || (error && !error.includes("授权")) || waiting())
-      timer=setTimeout(query,active()?1400:5000);
+    if (active() || pending || lost || waiting())
+      timer=setTimeout(query,lost?5000:active()?1400:5000);
   }
   async function send(route,body) {
     if (busy) return;
     clearTimeout(timer);
+    const recovering=lost || missing || Boolean(error);
     busy=true;error="";
+    sending=route!=="receipt";
+    if (sending) { missing=false;lost=false;notice=""; }
     const gen=generation, mounted=target;
     // Polling must not interrupt the mobile keyboard or an IME composition.
     if(route!=="receipt") paint();
     try {
       const data=await request(route,body);
       if(gen!==generation)return;
-      if(route==="receipt" && target===mounted && !pending && !error && checked && JSON.stringify(data)===JSON.stringify(receipt)
+      if (route==="receipt" && pending && receipt?.id===pending && data && data.id!==pending) {
+        throw new Error("回执批次不符");
+      }
+      if(route==="receipt" && target===mounted && !recovering && !lost && checked && data && JSON.stringify(data)===JSON.stringify(receipt)
          && !target.querySelector(".receipt-error, form button:disabled")) {
         busy=false;
-        if (active() && Date.now()-runningSince > 120000) paint();
-        else if (active() || waiting()) timer=setTimeout(query,active()?1400:5000);
+        if (active() || waiting()) timer=setTimeout(query,active()?1400:5000);
         return;
       }
       if (data || !pending) {
+        lost=false;missing=false;
+        if (data && pending && data.id!==pending) {
+          notice="已有其他批次在执行，本次未提交";
+          noteAction=null;
+        }
         const changed=(data?.completedKeys||[]).some(key=>!receipt?.completedKeys?.includes(key));
         receipt=data;checked=true;
+        // Retain just the opaque ID across reloads, including while waiting
+        // for an answer. Never switch a live batch to an unrelated latest one.
+        const watch=(active() || waiting()) ? data.id : "";
+        if (watch!==pending) remember(watch);
+        if (data) retry=null;
+        if (data && noteAction?.id===data.id && !watch) {
+          if (data.items.length && data.items.every(i=>i.state==="done") && !/失败|未执行/.test(data.message)) {
+            onNoteComplete?.(noteAction.text);
+          }
+          noteAction=null;
+        }
         if(changed) onComplete(data.completedKeys);
-        if (data) {remember("");missing=false;retry=null;}
         if(route==="reply") drafts.delete(body.item);
       } else {
-        missing=true;error="尚未查到原批次";
+        missing=true;error="尚未查到原批次，正在查询原批次";
       }
     } catch(e) {
       if(gen!==generation)return;
@@ -399,28 +456,43 @@ export function receipts({el, token, onComplete, refreshSession, account, onExpi
           void send(route,body);
         });
       }
-      if(e.definite && route==="start") {remember("");missing=false;retry=null;}
-      error=e.message+(pending ? " · 正在查询原批次" : "");
+      lost=route==="receipt" || !e.definite;
+      if(e.definite && route==="start") {remember("");missing=false;retry=null;noteAction=null;}
+      if(e.definite && route==="reply" && noteAction?.item===body.item) noteAction=null;
+      error=lost ? (pending ? "状态待同步 · 正在查询原批次，未重发" : "暂时无法读取回执，状态待同步") : e.message;
     } finally {
-      if (gen===generation && busy) {busy=false;paint();}
+      if (gen===generation && busy) {busy=false;sending=false;paint();}
     }
   }
   async function query() {
     if (!target?.isConnected || busy) return;
     return send("receipt",pending?{id:pending}:{});
   }
-  async function run(preset,note,keys=[]) {
+  async function run(preset,note,keys=[],submitNote=false) {
     if (busy || performance.now() - lastStart < 1000) return;
-    if(pending || !checked) {
+    // The Mac queue validates a single line. Keep line breaks in the draft.
+    const text=note.trim().replace(/[\r\n\t]+/g," ");
+    if (submitNote && !text) return;
+    if (submitNote && waiting() && !active() && !lost && !missing) {
+      const rows=receipt.items.filter(i=>i.state==="waiting");
+      if (rows.length!==1 || text.length>180 || noteAction?.text===note) return;
+      const item=rows[0];
+      lastStart=performance.now();
+      noteAction={id:receipt.id,item:item.id,text:note};
+      return send("reply",{id:receipt.id,item:item.id,revision:item.revision,answer:text});
+    }
+    if(pending || lost || !checked) {
       await query();
-      if(pending || !checked || error) return;
+      if(pending || lost || !checked || error) return;
     }
     if(active() || receipt?.items.some(i=>i.state==="waiting")) {paint();return;}
     if (performance.now() - lastStart < 1000) return;
     lastStart = performance.now();
     const id=crypto.randomUUID();
+    receipt=null;
     remember(id);
-    retry={id,preset,keys,note};
+    noteAction=submitNote ? {id,text:note} : null;
+    retry={id,preset,keys,note:text};
     await send("start",retry);
   }
   function mount(root) {
@@ -436,10 +508,10 @@ export function receipts({el, token, onComplete, refreshSession, account, onExpi
     if (!busy) void query();
   }
   function reset() {
-    lastStart=-Infinity;runningSince=0;
+    lastStart=-Infinity;lost=false;sending=false;noteAction=null;notice="";
     generation++;pairNotice="";clearTimeout(timer);target=null;receipt=null;busy=false;checked=false;
     error="";device="";retry=null;missing=false;drafts.clear();pending="";storageKey="";ownerSession=null;grant="";
     document.querySelector("dialog.pairing")?.remove();
   }
-  return {request,run,mount,reset,pair,query,bindAccount};
+  return {request,run,mount,reset,pair,query,bindAccount,syncNote,offline};
 }

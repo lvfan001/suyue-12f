@@ -1,4 +1,4 @@
-/* suyue-shell-v5.2.0 */
+/* suyue-shell-v5.2.1 */
 const DB_NAME = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-auth";
 const DB_VERSION = 1;
 const STORE_NAME = "keys";
@@ -442,32 +442,41 @@ function openKeyDb() {
   });
 }
 
+async function readKeyRecord() {
+  const db = await openKeyDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).get(KEY_RECORD_ID);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function hasRememberedKey() {
+  try { return (await readKeyRecord())?.key instanceof CryptoKey; }
+  catch { return false; }
+}
+
 export async function loadRememberedKey(envelope) {
   try {
     validateEnvelope(envelope);
-    const db = await openKeyDb();
-    try {
-      const record = await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readonly");
-        const req = tx.objectStore(STORE_NAME).get(KEY_RECORD_ID);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error);
-      });
-      if (
-        !record ||
-        record.v !== envelope.v ||
-        record.alg !== envelope.alg ||
-        record.kdf !== envelope.kdf ||
-        record.iter !== envelope.iter ||
-        record.salt_b64 !== envelope.salt_b64 ||
-        !(record.key instanceof CryptoKey)
-      ) {
-        return null;
-      }
-      return record.key;
-    } finally {
-      db.close();
+    const record = await readKeyRecord();
+    if (
+      !record ||
+      record.v !== envelope.v ||
+      record.alg !== envelope.alg ||
+      record.kdf !== envelope.kdf ||
+      record.iter !== envelope.iter ||
+      record.salt_b64 !== envelope.salt_b64 ||
+      !(record.key instanceof CryptoKey)
+    ) {
+      return null;
     }
+    return record.key;
   } catch {
     return null;
   }

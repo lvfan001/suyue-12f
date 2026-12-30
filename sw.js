@@ -1,4 +1,4 @@
-const SHELL_RELEASE = "suyue-12f-shell-v5.2.0";
+const SHELL_RELEASE = "suyue-12f-shell-v5.2.1";
 const SHELL_VERSION = SHELL_RELEASE.split("-v").at(-1);
 // Older workers delete any unrecognized cache starting with "suyue-12f-".
 const lite = new URL(self.registration.scope).pathname === "/suyue-12f-lite/";
@@ -34,6 +34,7 @@ const VERSIONED_PATHS = [
   "./js/app.js",
 ];
 const RELEASE_STAMPED_PATHS = new Set([
+  "./css/schedule.css",
   "./js/install.js", "./js/studio.js", "./js/receipts.js", "./js/direct-gateway.js", "./css/mineral.css",
   "./index.html", "./css/tokens.css", "./css/app.css", "./js/routing.js", "./js/app.js",
   "./js/crypto.js", "./js/proxy-client.js", "./js/preferences.js", "./js/pdf.js", "./js/milestones.js", "./js/timeline.js",

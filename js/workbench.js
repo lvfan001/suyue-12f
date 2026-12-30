@@ -1,4 +1,4 @@
-/* suyue-shell-v5.2.0 */
+/* suyue-shell-v5.2.1 */
 // Workbench Tasks cockpit, Obsidian Pine Run capsule, pure-graphic row actions,
 // Augustas-style editorial slide-over review drawers (Feedback & Mock Report),
 // local 127.0.0.1 bridge client, and multi-teacher onboarding importer.
@@ -7,7 +7,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=5.2.0";
+} from "./analytics.js?v=5.2.1";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-teacher-bot-v1";
@@ -1719,7 +1719,7 @@ export function downloadTeacherBridgeScript(customBotName = "") {
 
 export function renderWorkbenchView(root, {
   el, icon, wb, bridgeInfo, viewState, nowYmd, topSlot = null,
-  onUpdateState, onRunOrca, onRefreshBridge, onOpenSetup, onLoadDemo,
+  onUpdateState, onRunOrca, onNoteInput, onRefreshBridge, onOpenSetup, onLoadDemo,
   onOpenStudentAnalytics, onViewFeedback, onDownloadPaper, onViewMockReport,
 }) {
   const ui = viewState;
@@ -1835,22 +1835,42 @@ export function renderWorkbenchView(root, {
     ]),
   ]);
 
-  const noteInput = el("input", {
-    type:"text", class:"wb-note-input", maxlength:300,
-    placeholder:"补充备注（如模考范围、课堂叮嘱）…", "aria-label":"补充备注",
-    value:ui.teacherNote || "",
+  let composing = false;
+  const submitNote = () => {
+    if (composing || noteSubmit.disabled || !noteInput.value.trim()) return;
+    noteInput.blur();
+    scroll.scrollTop = 0;
+    void onRunOrca({preset:"daily_all",teacherNote:noteInput.value,submitNote:true});
+  };
+  const noteSubmit = el("button", {
+    type:"button", class:"wb-note-submit", text:"提交", disabled:true,
+    title:"提交备注并立即执行 Run", onClick:submitNote,
+  });
+  const noteInput = el("textarea", {
+    class:"wb-note-input", maxlength:300, rows:2, autocomplete:"off",
+    placeholder:"补充备注，提交即执行", "aria-label":"补充备注",
+    onCompositionStart:()=>{composing=true;},
+    onCompositionEnd:()=>{composing=false;},
+    onKeydown:event=>{
+      if (event.key!=="Enter" || event.shiftKey || composing || event.isComposing || event.keyCode===229) return;
+      event.preventDefault();
+      if (!event.repeat) submitNote();
+    },
     onInput:() => {
       ui.teacherNote = noteInput.value;
       preview.value = command();
       actionBar.querySelector('[title="补充备注"]').classList.toggle("has-dot", Boolean(ui.teacherNote.trim()));
+      onNoteInput?.();
     },
   });
+  noteInput.value = ui.teacherNote || "";
   const noteBar = el("div", {class:"wb-note-bar"}, [noteInput,
     el("button", {type:"button",class:"wb-note-clear","aria-label":"清除备注",onClick:() => {
       noteInput.value = "";
       noteInput.dispatchEvent(new Event("input"));
       noteInput.focus();
-    }}, [icon("close",13)]),
+    }}, [icon("close",13)]), noteSubmit,
+    el("span",{class:"wb-note-status",role:"status",text:"当前模式不可提交"}),
   ]);
   const notePane = pane(noteBar, noteOpen);
   const scroll = el("div", { class: "wb-scroll" });

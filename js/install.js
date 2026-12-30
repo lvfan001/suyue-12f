@@ -1,4 +1,4 @@
-/* suyue-shell-v5.2.0 */
+/* suyue-shell-v5.2.1 */
 
     (() => {
       // Apply stored paper before the body can paint, including offline reloads.
@@ -8,11 +8,6 @@
           : /^(?:chem|econ)-(?:light|dark)$/.test(value) ? value : "green";
       } catch { document.documentElement.dataset.theme = "green"; }
       const pageMode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
-      const claimKey = (location.pathname.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-pending-claim-v1";
-      if (!pageMode && location.hash.startsWith("#claim=")) {
-        // Stash one-time claim payload before any SW controllerchange reload can drop it.
-        try { sessionStorage.setItem(claimKey, location.hash); } catch {}
-      }
       if (["sample","local"].includes(pageMode) || !("serviceWorker" in navigator)) return;
       const workers = navigator.serviceWorker;
       let controller = workers.controller;
@@ -24,7 +19,9 @@
       async function checkShell() {
         if (document.visibilityState === "hidden" || reloading) return;
         if (reloadPending) {
-          if (window.__suyueClaimInFlight) return;
+          // Wait for the app to consume the fragment and commit the keys. Never
+          // copy a one-use credential into storage to survive a shell update.
+          if (window.__suyueClaimInFlight || (!pageMode && location.hash.startsWith("#claim="))) return;
           reloading = true;
           location.reload();
           return;

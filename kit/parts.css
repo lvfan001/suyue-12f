@@ -219,7 +219,7 @@ html,body { background:var(--paper) }
 .app-shell .wb-mobile-seg button,.app-shell .studio.library .seg button { transition:none }
 .app-shell .wb-run-btn { width:100px; height:38px; padding:0 6px; gap:5px; background:var(--key); color:var(--on); box-shadow:var(--specular); opacity:1; transition:transform 160ms var(--ease-out),background-color 180ms var(--ease-out) }
 .app-shell .wb-run-btn:active:not(:disabled) { transform:scale(.96); transition-duration:90ms,180ms }
-.app-shell .wb-run-btn:is([data-result="已超时"],[data-result="失败"],[data-result="待核对"]) { background:var(--surface); color:var(--warn); border-color:currentColor }
+.app-shell .wb-run-btn:is([data-result="待同步"],[data-result="失败"],[data-result="待核对"]) { background:var(--surface); color:var(--warn); border-color:currentColor }
 .app-shell .wb-action-bar .wb-bar-tools { gap:8px }
 .app-shell .wb-action-bar .wb-icon-btn {
   position:relative; width:36px; height:36px; min-width:36px; min-height:36px; padding:0;
