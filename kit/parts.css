@@ -8,12 +8,15 @@
   --map-large-ink:var(--map-room-ink); --map-small-ink:var(--map-room-ink);
   --map-busy-fill:var(--map-busy); --map-live-fill:var(--map-live); --route:var(--map-route);
   --ease-out:cubic-bezier(.23,1,.32,1); --ease-spring:var(--ease-out); --ease-press:var(--ease-out);
+  /* Apple Liquid Glass physical springs: press (w=16, z=0.60, 380ms) & bounded glide (w=18, z=0.92, 280ms) */
+  --spring-press:linear(0, 0.0616, 0.2082, 0.3919, 0.5779, 0.7442, 0.8789, 0.9782, 1.0436, 1.08, 1.094, 1.092, 1.0803, 1.0636, 1.0458, 1.0292, 1);
+  --spring-glide:linear(0, 0.052, 0.1678, 0.3054, 0.4416, 0.5641, 0.6682, 0.7529, 0.8198, 0.8712, 0.9097, 0.9381, 0.9585, 0.9729, 1);
   --elev-card:var(--specular),var(--shadow); --elev-control:var(--specular);
 }
-:root[data-theme="chem-light"] { --muted:#455f69; --hero-sub:#fff; --warn:#924411 }
+:root[data-theme="chem-light"] { --muted:#4b627a; --hero-sub:#e2f0fc; --warn:#9e4b0c }
 :root[data-theme="econ-light"] { --muted:#705947; --warn:#8f4f15; --hero-sub:#fff }
 :root[data-theme="econ-dark"] { --muted:#b6a994 }
-:root[data-theme="chem-dark"] { --muted:#9db2c9 }
+:root[data-theme="chem-dark"] { --muted:#97aec9 }
 html,body { background:var(--paper) }
 .app-shell .wb-group-head small,.app-shell .day-rec-date { color:var(--muted) }
 .time-header .time-meta span { color:var(--data) }
@@ -177,6 +180,11 @@ html,body { background:var(--paper) }
   :is(.studio-stage,.workbench-stage,.analytics-stage,.timeline) > .landscape > .subject-stage { display:none }
   :is(.studio-stage,.workbench-stage,.analytics-stage) > .landscape { background:var(--art-ambient) center/cover no-repeat; opacity:.34 }
   :root[data-theme=green] :is(.studio-stage,.workbench-stage,.analytics-stage) > .landscape { opacity:.32 }
+  :root[data-theme^="chem"] :is(.studio-stage,.workbench-stage,.analytics-stage) > .landscape { opacity:.52 }
+  :root[data-theme^="chem"] :is(.studio-stage,.workbench-stage,.analytics-stage) > .landscape::after {
+    content:""; position:absolute; inset:0; margin-inline:auto; width:min(100%,960px);
+    background:var(--motif-column) center/100% 100% no-repeat; opacity:.85; pointer-events:none;
+  }
   .timeline > .landscape { background:none; opacity:0 }
   .studio .people { background:var(--surface); border-radius:18px; padding:0 16px; border:1px solid var(--rule); box-shadow:var(--elev-card) }
   .studio .search { max-width:240px; width:40% }
@@ -194,13 +202,15 @@ html,body { background:var(--paper) }
 .studio .trend-plot svg { width:100%; max-width:94px; margin-left:auto; stroke:none; pointer-events:none }
 .studio .trend-plot { min-width:0 }
 @media(max-width:360px) { .studio .trend-plot { display:none } }
-.studio .themegrid button { transition:background-color 150ms var(--ease-out) }
+.studio .themegrid button { transition:background-color 180ms var(--ease-out), border-color 180ms var(--ease-out), transform 380ms var(--spring-press), box-shadow 240ms var(--ease-out) }
+.studio .themegrid button:active { transform:scale(.965); transition-duration:85ms }
 .studio .v-title { font-family:var(--font-display); font-weight:var(--display-weight) }
 .sy-swatch { position:relative; display:block; width:100%; aspect-ratio:1.74; background:right top/cover no-repeat; border-radius:11px }
 .sy-swatch::after { content:""; position:absolute; inset:auto 6% 8%; height:26%; border-radius:8px; background:linear-gradient(var(--preview-ink),var(--preview-ink)) 10% center/38% 5px no-repeat,linear-gradient(var(--preview-key),var(--preview-key)) 92% center/18% 7px no-repeat,var(--preview-surface); box-shadow:0 0 0 1px #80808033 }
 [data-choice=green] { --preview-ink:#8fa99f; --preview-key:#7cf0c6; --preview-surface:#12201d }
-[data-choice=chem-dark] { --preview-ink:#92a3b7; --preview-key:#58d8f5; --preview-surface:#131b27 }
-[data-choice=chem-light] { --preview-ink:#557079; --preview-key:#0b6e7d; --preview-surface:#fff }
+[data-choice=chem-dark] { --preview-ink:#8ea6c2; --preview-key:#45c8dc; --preview-surface:#111b2e }
+[data-choice=chem-light] { --preview-ink:#536a82; --preview-key:#1862a8; --preview-surface:#fcfdfe }
+[data-choice=chem-dark] .sy-swatch, [data-choice=chem-light] .sy-swatch { background-position:center 20% }
 [data-choice=econ-light] { --preview-ink:#786455; --preview-key:#8e2232; --preview-surface:#fffcf6 }
 [data-choice=econ-dark] { --preview-ink:#9b9384; --preview-key:#e8c27a; --preview-surface:#131a27 }
 
@@ -214,11 +224,11 @@ html,body { background:var(--paper) }
   content:""; pointer-events:none; position:absolute; top:4px; bottom:4px; left:4px; width:calc((100% - 8px)/3);
   border-radius:24px; background:var(--key); z-index:-1; transform:translateX(calc(var(--index,0)*100%));
 }
-.studio.library .seg::before { width:calc((100% - 8px)/2); transition:transform 200ms var(--ease-out) }
+.studio.library .seg::before { width:calc((100% - 8px)/2); transition:transform 280ms var(--spring-glide) }
 .app-shell .wb-mobile-seg .is-active,.app-shell .studio.library .seg button[aria-pressed=true] { background:transparent; color:var(--on); box-shadow:none; transition:none }
-.app-shell .wb-mobile-seg button,.app-shell .studio.library .seg button { transition:none }
-.app-shell .wb-run-btn { width:100px; height:38px; padding:0 6px; gap:5px; background:var(--key); color:var(--on); box-shadow:var(--specular); opacity:1; transition:transform 160ms var(--ease-out),background-color 180ms var(--ease-out) }
-.app-shell .wb-run-btn:active:not(:disabled) { transform:scale(.96); transition-duration:90ms,180ms }
+.app-shell .wb-mobile-seg button,.app-shell .studio.library .seg button { transition:color 180ms var(--ease-out) }
+.app-shell .wb-run-btn { width:100px; height:38px; padding:0 6px; gap:5px; background:var(--key); color:var(--on); box-shadow:var(--specular); opacity:1; transition:transform 380ms var(--spring-press),background-color 200ms var(--ease-out),box-shadow 240ms var(--ease-out) }
+.app-shell .wb-run-btn:active:not(:disabled) { transform:scale(.955); transition-duration:85ms,180ms,180ms }
 .app-shell .wb-run-btn:is([data-result="待同步"],[data-result="失败"],[data-result="待核对"]) { background:var(--surface); color:var(--warn); border-color:currentColor }
 .app-shell .wb-action-bar .wb-bar-tools { gap:8px }
 .app-shell .wb-action-bar .wb-icon-btn {
@@ -226,12 +236,12 @@ html,body { background:var(--paper) }
   border-radius:10px; display:inline-grid; place-items:center;
   background:var(--surface); border:1px solid var(--rule-strong);
   box-shadow:var(--specular); color:var(--data);
-  transition:background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 120ms var(--ease-out);
+  transition:background-color 180ms var(--ease-out), border-color 180ms var(--ease-out), color 180ms var(--ease-out), transform 380ms var(--spring-press);
 }
 .app-shell .wb-action-bar .wb-icon-btn:hover:not(:disabled) {
   background:var(--key-soft); color:var(--key); border-color:color-mix(in srgb,var(--key) 45%,var(--rule-strong));
 }
-.app-shell .wb-action-bar .wb-icon-btn:active:not(:disabled) { transform:scale(.95) }
+.app-shell .wb-action-bar .wb-icon-btn:active:not(:disabled) { transform:scale(.94); transition-duration:85ms }
 .app-shell .wb-action-bar .wb-icon-btn:is([aria-expanded=true],.is-active) {
   background:var(--key-soft); color:var(--key); border-color:var(--key);
 }
@@ -254,8 +264,13 @@ html,body { background:var(--paper) }
 [data-export] { position:relative }
 [data-export] svg { opacity:0 }
 [data-export]::after { content:attr(data-export); position:absolute; inset:0; display:grid; place-items:center; color:var(--key); font-size:11px; white-space:nowrap }
-.map-layer-switch span::before { transition:left 180ms var(--ease-out) }
-.map-layer-switch span { background:var(--muted); transition:background-color 150ms var(--ease-out) }
+.map-layer-switch span::before {
+  transition:left 360ms var(--spring-press), width 160ms var(--ease-out), box-shadow 180ms var(--ease-out);
+  box-shadow:0 1px 3px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.85);
+}
+.map-layer-switch:active span::before { width:19px }
+.map-layer-switch[aria-checked="true"]:active span::before { left:14px }
+.map-layer-switch span { background:var(--muted); transition:background-color 200ms var(--ease-out) }
 .sheet-mask { display:none }
 .mobile-sheet .sheet-body { touch-action:pan-y; overscroll-behavior:contain }
 :is(.lesson-row,.wb-task-row,.studio summary,.studio .record):hover { transform:none }
@@ -291,3 +306,103 @@ html,body { background:var(--paper) }
 .studio .settings-actions .settings-line button:hover { border-color:var(--key) }
 .studio .settings-actions .settings-line button::after { content:none }
 @media(max-width:767px) { .studio.settings .sy-swatch { aspect-ratio:1.65 } }
+
+/* ==========================================================================
+ * Apple Liquid Glass Motion System (One Component, One Verb; interaction-only)
+ *   - Decoupled X/Y liquid settle: wx=17, zx=0.42 vs wy=12, zy=0.34 (520ms)
+ *   - Press spring: w=16, z=0.60 (380ms)
+ *   - Bounded glide: w=18, z=0.92 (280ms)
+ * ========================================================================== */
+@keyframes sy-liquid-settle {
+  0%   { transform: scale(1.0000, 1.0000); }
+  8%   { transform: scale(1.0098, 0.9924); }
+  18%  { transform: scale(1.0112, 0.9881); }
+  30%  { transform: scale(1.0048, 0.9896); }
+  44%  { transform: scale(0.9984, 0.9958); }
+  58%  { transform: scale(0.9975, 1.0015); }
+  72%  { transform: scale(0.9993, 1.0038); }
+  86%  { transform: scale(1.0005, 1.0030); }
+  100% { transform: scale(1.0000, 1.0000); }
+}
+@keyframes sy-lens-pop {
+  0%   { transform: scale(0.90); }
+  100% { transform: scale(1.00); }
+}
+
+/* Liquid Glass frost & catchlight on floating chrome for chemistry themes */
+:root[data-theme^="chem"] :is(.sy-tools .month-trigger,.sy-tools .icon-btn,.sy-tools .mobile-refresh-btn,.sy-tools .topbar-student-btn,.sy-tools .topbar-student-chip,.wb-mobile-seg,.studio.library .seg,.map-legend,.map-island) {
+  backdrop-filter: blur(18px) saturate(1.45);
+  -webkit-backdrop-filter: blur(18px) saturate(1.45);
+}
+
+/* Verb 1: Tactile liquid-glass press & release on pills/buttons */
+.sy-tools :is(.month-trigger,.icon-btn,.mobile-refresh-btn,.topbar-student-btn,.topbar-student-chip),
+.route-chain-pill,
+.studio .settings-actions .settings-line button {
+  transition: transform 380ms var(--spring-press), border-color 180ms var(--ease-out), background-color 180ms var(--ease-out), box-shadow 240ms var(--ease-out);
+}
+.sy-tools :is(.month-trigger,.icon-btn,.mobile-refresh-btn,.topbar-student-btn,.topbar-student-chip):active,
+.route-chain-pill:active,
+.studio .settings-actions .settings-line button:active {
+  transform: scale(.955);
+  transition-duration: 85ms;
+}
+
+/* Decoupled X/Y liquid surface-tension shimmer on hover (desktop pointer only, zero layout shift) */
+@media (hover: hover) and (pointer: fine) {
+  :is(.sy-tools .month-trigger,.sy-tools .topbar-student-btn,.studio .themegrid button,.studio .settings-actions .settings-line button,.app-shell .wb-run-btn):hover:not(:disabled):not(:active) {
+    animation: sy-liquid-settle 520ms linear 1;
+  }
+  .sy-focus {
+    transition: border-color 240ms var(--ease-out), box-shadow 280ms var(--ease-out);
+  }
+  .sy-focus:hover {
+    box-shadow: var(--specular), 0 12px 34px -14px color-mix(in srgb, var(--key) 32%, rgba(0,0,0,.45));
+  }
+}
+
+/* Verb 4: Day lens focus pop when selected */
+.sy-day .day-num {
+  transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out), transform 360ms var(--spring-press);
+}
+.sy-day:active .day-num { transform: scale(.91); transition-duration: 80ms }
+.sy-day[aria-pressed="true"] .day-num { animation: sy-lens-pop 360ms var(--spring-press) 1 }
+
+/* Verb 5: Search field liquid-glass focus halo + pinch-out clear button */
+.studio .search {
+  position: relative;
+  transition: border-color 200ms var(--ease-out), box-shadow 280ms var(--spring-glide);
+}
+.studio .search:focus-within {
+  box-shadow: var(--elev-control), 0 0 0 3px color-mix(in srgb, var(--key) 18%, transparent);
+}
+.studio .search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none }
+.studio .search .search-clear {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-right: -4px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--muted) 24%, transparent);
+  color: var(--ink);
+  opacity: 0;
+  transform: scale(0.45);
+  pointer-events: none;
+  transition: transform 360ms var(--spring-press), opacity 180ms var(--ease-out), background-color 160ms var(--ease-out);
+}
+.studio .search .search-clear svg { width: 11px; height: 11px; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; fill: none }
+.studio .search.has-value .search-clear {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+}
+.studio .search.has-value .search-clear:hover {
+  background: color-mix(in srgb, var(--key) 24%, transparent);
+  color: var(--key);
+}
+.studio .search.has-value .search-clear:active {
+  transform: scale(0.86);
+  transition-duration: 80ms;
+}

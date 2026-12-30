@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="100%" height="100%" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="railGlass" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#A46CF5" stop-opacity="0"/>
+      <stop offset="16%" stop-color="#A46CF5" stop-opacity="0.38"/>
+      <stop offset="36%" stop-color="#67A2FA" stop-opacity="0.42"/>
+      <stop offset="56%" stop-color="#45C8DC" stop-opacity="0.48"/>
+      <stop offset="78%" stop-color="#F2B95E" stop-opacity="0.34"/>
+      <stop offset="92%" stop-color="#F47A8E" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#F47A8E" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="railSecondary" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#52D69B" stop-opacity="0"/>
+      <stop offset="28%" stop-color="#45C8DC" stop-opacity="0.20"/>
+      <stop offset="65%" stop-color="#F2B95E" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#52D69B" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <line x1="8" y1="0" x2="8" y2="1000" stroke="url(#railGlass)" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
+  <line x1="15" y1="0" x2="15" y2="1000" stroke="url(#railSecondary)" stroke-width="0.7" stroke-dasharray="2 9" vector-effect="non-scaling-stroke"/>
+  <line x1="992" y1="0" x2="992" y2="1000" stroke="url(#railGlass)" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
+  <line x1="985" y1="0" x2="985" y2="1000" stroke="url(#railSecondary)" stroke-width="0.7" stroke-dasharray="2 9" vector-effect="non-scaling-stroke"/>
+  <!-- Left rail: Hydrogen Balmer series convergence (364.6nm -> 656.3nm) -->
+  <g vector-effect="non-scaling-stroke">
+    <line x1="3" y1="140" x2="13" y2="140" stroke="#9B7AF5" stroke-opacity="0.30" stroke-width="1" stroke-dasharray="2 2"/>
+    <line x1="3" y1="208" x2="17" y2="208" stroke="#9B6DF5" stroke-opacity="0.52" stroke-width="1.2"/>
+    <line x1="3" y1="235" x2="20" y2="235" stroke="#C294FA" stroke-opacity="0.70" stroke-width="1.4"/>
+    <line x1="3" y1="285" x2="22" y2="285" stroke="#67A2FA" stroke-opacity="0.78" stroke-width="1.6"/>
+    <line x1="3" y1="394" x2="25" y2="394" stroke="#45C8DC" stroke-opacity="0.86" stroke-width="1.9"/>
+    <line x1="3" y1="750" x2="25" y2="750" stroke="#F47A8E" stroke-opacity="0.84" stroke-width="2.0"/>
+  </g>
+  <!-- Right rail: Precision borosilicate burette scale (zero numbers) -->
+  <g stroke="#7CD8EE" stroke-opacity="0.28" stroke-width="1" vector-effect="non-scaling-stroke">
+    <line x1="978" y1="150" x2="996" y2="150" stroke="#A46CF5" stroke-opacity="0.42"/>
+    <line x1="978" y1="250" x2="996" y2="250" stroke="#67A2FA" stroke-opacity="0.44"/>
+    <line x1="978" y1="350" x2="996" y2="350" stroke="#45C8DC" stroke-opacity="0.48"/>
+    <line x1="978" y1="450" x2="996" y2="450" stroke="#52D69B" stroke-opacity="0.44"/>
+    <line x1="978" y1="550" x2="996" y2="550" stroke="#45C8DC" stroke-opacity="0.42"/>
+    <line x1="978" y1="650" x2="996" y2="650" stroke="#F2B95E" stroke-opacity="0.44"/>
+    <line x1="978" y1="750" x2="996" y2="750" stroke="#F47A8E" stroke-opacity="0.44"/>
+    <line x1="978" y1="850" x2="996" y2="850" stroke="#67A2FA" stroke-opacity="0.38"/>
+    <line x1="984" y1="200" x2="996" y2="200"/>
+    <line x1="984" y1="300" x2="996" y2="300"/>
+    <line x1="984" y1="400" x2="996" y2="400"/>
+    <line x1="984" y1="500" x2="996" y2="500"/>
+    <line x1="984" y1="600" x2="996" y2="600"/>
+    <line x1="984" y1="700" x2="996" y2="700"/>
+    <line x1="984" y1="800" x2="996" y2="800"/>
+  </g>
+</svg>

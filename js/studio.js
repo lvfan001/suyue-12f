@@ -1,12 +1,12 @@
-/* suyue-shell-v5.2.1 */
-import { sparkline, updateDial } from "../kit/dial.js?v=5.2.1";
+/* suyue-shell-v5.2.2 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.2.2";
 
 const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
 
 export const THEMES = [
   { id: "green", label: "绿矾", sub: "晶簇深炭", themeColor: "#091110", dark: true },
-  { id: "chem-light", label: "化学 · 明", sub: "瓷白滴定", themeColor: "#f2f7f8", dark: false },
-  { id: "chem-dark", label: "化学 · 暗", sub: "暗室光谱", themeColor: "#0a0e15", dark: true },
+  { id: "chem-light", label: "化学 · 明", sub: "明室玻皿", themeColor: "#f5f8fb", dark: false },
+  { id: "chem-dark", label: "化学 · 暗", sub: "暗室光谱", themeColor: "#0a111d", dark: true },
   { id: "econ-light", label: "经济 · 明", sub: "典籍暖纸", themeColor: "#f6efe4", dark: false },
   { id: "econ-dark", label: "经济 · 暗", sub: "午夜金线", themeColor: "#0b1019", dark: true },
 ];
@@ -133,8 +133,27 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
   ]);
   const inputSearch = placeholder => {
     const input = el("input", { type: "search", placeholder, "aria-label": placeholder, autocomplete: "off" });
-    const wrap = el("label", { class: "search" }, [vector("mag", "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0M16 16l5 5"), input]);
-    return { input, wrap };
+    const clear = el("button", {
+      type: "button",
+      class: "search-clear",
+      "aria-label": "清除搜索",
+      tabindex: "-1",
+      onClick: e => {
+        e.preventDefault();
+        input.value = "";
+        syncClear();
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+      },
+    }, [vector("x", "M6 6l12 12M18 6 6 18")]);
+    const wrap = el("label", { class: "search" }, [vector("mag", "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0M16 16l5 5"), input, clear]);
+    const syncClear = () => {
+      const has = input.value.length > 0;
+      wrap.classList.toggle("has-value", has);
+      clear.tabIndex = has ? 0 : -1;
+    };
+    input.addEventListener("input", syncClear);
+    return { input, wrap, syncClear };
   };
   const memory = { byPaper: false, query: "", expanded: new Set(), top: 0 };
   let dialog = null;
@@ -144,7 +163,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
     const choices = THEMES.map(theme => {
       const sample = el("span", { class: "sy-swatch", "aria-hidden": "true" });
       sample.style.backgroundColor = theme.themeColor;
-      sample.style.backgroundImage = `url("${new URL(`../kit/art/${theme.id}/header.${theme.id==="green" ? "webp" : "svg"}`, import.meta.url)}")`;
+      sample.style.backgroundImage = `url("${new URL(`../kit/art/${theme.id}/header.${theme.id === "green" || theme.id.startsWith("chem") ? "webp" : "svg"}`, import.meta.url)}")`;
       return el("button", {
         type: "button",
         "data-choice": theme.id,
@@ -186,7 +205,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       ]) : null,
     ].filter(Boolean);
     const footerNotes = [
-      label("settings-version", "苏悦 12F · v5.2.1"),
+      label("settings-version", "苏悦 12F · v5.2.2"),
       directInfo ? label("settings-mode-tag", "免口令直连") : null,
     ].filter(Boolean);
     const panel = el("section", { class: "studio settings" }, [
@@ -203,9 +222,10 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
   function library(root, dataset, schedule, today, tabs) {
     const seg = el("div", { class: "seg" });
     const list = el("div", { class: "people" });
-    const { input, wrap } = inputSearch("搜索学生或试卷");
+    const { input, wrap, syncClear } = inputSearch("搜索学生或试卷");
     input.placeholder = "搜索";
     input.value = memory.query;
+    syncClear();
     const roster = [...(dataset?.roster || [])];
     const times = new Map();
     for (const lesson of schedule.lessons) {

@@ -1,1 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" fill="none" ><path d="M70 40L104 60" stroke="#0B6E7D" stroke-width="3" stroke-opacity="0.55"/><path d="M73.0 34.8L107.0 54.8" stroke="#0B6E7D" stroke-width="1.6" stroke-opacity="0.4"/><path d="M104 60L104 100" stroke="#0B6E7D" stroke-width="3" stroke-opacity="0.55"/><path d="M104 100L70 120" stroke="#0B6E7D" stroke-width="3" stroke-opacity="0.55"/><path d="M107.0 105.2L73.0 125.2" stroke="#0B6E7D" stroke-width="1.6" stroke-opacity="0.4"/><path d="M70 120L36 100" stroke="#0B6E7D" stroke-width="3" stroke-opacity="0.55"/><path d="M36 100L36 60" stroke="#0B6E7D" stroke-width="3" stroke-opacity="0.55"/><path d="M30.0 100.0L30.0 60.0" stroke="#0B6E7D" stroke-width="1.6" stroke-opacity="0.4"/><path d="M36 60L70 40" stroke="#0B6E7D" stroke-width="3" stroke-opacity="0.55"/><path d="M104 60L138 40" stroke="#0B6E7D" stroke-width="3" stroke-opacity="0.55"/><path d="M138 40L172 60" stroke="#0B6E7D" stroke-width="3" stroke-opacity="0.55"/><path d="M172 60L206 40" stroke="#0B6E7D" stroke-width="3" stroke-opacity="0.55"/><path d="M172 60L172 100" stroke="#0B6E7D" stroke-width="3" stroke-opacity="0.55"/><path d="M178.0 60.0L178.0 100.0" stroke="#0B6E7D" stroke-width="1.6" stroke-opacity="0.4"/><circle cx="70" cy="40" r="7" fill="#0B6E7D" fill-opacity="0.7"/><circle cx="104" cy="60" r="7" fill="#0B6E7D" fill-opacity="0.7"/><circle cx="104" cy="100" r="7" fill="#0B6E7D" fill-opacity="0.7"/><circle cx="70" cy="120" r="7" fill="#0B6E7D" fill-opacity="0.7"/><circle cx="36" cy="100" r="7" fill="#0B6E7D" fill-opacity="0.7"/><circle cx="36" cy="60" r="7" fill="#0B6E7D" fill-opacity="0.7"/><circle cx="138" cy="40" r="7" fill="#0B6E7D" fill-opacity="0.7"/><circle cx="172" cy="60" r="7" fill="#0B6E7D" fill-opacity="0.7"/><circle cx="206" cy="40" r="9" fill="#D9487A" fill-opacity="0.85"/><circle cx="172" cy="100" r="9" fill="#0B6E7D" fill-opacity="0.7"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" fill="none">
+  <!-- Exact planar regular hexagonal benzene ring (120-deg) + delocalized pi ring, high-clarity over royal cobalt hero -->
+  <polygon points="74,44 106.91,63 106.91,101 74,120 41.09,101 41.09,63" stroke="#E4F6FF" stroke-width="2.4" stroke-opacity="0.72" stroke-linejoin="round"/>
+  <circle cx="74" cy="82" r="22.5" stroke="#9EE6F5" stroke-width="2" stroke-opacity="0.64"/>
+  <g fill="#E4F6FF" fill-opacity="0.78">
+    <circle cx="74" cy="44" r="4.2"/>
+    <circle cx="106.91" cy="63" r="4.2"/>
+    <circle cx="106.91" cy="101" r="4.2"/>
+    <circle cx="74" cy="120" r="4.2"/>
+    <circle cx="41.09" cy="101" r="4.2"/>
+    <circle cx="41.09" cy="63" r="4.2"/>
+  </g>
+  <!-- Exact 6-ligand Octahedral coordination geometry -->
+  <polygon points="144,78 164,66 208,78 188,90" stroke="#D8C2FF" stroke-width="1.2" stroke-opacity="0.38" stroke-dasharray="3 3"/>
+  <g stroke="#BCEBFF" stroke-width="2.2" stroke-opacity="0.70" stroke-linecap="round">
+    <line x1="176" y1="78" x2="176" y2="34"/>
+    <line x1="176" y1="78" x2="176" y2="122"/>
+    <line x1="176" y1="78" x2="144" y2="78"/>
+    <line x1="176" y1="78" x2="208" y2="78"/>
+    <line x1="176" y1="78" x2="164" y2="66"/>
+    <line x1="176" y1="78" x2="188" y2="90"/>
+  </g>
+  <circle cx="176" cy="78" r="8.5" fill="#FFD494" fill-opacity="0.90"/>
+  <g fill="#E4F6FF" fill-opacity="0.82">
+    <circle cx="176" cy="34" r="5"/>
+    <circle cx="176" cy="122" r="5"/>
+    <circle cx="144" cy="78" r="4.8"/>
+    <circle cx="208" cy="78" r="4.8"/>
+    <circle cx="164" cy="66" r="4"/>
+    <circle cx="188" cy="90" r="5.4"/>
+  </g>
+</svg>

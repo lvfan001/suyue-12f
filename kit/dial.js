@@ -42,25 +42,33 @@ export function buildDial(theme, frac, min, size = 96) {
     return wrapDial(size, g, center(min, "#f3fbf8", "#b9d8cd"));
   }
   if (theme === "chem-light") {
-    // titration: arc colour drifts teal → phenolphthalein pink as the lesson nears its end-point
-    const tip = mix("#8fe0e8", "#ff8fb8", Math.pow(frac, 1.6));
-    g += `<defs><linearGradient id="tt${uid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8fe0e8"/><stop offset="1" stop-color="${tip}"/></linearGradient></defs>`;
+    // Valence & Prism light: copper-cobalt -> Balmer cyan -> Balmer H-alpha rose with exact benzene + pi-ring
+    const tip = mix("#67b8fa", "#f47a8e", Math.pow(frac, 1.5));
+    g += `<defs><linearGradient id="tt${uid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#86e2f5"/><stop offset="1" stop-color="${tip}"/></linearGradient></defs>`;
     g += `<circle cx="${c}" cy="${c}" r="${R}" stroke="var(--hero-ring-track)" stroke-width="4"/>`;
-    g += `<polygon points="${hex(c, c, R - 9)}" stroke="#ffffff" stroke-opacity=".22" stroke-width="1.2"/>`;
-    g += `<circle cx="${c}" cy="${c}" r="${(R - 9) * 0.62}" stroke="#ffffff" stroke-opacity=".12"/>`;
+    g += `<polygon points="${hex(c, c, R - 9)}" stroke="#f8fbff" stroke-opacity=".26" stroke-width="1.2"/>`;
+    g += `<circle cx="${c}" cy="${c}" r="${(R - 9) * 0.60}" stroke="#9ee6f5" stroke-opacity=".20"/>`;
     g += `<path class="progress" d="${arc(c, c, R, a0, a1)}" stroke="url(#tt${uid})" stroke-width="4" stroke-linecap="round"/>`;
     const [x, y] = pt(c, c, R, a1);
-    g += `<path d="M${x} ${y - 7} C${x - 4.5} ${y - 1} ${x - 4.5} ${y + 4} ${x} ${y + 4.5} C${x + 4.5} ${y + 4} ${x + 4.5} ${y - 1} ${x} ${y - 7}Z" fill="${tip}" stroke="#fff" stroke-width="1.2"/>`;
-    return wrapDial(size, g, center(min, "#ffffff", "#cfe9ee"));
+    g += `<path d="M${x} ${y - 7} C${x - 4.5} ${y - 1} ${x - 4.5} ${y + 4} ${x} ${y + 4.5} C${x + 4.5} ${y + 4} ${x + 4.5} ${y - 1} ${x} ${y - 7}Z" fill="${tip}" stroke="#f8fbff" stroke-width="1.2"/>`;
+    return wrapDial(size, g, center(min, "#f8fbff", "#d4e8f8"));
   }
   if (theme === "chem-dark") {
-    // Bohr atom: tilted orbitals, the electron rides the progress orbit
-    for (const r of [-30, 30, 90]) g += `<ellipse cx="${c}" cy="${c}" rx="${R - 2}" ry="${(R - 2) * 0.34}" transform="rotate(${r} ${c} ${c})" stroke="#9ee9fb" stroke-opacity=".16"/>`;
+    // Valence & Prism dark: spectrometer dispersion ticks + regular planar benzene ring + Balmer H-beta cyan arc
+    const balmerTicks = [[0, "#9b6df5"], [2, "#c294fa"], [4, "#67a2fa"], [7, "#45c8dc"], [12, "#52d69b"], [16, "#f2b95e"], [20, "#f47a8e"]];
+    const tickMap = new Map(balmerTicks);
+    for (let i = 0; i < 24; i++) {
+      const a = a0 + (i * TAU) / 24, [x0, y0] = pt(c, c, R + 4.5, a), [x1, y1] = pt(c, c, R + 2.2, a);
+      const col = tickMap.get(i);
+      g += `<path d="M${x0} ${y0}L${x1} ${y1}" stroke="${col || "#74c8ee"}" stroke-opacity="${col ? 0.78 : 0.22}" stroke-width="${col ? 1.4 : 0.9}" stroke-linecap="round"/>`;
+    }
     g += `<circle cx="${c}" cy="${c}" r="${R}" stroke="var(--hero-ring-track)" stroke-width="3"/>`;
-    g += `<path class="progress" d="${arc(c, c, R, a0, a1)}" stroke="#58d8f5" stroke-width="3" stroke-linecap="round" style="filter:drop-shadow(0 0 4px #58d8f5)"/>`;
+    g += `<polygon points="${hex(c, c, R - 9)}" stroke="#67b8fa" stroke-opacity=".22" stroke-width="1.1"/>`;
+    g += `<circle cx="${c}" cy="${c}" r="${(R - 9) * 0.58}" stroke="#c294fa" stroke-opacity=".16"/>`;
+    g += `<path class="progress" d="${arc(c, c, R, a0, a1)}" stroke="#45c8dc" stroke-width="3" stroke-linecap="round" style="filter:drop-shadow(0 0 4px #45c8dc)"/>`;
     const [x, y] = pt(c, c, R, a1);
-    g += `<circle cx="${x}" cy="${y}" r="7" fill="#58d8f5" fill-opacity=".25"/><circle cx="${x}" cy="${y}" r="3.6" fill="#e6fbff"/>`;
-    return wrapDial(size, g, center(min, "#f0f6fc", "#b4cde2"));
+    g += `<circle cx="${x}" cy="${y}" r="7" fill="#45c8dc" fill-opacity=".26"/><circle cx="${x}" cy="${y}" r="3.6" fill="#ecf8ff"/>`;
+    return wrapDial(size, g, center(min, "#ecf3fa", "#b6d0e8"));
   }
   if (theme === "econ-light") {
     // pie chart: elapsed share as a sector, gold rim with 12 graduations
@@ -102,12 +110,12 @@ export function sparkline(theme, vals, { w = 84, h = 26 } = {}) {
   const lx = X(n - 1), ly = Y(vals[n - 1]);
   let g = "";
   if (theme === "chem-dark") {
-    // stick spectrum: each attempt an emission line; latest in sodium amber
+    // Balmer emission stick spectrum: each attempt a cyan line; latest in dichromate amber
     vals.forEach((v, i) => {
       const last = i === n - 1;
-      g += `<path d="M${X(i).toFixed(1)} ${h - 1}V${Y(v).toFixed(1)}" stroke="${last ? "#ffb454" : "#58d8f5"}" stroke-width="${last ? 2.2 : 1.6}" stroke-linecap="round" stroke-opacity="${last ? 1 : 0.75}"/>`;
+      g += `<path d="M${X(i).toFixed(1)} ${h - 1}V${Y(v).toFixed(1)}" stroke="${last ? "#f2b95e" : "#45c8dc"}" stroke-width="${last ? 2.2 : 1.6}" stroke-linecap="round" stroke-opacity="${last ? 1 : 0.78}"/>`;
     });
-    g += `<path d="M0 ${h - 0.5}H${w}" stroke="#58d8f5" stroke-opacity=".25"/>`;
+    g += `<path d="M0 ${h - 0.5}H${w}" stroke="#45c8dc" stroke-opacity=".28"/>`;
   } else if (theme.startsWith("econ")) {
     // area chart + least-squares trend (dashed)
     const mx = (n - 1) / 2, my = vals.reduce((a, b) => a + b, 0) / n;
@@ -118,9 +126,9 @@ export function sparkline(theme, vals, { w = 84, h = 26 } = {}) {
     g += `<path d="M${X(0)} ${Y(my - k * mx).toFixed(1)} L${lx} ${Y(my + k * mx).toFixed(1)}" stroke="${tr}" stroke-dasharray="3 3" stroke-opacity=".8"/>`;
     g += `<path d="${line}" stroke="${key}" stroke-width="1.5" stroke-linejoin="round"/><circle cx="${lx}" cy="${ly}" r="2.6" fill="${key}"/>`;
   } else if (theme === "chem-light") {
-    g += `<path d="${line}" stroke="#0b6e7d" stroke-width="1.5" stroke-linejoin="round"/>`;
-    vals.forEach((v, i) => { if (i < n - 1) g += `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="1.6" fill="#fff" stroke="#0b6e7d"/>`; });
-    g += `<circle cx="${lx}" cy="${ly}" r="3" fill="#c2386e"/>`;
+    g += `<path d="${line}" stroke="#1862a8" stroke-width="1.5" stroke-linejoin="round"/>`;
+    vals.forEach((v, i) => { if (i < n - 1) g += `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="1.6" fill="#fcfdfe" stroke="#1862a8"/>`; });
+    g += `<circle cx="${lx}" cy="${ly}" r="3" fill="#b82848"/>`;
   } else {
     g += `<path d="${line}" stroke="#7cf0c6" stroke-width="1.5" stroke-linejoin="round"/>`;
     g += `<path d="M${lx} ${ly - 4} L${lx + 3} ${ly} L${lx} ${ly + 4} L${lx - 3} ${ly}Z" fill="#bcf8e2"/>`;
@@ -182,7 +190,7 @@ function paintArc(node, fraction) {
   if (node.theme === "green") {
     tip.setAttribute("transform", `translate(${x} ${y}) rotate(${end * 180 / Math.PI + 90})`);
   } else if (node.theme === "chem-light") {
-    const color = mix("#8fe0e8", "#ff8fb8", Math.pow(fraction, 1.6));
+    const color = mix("#67b8fa", "#f47a8e", Math.pow(fraction, 1.5));
     svg.querySelector("stop:last-child").setAttribute("stop-color", color);
     tip.setAttribute("fill", color);
     tip.setAttribute("d", `M${x} ${y-7}c-4.5 6 -4.5 11 0 11.5c4.5-.5 4.5-5.5 0-11.5Z`);
