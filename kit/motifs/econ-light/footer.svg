@@ -1,1 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 120" fill="none" preserveAspectRatio="none"><g stroke="#8C7A62" stroke-opacity="0.5"><path d="M40 120V114"/><path d="M80 120V114"/><path d="M120 120V114"/><path d="M160 120V114"/><path d="M200 120V114"/><path d="M240 120V114"/><path d="M280 120V114"/><path d="M320 120V114"/><path d="M360 120V114"/><path d="M400 120V114"/><path d="M440 120V114"/><path d="M480 120V114"/><path d="M520 120V114"/><path d="M560 120V114"/><path d="M600 120V114"/><path d="M640 120V114"/><path d="M680 120V114"/><path d="M720 120V114"/><path d="M760 120V114"/><path d="M800 120V114"/><path d="M840 120V114"/><path d="M880 120V114"/><path d="M920 120V114"/><path d="M960 120V114"/><path d="M1000 120V114"/><path d="M1040 120V114"/><path d="M1080 120V114"/><path d="M1120 120V114"/><path d="M1160 120V114"/><path d="M1200 120V114"/></g><path d="M0 119.5H1200" stroke="#8C7A62" stroke-opacity="0.45"/><path d="M0 22 C420 22 900 52 1200 118" stroke="#2B3A55" stroke-width="1.8" stroke-opacity="0.45"/><path d="M0 52 C380 52 800 80 1060 120" stroke="#8E2232" stroke-width="1.4" stroke-dasharray="6 6" stroke-opacity="0.45"/><path d="M0 22 C420 22 900 52 1200 118 V120H0Z" fill="#A65C1B" fill-opacity="0.05"/><circle cx="736" cy="40" r="4" fill="#8E2232" fill-opacity="0.8"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 120" fill="none" preserveAspectRatio="none">
+  <!-- Archival copperplate ledger ticks (zero numbers) -->
+  <g stroke="#8C7662" stroke-width="1" stroke-opacity="0.34">
+    <path d="M0 120V110M40 120V114M80 120V114M120 120V110M160 120V114M200 120V114M240 120V110M280 120V114M320 120V114M360 120V110M400 120V114M440 120V114M480 120V110M520 120V114M560 120V114M600 120V110M640 120V114M680 120V114M720 120V110M760 120V114M800 120V114M840 120V110M880 120V114M920 120V114M960 120V110M1000 120V114M1040 120V114M1080 120V110M1120 120V114M1160 120V114M1200 120V110"/>
+  </g>
+  <path d="M0 119.5H1200" stroke="#8C7662" stroke-opacity="0.32"/>
+  <!-- 45-degree potential trend / equality reference -->
+  <path d="M0 102 L1200 22" stroke="#9E5A14" stroke-width="1.2" stroke-dasharray="5 6" stroke-opacity="0.46"/>
+  <!-- Smooth convex Lorenz / compound growth curve in Oxford oxblood -->
+  <path d="M0 108 C320 104 620 90 880 58 C1020 40 1120 26 1200 14 V120 H0 Z" fill="#8C2132" fill-opacity="0.045"/>
+  <path d="M0 108 C320 104 620 90 880 58 C1020 40 1120 26 1200 14" stroke="#8C2132" stroke-width="1.9" stroke-opacity="0.56" stroke-linecap="round"/>
+  <!-- Equilibrium marker -->
+  <path d="M780 50V120" stroke="#9E5A14" stroke-width="1" stroke-dasharray="3 4" stroke-opacity="0.40"/>
+  <circle cx="780" cy="69" r="4.4" fill="#8C2132" fill-opacity="0.82"/>
+  <circle cx="780" cy="69" r="10" stroke="#9E5A14" stroke-opacity="0.32"/>
+</svg>

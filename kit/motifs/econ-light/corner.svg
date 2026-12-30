@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240" fill="none" ><path d="M20 10V230H300" stroke="#2B3A55" stroke-width="1.6" stroke-opacity="0.45"/><path d="M40 40 C120 120 190 170 290 200" stroke="#2B3A55" stroke-width="2.2" stroke-opacity="0.6"/><path d="M40 210 C130 170 200 110 290 30" stroke="#8E2232" stroke-width="2.2" stroke-opacity="0.7"/><path d="M164 30 C240 100 270 140 300 150" stroke="#8C7A62" stroke-width="1.4" stroke-dasharray="5 5" stroke-opacity="0.55"/><path d="M20 141H151M151 141V230" stroke="#A65C1B" stroke-width="1" stroke-dasharray="3 4" stroke-opacity="0.6"/><circle cx="151" cy="141" r="5.5" fill="#A65C1B"/><circle cx="151" cy="141" r="12" stroke="#A65C1B" stroke-opacity="0.35"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240" fill="none">
+  <!-- High-clarity ivory & warm gold equilibrium diagram for oxblood hero card -->
+  <path d="M24 14V226H298" stroke="#F7DFB0" stroke-width="1.5" stroke-opacity="0.48" stroke-linecap="round"/>
+  <path d="M24 52 C110 58 188 122 214 226" stroke="#FFF4DF" stroke-width="1.3" stroke-dasharray="4 5" stroke-opacity="0.36"/>
+  <path d="M44 44 C122 118 194 168 286 198" stroke="#F7DFB0" stroke-width="2.2" stroke-opacity="0.68" stroke-linecap="round"/>
+  <path d="M44 206 C132 166 202 108 288 32" stroke="#FFF8EC" stroke-width="2.2" stroke-opacity="0.74" stroke-linecap="round"/>
+  <path d="M108 32 C176 96 232 138 298 160" stroke="#F2C882" stroke-width="1.4" stroke-dasharray="5 5" stroke-opacity="0.54"/>
+  <path d="M24 139H151M151 139V226" stroke="#F7DFB0" stroke-width="1.1" stroke-dasharray="3 4" stroke-opacity="0.58"/>
+  <circle cx="151" cy="139" r="5.2" fill="#F7DFB0"/>
+  <circle cx="151" cy="139" r="12" stroke="#F7DFB0" stroke-opacity="0.34"/>
+</svg>

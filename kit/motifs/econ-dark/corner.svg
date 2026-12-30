@@ -1,1 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240" fill="none" ><path d="M20 10V230H300" stroke="#E8C27A" stroke-width="1.6" stroke-opacity="0.45"/><path d="M40 40 C120 120 190 170 290 200" stroke="#E8C27A" stroke-width="2.2" stroke-opacity="0.6"/><path d="M40 210 C130 170 200 110 290 30" stroke="#F4D9A0" stroke-width="2.2" stroke-opacity="0.7"/><path d="M164 30 C240 100 270 140 300 150" stroke="#7FA7D9" stroke-width="1.4" stroke-dasharray="5 5" stroke-opacity="0.55"/><path d="M20 141H151M151 141V230" stroke="#E8C27A" stroke-width="1" stroke-dasharray="3 4" stroke-opacity="0.6"/><circle cx="151" cy="141" r="5.5" fill="#E8C27A"/><circle cx="151" cy="141" r="12" stroke="#E8C27A" stroke-opacity="0.35"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240" fill="none">
+  <!-- Axes (zero letters) -->
+  <path d="M24 14V226H298" stroke="#E8C276" stroke-width="1.5" stroke-opacity="0.44" stroke-linecap="round"/>
+  <!-- Concave PPF reference arc in background -->
+  <path d="M24 52 C110 58 188 122 214 226" stroke="#7BA8DE" stroke-width="1.3" stroke-dasharray="4 5" stroke-opacity="0.38"/>
+  <!-- Downward-sloping Demand & Upward-sloping Supply -->
+  <path d="M44 44 C122 118 194 168 286 198" stroke="#E8C276" stroke-width="2.2" stroke-opacity="0.64" stroke-linecap="round"/>
+  <path d="M44 206 C132 166 202 108 288 32" stroke="#F6DFAC" stroke-width="2.2" stroke-opacity="0.72" stroke-linecap="round"/>
+  <!-- Shifted Demand curve -->
+  <path d="M108 32 C176 96 232 138 298 160" stroke="#EDA068" stroke-width="1.4" stroke-dasharray="5 5" stroke-opacity="0.56"/>
+  <!-- Orthogonal equilibrium projections -->
+  <path d="M24 139H151M151 139V226" stroke="#E8C276" stroke-width="1.1" stroke-dasharray="3 4" stroke-opacity="0.56"/>
+  <circle cx="151" cy="139" r="5.2" fill="#E8C276"/>
+  <circle cx="151" cy="139" r="12" stroke="#E8C276" stroke-opacity="0.32"/>
+</svg>

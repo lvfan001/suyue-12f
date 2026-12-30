@@ -1,5 +1,5 @@
-/* suyue-shell-v5.2.2 */
-import { sparkline, updateDial } from "../kit/dial.js?v=5.2.2";
+/* suyue-shell-v5.2.3 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.2.3";
 
 const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
 
@@ -7,8 +7,8 @@ export const THEMES = [
   { id: "green", label: "绿矾", sub: "晶簇深炭", themeColor: "#091110", dark: true },
   { id: "chem-light", label: "化学 · 明", sub: "明室玻皿", themeColor: "#f5f8fb", dark: false },
   { id: "chem-dark", label: "化学 · 暗", sub: "暗室光谱", themeColor: "#0a111d", dark: true },
-  { id: "econ-light", label: "经济 · 明", sub: "典籍暖纸", themeColor: "#f6efe4", dark: false },
-  { id: "econ-dark", label: "经济 · 暗", sub: "午夜金线", themeColor: "#0b1019", dark: true },
+  { id: "econ-light", label: "经济 · 明", sub: "典籍暖纸", themeColor: "#f6f0e6", dark: false },
+  { id: "econ-dark", label: "经济 · 暗", sub: "午夜金线", themeColor: "#0b101a", dark: true },
 ];
 
 const THEME_MAP = new Map(THEMES.map(t => [t.id, t]));
@@ -163,7 +163,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
     const choices = THEMES.map(theme => {
       const sample = el("span", { class: "sy-swatch", "aria-hidden": "true" });
       sample.style.backgroundColor = theme.themeColor;
-      sample.style.backgroundImage = `url("${new URL(`../kit/art/${theme.id}/header.${theme.id === "green" || theme.id.startsWith("chem") ? "webp" : "svg"}`, import.meta.url)}")`;
+      sample.style.backgroundImage = `url("${new URL(`../kit/art/${theme.id}/header.webp`, import.meta.url)}")`;
       return el("button", {
         type: "button",
         "data-choice": theme.id,
@@ -205,7 +205,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       ]) : null,
     ].filter(Boolean);
     const footerNotes = [
-      label("settings-version", "苏悦 12F · v5.2.2"),
+      label("settings-version", "苏悦 12F · v5.2.3"),
       directInfo ? label("settings-mode-tag", "免口令直连") : null,
     ].filter(Boolean);
     const panel = el("section", { class: "studio settings" }, [

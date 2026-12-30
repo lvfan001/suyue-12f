@@ -14,8 +14,8 @@
   --elev-card:var(--specular),var(--shadow); --elev-control:var(--specular);
 }
 :root[data-theme="chem-light"] { --muted:#4b627a; --hero-sub:#e2f0fc; --warn:#9e4b0c }
-:root[data-theme="econ-light"] { --muted:#705947; --warn:#8f4f15; --hero-sub:#fff }
-:root[data-theme="econ-dark"] { --muted:#b6a994 }
+:root[data-theme="econ-light"] { --muted:#6b5a4e; --warn:#9e5a14; --hero-sub:#f6e2d4 }
+:root[data-theme="econ-dark"] { --muted:#aba294 }
 :root[data-theme="chem-dark"] { --muted:#97aec9 }
 html,body { background:var(--paper) }
 .app-shell .wb-group-head small,.app-shell .day-rec-date { color:var(--muted) }
@@ -180,8 +180,8 @@ html,body { background:var(--paper) }
   :is(.studio-stage,.workbench-stage,.analytics-stage,.timeline) > .landscape > .subject-stage { display:none }
   :is(.studio-stage,.workbench-stage,.analytics-stage) > .landscape { background:var(--art-ambient) center/cover no-repeat; opacity:.34 }
   :root[data-theme=green] :is(.studio-stage,.workbench-stage,.analytics-stage) > .landscape { opacity:.32 }
-  :root[data-theme^="chem"] :is(.studio-stage,.workbench-stage,.analytics-stage) > .landscape { opacity:.52 }
-  :root[data-theme^="chem"] :is(.studio-stage,.workbench-stage,.analytics-stage) > .landscape::after {
+  :root:is([data-theme^="chem"],[data-theme^="econ"]) :is(.studio-stage,.workbench-stage,.analytics-stage) > .landscape { opacity:.52 }
+  :root:is([data-theme^="chem"],[data-theme^="econ"]) :is(.studio-stage,.workbench-stage,.analytics-stage) > .landscape::after {
     content:""; position:absolute; inset:0; margin-inline:auto; width:min(100%,960px);
     background:var(--motif-column) center/100% 100% no-repeat; opacity:.85; pointer-events:none;
   }
@@ -210,9 +210,10 @@ html,body { background:var(--paper) }
 [data-choice=green] { --preview-ink:#8fa99f; --preview-key:#7cf0c6; --preview-surface:#12201d }
 [data-choice=chem-dark] { --preview-ink:#8ea6c2; --preview-key:#45c8dc; --preview-surface:#111b2e }
 [data-choice=chem-light] { --preview-ink:#536a82; --preview-key:#1862a8; --preview-surface:#fcfdfe }
-[data-choice=chem-dark] .sy-swatch, [data-choice=chem-light] .sy-swatch { background-position:center 20% }
-[data-choice=econ-light] { --preview-ink:#786455; --preview-key:#8e2232; --preview-surface:#fffcf6 }
-[data-choice=econ-dark] { --preview-ink:#9b9384; --preview-key:#e8c27a; --preview-surface:#131a27 }
+[data-choice=econ-light] { --preview-ink:#6e5e53; --preview-key:#8c2132; --preview-surface:#fffdf8 }
+[data-choice=econ-dark] { --preview-ink:#9e9587; --preview-key:#e8c276; --preview-surface:#121a29 }
+[data-choice=chem-dark] .sy-swatch, [data-choice=chem-light] .sy-swatch,
+[data-choice=econ-dark] .sy-swatch, [data-choice=econ-light] .sy-swatch { background-position:center 20% }
 
 /* Interaction layers stay behind controls. No background animation. */
 .sy-schedule .week-strip-wrap { background:transparent }
@@ -329,8 +330,8 @@ html,body { background:var(--paper) }
   100% { transform: scale(1.00); }
 }
 
-/* Liquid Glass frost & catchlight on floating chrome for chemistry themes */
-:root[data-theme^="chem"] :is(.sy-tools .month-trigger,.sy-tools .icon-btn,.sy-tools .mobile-refresh-btn,.sy-tools .topbar-student-btn,.sy-tools .topbar-student-chip,.wb-mobile-seg,.studio.library .seg,.map-legend,.map-island) {
+/* Liquid Glass frost & catchlight on floating chrome for chemistry & economics themes */
+:root:is([data-theme^="chem"],[data-theme^="econ"]) :is(.sy-tools .month-trigger,.sy-tools .icon-btn,.sy-tools .mobile-refresh-btn,.sy-tools .topbar-student-btn,.sy-tools .topbar-student-chip,.wb-mobile-seg,.studio.library .seg,.map-legend,.map-island) {
   backdrop-filter: blur(18px) saturate(1.45);
   -webkit-backdrop-filter: blur(18px) saturate(1.45);
 }

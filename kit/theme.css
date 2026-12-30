@@ -3,8 +3,8 @@
  *   green      绿矾 · 晶簇深炭   (default, dark)
  *   chem-light 化学 · 明室玻皿   (Valence & Prism — cobalt complex, borosilicate & Balmer optics)
  *   chem-dark  化学 · 暗室光谱   (Valence & Prism — Balmer emission prism & transition-metal optics)
- *   econ-light 经济 · 典籍暖纸   (copperplate ink on warm ledger paper)
- *   econ-dark  经济 · 午夜金线   (gold-foil curves on midnight navy)
+ *   econ-light 经济 · 典籍暖纸   (Equilibrium & Gold — archival ivory, oxblood & brass balance)
+ *   econ-dark  经济 · 午夜金线   (Bullion & Equilibrium — midnight navy, satin gold & macro curves)
  *
  * Method (borrowed from AGY theme plugins):
  *   1. seeds   : bg / fg / primary / primaryFg / accent + surface ladder (4 luminance tiers)
@@ -180,106 +180,110 @@
 
 :root[data-theme="econ-light"] {
   color-scheme: light;
-  --paper: #f6efe4;
-  --nav: #efe5d6;
-  --surface: #fffcf6;
-  --surface-2: #faf4ea;
-  --track: #ede2d2;
-  --ink: #2a2220;
-  --ink-2: #4f443c;
-  --muted: #76675a;
-  --key: #8e2232;              /* oxblood */
-  --key-soft: rgba(142, 34, 50, 0.09);
-  --on-key: #ffffff;
-  --accent: #a65c1b;           /* burnished gold */
-  --warn: #a65c1b;
-  --alt: #2b3a55;              /* engraving navy */
-  --rule: rgba(80, 50, 30, 0.12);
-  --rule-strong: rgba(80, 50, 30, 0.22);
-  --specular: inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --shadow: 0 1px 2px rgba(60, 35, 20, 0.05), 0 12px 28px -16px rgba(60, 35, 20, 0.18);
-  --glass: rgba(255, 252, 246, 0.84);
-  --hero-bg: radial-gradient(90% 130% at 100% 0%, rgba(232, 190, 120, 0.30), transparent 55%),
-             linear-gradient(140deg, #962a3a 0%, #761c2b 62%, #651824 100%);
-  --hero-ink: #fff8ee;
-  --hero-sub: #f0d3c4;
-  --hero-ring-track: rgba(255, 240, 220, 0.20);
+  --paper: #f6f0e6;
+  --nav: #ede4d6;
+  --surface: #fffdf8;
+  --surface-2: #f9f3e9;
+  --track: #eae0d0;
+  --ink: #211915;
+  --ink-2: #4a3d36;
+  --muted: #6e5e53;
+  --key: #8c2132;              /* Oxford / FT oxblood */
+  --key-soft: rgba(140, 33, 50, 0.09);
+  --on-key: #fffdf8;
+  --accent: #9e5a14;           /* burnished sovereign gold-ochre */
+  --warn: #9e5a14;
+  --alt: #234b72;              /* central-bank Prussian engraving navy */
+  --rule: rgba(84, 52, 34, 0.11);
+  --rule-strong: rgba(84, 52, 34, 0.22);
+  --specular: inset 0 1px 0 rgba(255, 253, 248, 0.96);
+  --shadow: 0 1px 2px rgba(56, 34, 20, 0.05), 0 12px 28px -16px rgba(56, 34, 20, 0.17);
+  --glass: rgba(255, 253, 248, 0.85);
+  --hero-bg: radial-gradient(92% 130% at 100% 0%, rgba(232, 194, 118, 0.30), transparent 56%),
+             radial-gradient(76% 110% at 0% 100%, rgba(35, 75, 114, 0.18), transparent 60%),
+             linear-gradient(138deg, #922536 0%, #721a29 60%, #5a1420 100%);
+  --hero-ink: #fffaf0;
+  --hero-sub: #f2d9c8;
+  --hero-ring-track: rgba(255, 244, 224, 0.20);
   --font-display: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
   --display-weight: 700;
-  --art-header: url("../kit/art/econ-light/header.svg");
-  --art-ambient: url("../kit/art/econ-light/ambient.svg");
-  --art-header-pos: right top;
+  --art-header: url("../kit/art/econ-light/header.webp");
+  --art-ambient: url("../kit/art/econ-light/ambient.webp");
+  --art-header-pos: 66% 18%;
   --art-header-size: cover;
   --motif-footer: url("../kit/motifs/econ-light/footer.svg");
   --motif-glyph: url("../kit/motifs/econ-light/glyph.svg");
   --motif-corner: url("../kit/motifs/econ-light/corner.svg");
   --motif-rail: none;
   --motif-texture: url("../kit/motifs/econ-light/grid.svg");
+  --motif-column: url("../kit/motifs/econ-light/column.svg");
   --chip-shape: inset(0 round 12px);
-  --map-canvas: #efe6d8;
-  --map-corridor: #f8f2e8;
-  --map-service: #e6dac8;
-  --map-room: #eedfd0;
-  --map-room-small: #f7f0e5;
-  --map-room-ink: #4a2a22;
-  --map-busy: #4c4a55;
+  --map-canvas: #eee5d7;
+  --map-corridor: #f7f1e7;
+  --map-service: #e4d8c6;
+  --map-room: #ecdecb;
+  --map-room-small: #f6efe4;
+  --map-room-ink: #472820;
+  --map-busy: #48424d;
   --map-busy-ink: #fffaf2;
-  --map-live: #8e2232;
-  --map-live-ink: #ffffff;
-  --map-route: #a65c1b;
-  --map-stroke: rgba(80, 50, 30, 0.18);
+  --map-live: #8c2132;
+  --map-live-ink: #fffdf8;
+  --map-route: #9e5a14;
+  --map-stroke: rgba(84, 52, 34, 0.18);
 }
 
 :root[data-theme="econ-dark"] {
   color-scheme: dark;
-  --paper: #0b1019;
-  --nav: #0e141f;
-  --surface: #131a27;
-  --surface-2: #182133;
-  --track: #1f2a3f;
-  --ink: #f3eee4;
-  --ink-2: #d2c9b8;
-  --muted: #9b9384;
-  --key: #e8c27a;              /* gold foil */
-  --key-soft: rgba(232, 194, 122, 0.13);
-  --on-key: #1f1606;
-  --accent: #7fa7d9;           /* steel blue */
-  --warn: #f0a36b;
-  --alt: #c9a2e8;
-  --rule: rgba(232, 214, 180, 0.10);
-  --rule-strong: rgba(232, 194, 122, 0.24);
-  --specular: inset 0 1px 0 rgba(255, 240, 210, 0.10);
-  --shadow: 0 10px 30px -16px rgba(0, 0, 0, 0.7);
-  --glass: rgba(19, 26, 39, 0.82);
-  --hero-bg: radial-gradient(100% 140% at 100% 0%, rgba(232, 194, 122, 0.20), transparent 55%),
-             linear-gradient(140deg, #1d283f 0%, #141c2d 60%, #111827 100%);
-  --hero-ink: #f6efe2;
-  --hero-sub: #cdbf9f;
-  --hero-ring-track: rgba(232, 194, 122, 0.16);
+  --paper: #0b101a;
+  --nav: #080c15;
+  --surface: #121a29;
+  --surface-2: #182235;
+  --track: #202d44;
+  --ink: #f5f0e6;
+  --ink-2: #d0c7b8;
+  --muted: #9e9587;
+  --key: #e8c276;              /* satin sovereign gold foil */
+  --key-soft: rgba(232, 194, 118, 0.14);
+  --on-key: #1a1308;
+  --accent: #7ba8de;           /* engraving steel blue */
+  --warn: #eda068;             /* bullion copper */
+  --alt: #c9a4e8;
+  --rule: rgba(232, 210, 168, 0.11);
+  --rule-strong: rgba(232, 194, 118, 0.25);
+  --specular: inset 0 1px 0 rgba(252, 238, 206, 0.12);
+  --shadow: 0 10px 30px -16px rgba(0, 0, 0, 0.72);
+  --glass: rgba(18, 26, 41, 0.82);
+  --hero-bg: radial-gradient(104% 140% at 100% 0%, rgba(232, 194, 118, 0.24), transparent 56%),
+             radial-gradient(84% 120% at 0% 100%, rgba(123, 168, 222, 0.18), transparent 60%),
+             linear-gradient(138deg, #1c2840 0%, #131c2e 60%, #0e1524 100%);
+  --hero-ink: #f6f0e4;
+  --hero-sub: #d2c4a6;
+  --hero-ring-track: rgba(232, 194, 118, 0.17);
   --font-display: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
   --display-weight: 700;
-  --art-header: url("../kit/art/econ-dark/header.svg");
-  --art-ambient: url("../kit/art/econ-dark/ambient.svg");
-  --art-header-pos: right top;
+  --art-header: url("../kit/art/econ-dark/header.webp");
+  --art-ambient: url("../kit/art/econ-dark/ambient.webp");
+  --art-header-pos: 72% 24%;
   --art-header-size: cover;
   --motif-footer: url("../kit/motifs/econ-dark/footer.svg");
   --motif-glyph: url("../kit/motifs/econ-dark/glyph.svg");
   --motif-corner: url("../kit/motifs/econ-dark/corner.svg");
   --motif-rail: none;
   --motif-texture: url("../kit/motifs/econ-dark/grid.svg");
+  --motif-column: url("../kit/motifs/econ-dark/column.svg");
   --chip-shape: inset(0 round 12px);
-  --map-canvas: #0e1420;
-  --map-corridor: #141c2b;
-  --map-service: #1d2638;
-  --map-room: #22304a;
-  --map-room-small: #1a2335;
-  --map-room-ink: #e6dcc6;
-  --map-busy: #4a4f5e;
-  --map-busy-ink: #f6efe2;
-  --map-live: #e8c27a;
-  --map-live-ink: #1f1606;
-  --map-route: #7fa7d9;
-  --map-stroke: rgba(232, 214, 180, 0.14);
+  --map-canvas: #0e1421;
+  --map-corridor: #141c2d;
+  --map-service: #1d273c;
+  --map-room: #21304b;
+  --map-room-small: #1a2438;
+  --map-room-ink: #eadfc8;
+  --map-busy: #464e62;
+  --map-busy-ink: #f6f0e4;
+  --map-live: #e8c276;
+  --map-live-ink: #1a1308;
+  --map-route: #7ba8de;
+  --map-stroke: rgba(232, 210, 168, 0.15);
 }
 
 /* ==========================================================================
@@ -296,21 +300,14 @@
           mask-image: linear-gradient(180deg, rgba(0,0,0,.92) 0%, rgba(0,0,0,.48) 46%, transparent 92%);
   opacity: .48; pointer-events: none;
 }
-/* vector subject heroes (econ): keep the drawing soft in the top band beside the date */
-:root[data-theme^="econ"] .landscape > .subject-stage {
-  background-size: auto var(--art-band, 162px);
-  -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,.88) 0%, rgba(0,0,0,.42) 52%, transparent 80%);
-          mask-image: linear-gradient(180deg, rgba(0,0,0,.88) 0%, rgba(0,0,0,.42) 52%, transparent 80%);
-  opacity: .38;
-}
-/* raster optical heroes (green & Valence-Prism chem): AGY /theme 2-axis fade mask into paper */
-:root:is([data-theme="green"], [data-theme="chem-dark"]) .landscape > .subject-stage {
+/* raster optical heroes (all 5 themes): AGY /theme 2-axis fade mask into paper */
+:root:is([data-theme="green"], [data-theme="chem-dark"], [data-theme="econ-dark"]) .landscape > .subject-stage {
   -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,.95) 0%, rgba(0,0,0,.58) 38%, rgba(0,0,0,.22) 64%, transparent 92%),
                       linear-gradient(90deg, rgba(0,0,0,.22), #000 56%);
   -webkit-mask-composite: source-in; mask-composite: intersect;
   opacity: .56;
 }
-:root[data-theme="chem-light"] .landscape > .subject-stage {
+:root:is([data-theme="chem-light"], [data-theme="econ-light"]) .landscape > .subject-stage {
   -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,.94) 0%, rgba(0,0,0,.56) 38%, rgba(0,0,0,.20) 64%, transparent 92%),
                       linear-gradient(90deg, rgba(0,0,0,.24), #000 54%);
   -webkit-mask-composite: source-in; mask-composite: intersect;

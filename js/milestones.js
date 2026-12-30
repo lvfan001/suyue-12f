@@ -1,4 +1,4 @@
-/* suyue-shell-v5.2.2 */
+/* suyue-shell-v5.2.3 */
 // The full unlocked window is the source of truth. Filtering the UI never
 // changes a student's sequence, including group, online and OMO lessons.
 const warningMinutes = new Set([600, 480, 360, 240, 120]);

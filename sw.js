@@ -1,4 +1,4 @@
-const SHELL_RELEASE = "suyue-12f-shell-v5.2.2";
+const SHELL_RELEASE = "suyue-12f-shell-v5.2.3";
 const SHELL_VERSION = SHELL_RELEASE.split("-v").at(-1);
 // Older workers delete any unrecognized cache starting with "suyue-12f-".
 const lite = new URL(self.registration.scope).pathname === "/suyue-12f-lite/";
@@ -45,10 +45,10 @@ const ICON_PATHS = [
   "./kit/art/chem-dark/header.webp",
   "./kit/art/chem-light/ambient.webp",
   "./kit/art/chem-light/header.webp",
-  "./kit/art/econ-dark/ambient.svg",
-  "./kit/art/econ-dark/header.svg",
-  "./kit/art/econ-light/ambient.svg",
-  "./kit/art/econ-light/header.svg",
+  "./kit/art/econ-dark/ambient.webp",
+  "./kit/art/econ-dark/header.webp",
+  "./kit/art/econ-light/ambient.webp",
+  "./kit/art/econ-light/header.webp",
   "./kit/art/green/ambient.webp",
   "./kit/art/green/header.webp",
   "./kit/motifs/chem-dark/column.svg",
@@ -65,12 +65,14 @@ const ICON_PATHS = [
   "./kit/motifs/chem-light/lattice.svg",
   "./kit/motifs/chem-light/rail.svg",
   "./kit/motifs/econ-dark/bars.svg",
+  "./kit/motifs/econ-dark/column.svg",
   "./kit/motifs/econ-dark/corner.svg",
   "./kit/motifs/econ-dark/footer.svg",
   "./kit/motifs/econ-dark/glyph.svg",
   "./kit/motifs/econ-dark/grid.svg",
   "./kit/motifs/econ-dark/lorenz.svg",
   "./kit/motifs/econ-light/bars.svg",
+  "./kit/motifs/econ-light/column.svg",
   "./kit/motifs/econ-light/corner.svg",
   "./kit/motifs/econ-light/footer.svg",
   "./kit/motifs/econ-light/glyph.svg",
