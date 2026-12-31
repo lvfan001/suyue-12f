@@ -1,8 +1,8 @@
-/* suyue-shell-v5.3.0 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.3.0";
-import { createStudio, landscape } from "./studio.js?v=5.3.0";
-import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.3.0";
-import { parseAndStripClaimHash, parseClaimLink, createDirectGateway } from "./direct-gateway.js?v=5.3.0";
+/* suyue-shell-v5.3.1 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.3.1";
+import { createStudio, landscape } from "./studio.js?v=5.3.1";
+import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.3.1";
+import { parseAndStripClaimHash, parseClaimLink, createDirectGateway } from "./direct-gateway.js?v=5.3.1";
 import {
   viewBox,
   shell,
@@ -12,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.3.0";
+} from "./floorplan-data.js?v=5.3.1";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -25,7 +25,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.3.0";
+} from "./crypto.js?v=5.3.1";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -39,7 +39,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.3.0";
+} from "./proxy-client.js?v=5.3.1";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -52,16 +52,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.3.0";
-import { createPreferences } from "./preferences.js?v=5.3.0";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.3.0";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.3.0";
+} from "./routing.js?v=5.3.1";
+import { createPreferences } from "./preferences.js?v=5.3.1";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.3.1";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.3.1";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.3.0";
+} from "./analytics.js?v=5.3.1";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -78,7 +78,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.3.0";
+} from "./workbench.js?v=5.3.1";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const lite = location.pathname.startsWith("/suyue-12f-lite/");
@@ -129,6 +129,94 @@ function saveTimelineZoom(z) {
   try {
     localStorage.setItem(TIMELINE_ZOOM_KEY, String(clampTimelineZoom(z)));
   } catch { /* ignore */ }
+}
+
+const VALID_URL_ROUTES = new Set(["schedule", "timeline", "workbench", "run", "analytics", "homework", "settings"]);
+const VALID_TMODES = new Set(["day", "week", "month"]);
+const VALID_WTABS = new Set(["all", "feedback", "homework", "mock", "students"]);
+const VALID_ATABS = new Set(["roster", "hw", "mock", "fb"]);
+const VALID_ACLASS = new Set(["ALL", "1v1", "GROUP"]);
+
+function parseUrlHashState(hashStr = location.hash) {
+  const raw = String(hashStr || "");
+  if (!raw.startsWith("#") || raw.startsWith("#claim=")) return {};
+  const [routePart, queryPart = ""] = raw.slice(1).split("?");
+  const route = VALID_URL_ROUTES.has(routePart) ? routePart : "";
+  const params = new URLSearchParams(queryPart);
+  const dateRaw = params.get("date") || "";
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateRaw) ? dateRaw : "";
+  const tmode = VALID_TMODES.has(params.get("mode")) ? params.get("mode") : "";
+  const wtab = VALID_WTABS.has(params.get("wtab")) ? params.get("wtab") : "";
+  const atab = VALID_ATABS.has(params.get("atab")) ? params.get("atab") : "";
+  const aclass = VALID_ACLASS.has(params.get("aclass")) ? params.get("aclass") : "";
+  return { route, date, tmode, wtab, atab, aclass };
+}
+
+function applyUrlHashState(schedule) {
+  const parsed = parseUrlHashState();
+  if (parsed.route === "homework") {
+    state.activeStage = "homework";
+    state.timelineOpen = false;
+  } else if (parsed.route === "run" || parsed.route === "workbench") {
+    state.activeStage = "workbench";
+    state.timelineOpen = false;
+  } else if (parsed.route === "analytics") {
+    state.activeStage = "analytics";
+    state.timelineOpen = false;
+  } else if (parsed.route === "settings") {
+    state.activeStage = "settings";
+    state.timelineOpen = false;
+  } else if (parsed.route === "timeline") {
+    state.activeStage = null;
+    state.timelineOpen = true;
+  } else if (parsed.route === "schedule") {
+    state.activeStage = null;
+    state.timelineOpen = false;
+  }
+  if (parsed.tmode) state.timelineMode = parsed.tmode;
+  if (parsed.wtab) state.workbenchUi.sectionTab = parsed.wtab;
+  if (parsed.atab) state.analyticsUi.activeTab = parsed.atab;
+  if (parsed.aclass) state.analyticsUi.classFilter = parsed.aclass;
+  if (parsed.date && schedule?.windowDays?.some(d => d.date === parsed.date)) {
+    state.selectedDate = parsed.date;
+    state.calendarMonth = parsed.date.slice(0, 7);
+    state.userSelectedDate = true;
+  }
+}
+
+function syncUrlHashState() {
+  if (!state.unlocked || !history?.replaceState) return;
+  if (location.hash.startsWith("#claim=")) return;
+  const route = state.activeStage
+    ? state.activeStage
+    : state.timelineOpen
+      ? "timeline"
+      : "schedule";
+  const params = new URLSearchParams();
+  if ((route === "schedule" || route === "timeline") && state.selectedDate && state.userSelectedDate) {
+    params.set("date", state.selectedDate);
+  }
+  if (route === "timeline" && state.timelineMode && state.timelineMode !== "week") {
+    params.set("mode", state.timelineMode);
+  }
+  if (route === "workbench" && state.workbenchUi.sectionTab && state.workbenchUi.sectionTab !== "all") {
+    params.set("wtab", state.workbenchUi.sectionTab);
+  }
+  if (route === "analytics") {
+    if (state.analyticsUi.activeTab && state.analyticsUi.activeTab !== "roster") {
+      params.set("atab", state.analyticsUi.activeTab);
+    }
+    if (state.analyticsUi.classFilter && state.analyticsUi.classFilter !== "ALL") {
+      params.set("aclass", state.analyticsUi.classFilter);
+    }
+  }
+  const qs = params.toString();
+  const nextHash = `#${route}${qs ? `?${qs}` : ""}`;
+  if (location.hash !== nextHash) {
+    try {
+      history.replaceState(null, "", `${location.pathname}${location.search}${nextHash}`);
+    } catch { /* ignore */ }
+  }
 }
 
 const state = {
@@ -1994,8 +2082,7 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
     runs.bindAccount();
     if (!pagesGateway) try {localStorage.setItem(resumeOwner,"yes");} catch {}
   }
-  if (!preserveSelection && location.hash === "#homework") state.activeStage = "homework";
-  if (!preserveSelection && location.hash === "#run") state.activeStage = "workbench";
+  if (!preserveSelection) applyUrlHashState(schedule);
   if (isDirect) {
     state.bridgeConfig={port:0,token:"",botName:"蟹蟹你"};
     state.bridgeInfo={botName:"蟹蟹你",reachable:!options.offline,authenticated:!options.offline,orcaAgents:[]};
@@ -2023,7 +2110,15 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   state.lastKnownBjtDate = todayYmd;
 
   const validDates = new Set(schedule.windowDays.map((d) => d.date));
-  if (!preserveSelection || !validDates.has(state.selectedDate)) {
+  if (!preserveSelection) {
+    const urlDate = parseUrlHashState().date;
+    if (urlDate && validDates.has(urlDate)) {
+      state.selectedDate = urlDate;
+      state.calendarMonth = urlDate.slice(0, 7);
+      state.userSelectedDate = true;
+    }
+  }
+  if (!validDates.has(state.selectedDate)) {
     state.calendarMonth = null;
     state.occupancyMinute = null;
     state.selectedDate = validDates.has(todayYmd) ? todayYmd : schedule.windowDays[0].date;
@@ -2270,7 +2365,15 @@ function applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveS
   state.lastKnownBjtDate = todayYmd;
 
   const validDates = new Set(schedule.windowDays.map((d) => d.date));
-  if (!preserveSelection || !validDates.has(state.selectedDate)) {
+  if (!preserveSelection) {
+    const urlDate = parseUrlHashState().date;
+    if (urlDate && validDates.has(urlDate)) {
+      state.selectedDate = urlDate;
+      state.calendarMonth = urlDate.slice(0, 7);
+      state.userSelectedDate = true;
+    }
+  }
+  if (!validDates.has(state.selectedDate)) {
     state.calendarMonth = null;
     state.occupancyMinute = null;
     state.selectedDate = validDates.has(todayYmd) ? todayYmd : schedule.windowDays[0].date;
@@ -3189,9 +3292,8 @@ function createDesktopRail() {
     class: "rail-btn",
     "data-rail-id": "schedule",
     "data-nav-id": "schedule",
-    "data-tooltip": "当日课表（长按可调顺序）",
     "aria-label": "课表",
-    title: "课表（长按拖动可调整顺序）",
+    title: "课表",
     onClick: () => showSchedule(),
   }, [wrapRailIcon(createIconSvg("schedule", 18))]);
 
@@ -3200,9 +3302,8 @@ function createDesktopRail() {
     class: "rail-btn",
     "data-rail-id": "timeline",
     "data-nav-id": "timeline",
-    "data-tooltip": "课表时间轴",
-    "aria-label": "课表时间轴",
-    title: "课表时间轴（日/周/月）",
+    "aria-label": "时间轴",
+    title: "时间轴（日/周/月）",
     onClick: showTimeline,
   }, [wrapRailIcon(createIconSvg("timeline", 18))]);
 
@@ -3211,9 +3312,8 @@ function createDesktopRail() {
     class: "rail-btn",
     "data-rail-id": "workbench",
     "data-nav-id": "workbench",
-    "data-tooltip": "工作台任务",
-    "aria-label": "工作台任务",
-    title: "工作台任务与一键 Run",
+    "aria-label": "工作台",
+    title: "工作台",
     onClick: () => showWorkbench(),
   }, [wrapRailIcon(createIconSvg("workbench", 18))]);
 
@@ -3222,9 +3322,8 @@ function createDesktopRail() {
     class: "rail-btn",
     "data-rail-id": "analytics",
     "data-nav-id": "analytics",
-    "data-tooltip": "学生学情统计",
-    "aria-label": "学生学情",
-    title: "学生学情可视化统计",
+    "aria-label": "学情",
+    title: "学情",
     onClick: () => showAnalytics(),
   }, [wrapRailIcon(createIconSvg("analytics", 18))]);
 
@@ -3558,6 +3657,7 @@ function renderApp() {
     type: "button",
     class: "map-island-btn",
     text: "显示",
+    "aria-label": "地图显示选项",
     "aria-expanded": "false",
     "data-action": "map-options-toggle",
     onClick: (ev) => {
@@ -4195,14 +4295,25 @@ function openSetupModal(localFiles=false) {
 }
 
 function workbenchTabs() {
-  const tabs = [
-    ["tasks", "待办", "workbench", () => showWorkbench()],
-    ["homework", "作业", "homework", () => showStudio("homework")],
-    ["analytics", "学情", "analytics", () => showAnalytics()],
-  ];
+  if (desktopLayout.matches && state.activeStage === "analytics") return null;
+  const tabs = desktopLayout.matches
+    ? [
+        ["tasks", "待办", "workbench", () => showWorkbench()],
+        ["homework", "作业", "homework", () => showStudio("homework")],
+      ]
+    : [
+        ["tasks", "待办", "workbench", () => showWorkbench()],
+        ["homework", "作业", "homework", () => showStudio("homework")],
+        ["analytics", "学情", "analytics", () => showAnalytics()],
+      ];
+  const activeIdx = Math.max(0, tabs.findIndex(tab => tab[2] === state.activeStage));
   return htmlEl("div", {class:"wb-mobile-top"}, [
-    htmlEl("div", {class:"wb-mobile-seg", role:"tablist", "aria-label":"工作台",
-      style:"--index:"+tabs.findIndex(tab => tab[2] === state.activeStage)}, [
+    htmlEl("div", {
+      class: desktopLayout.matches ? "wb-mobile-seg is-two-tab" : "wb-mobile-seg",
+      role:"tablist",
+      "aria-label":"工作台",
+      style:`--index:${activeIdx};--seg-count:${tabs.length}`,
+    }, [
       htmlEl("i",{class:"segment-indicator","aria-hidden":"true"}), ...tabs.map(([id,text,stage,open]) => {
       const active = state.activeStage === stage;
       return htmlEl("button", {
@@ -4222,11 +4333,10 @@ function workbenchTabs() {
           const delta = x - (indicator.getBoundingClientRect().left - button.parentElement.getBoundingClientRect().left);
           if (!prefersReducedMotion()) indicator.animate(
             [
-              { translate: delta + "px", scale: "1 1" },
-              { translate: (delta * 0.28).toFixed(1) + "px", scale: "0.975 1.035", offset: 0.42 },
-              { translate: "0px", scale: "1 1" },
+              { translate: delta + "px" },
+              { translate: "0px" },
             ],
-            { duration: 260, easing: "cubic-bezier(.22,1,.36,1)" });
+            { duration: 160, easing: "cubic-bezier(.23,1,.32,1)" });
         }
       });
     })])
@@ -5070,11 +5180,12 @@ function updateUI() {
 
   syncDesktopOnlyDom();
   updateNavigation();
+  syncUrlHashState();
   if (state.activeStage === "homework") {
     const dataset=getEffectiveAnalytics(todayYmd);
-    if(dom.libraryData!==dataset || dom.libraryDay!==todayYmd || !dom.libraryStage.childElementCount) {
+    if(dom.libraryData!==dataset || dom.libraryDay!==todayYmd || dom.libraryDesktop!==desktopLayout.matches || !dom.libraryStage.childElementCount) {
       studio.library(dom.libraryStage,dataset,state.schedule,todayYmd,workbenchTabs());
-      dom.libraryData=dataset;dom.libraryDay=todayYmd;
+      dom.libraryData=dataset;dom.libraryDay=todayYmd;dom.libraryDesktop=desktopLayout.matches;
     }
     return;
   }
@@ -5172,8 +5283,6 @@ function renderCalendarChrome(nowMs = Date.now()) {
         selectDate(dateYmd);
         const selected = dom.weekStrip.querySelector('[aria-pressed="true"]');
         if (keyboard) selected?.focus({preventScroll:true});
-        if (!prefersReducedMotion()) selected?.querySelector(".day-num")?.animate(
-          [{opacity:.5}, {opacity:1}], {duration:150, easing:"cubic-bezier(.23,1,.32,1)"});
       },
     }, [
       showWeekday ? htmlEl("span", { class: "day-wd", text: wdNames[wdIdx] }) : null,
@@ -5332,7 +5441,6 @@ function buildScheduleView(itinerary, visibleDayLessons, focusInfo, nowMs) {
   const heading = htmlEl("div", { class: "sy-section" }, [
     state.selectedDate === getBjtParts(nowMs).ymd ? "今日课程" : "当日课程",
     htmlEl("small", { text: visibleDayLessons.length + " 节" }),
-    htmlEl("small", {class:"sy-order",text:"时间轴 ↓"}),
   ]);
   if (visibleDayLessons.length > 0) {
     wrap.appendChild(htmlEl("div", { class: "lesson-card-group" }, [
@@ -6442,7 +6550,7 @@ function createOccupancyChart() {
 
   const stats = htmlEl("span", { class: "occupancy-stats" });
   const nowBtn = htmlEl("button", {
-    type: "button", class: "occupancy-now", text: "回到现在",
+    type: "button", class: "occupancy-now", text: "回到现在", "aria-label": "回到当前时刻",
     onClick: () => {
       state.previewRouteUid = null;
       jumpToToday();
@@ -7279,9 +7387,24 @@ async function init() {
       return;
     }
     if (!state.unlocked) return;
-    if (location.hash === "#homework") showStudio("homework");
-    if (location.hash === "#run") showWorkbench();
-    if (workspace && (!location.hash || location.hash === "#schedule")) showSchedule();
+    const parsed = parseUrlHashState();
+    if (parsed.route === "homework") showStudio("homework");
+    else if (parsed.route === "run" || parsed.route === "workbench") {
+      if (parsed.wtab) state.workbenchUi.sectionTab = parsed.wtab;
+      showWorkbench();
+    } else if (parsed.route === "analytics") {
+      if (parsed.atab) state.analyticsUi.activeTab = parsed.atab;
+      if (parsed.aclass) state.analyticsUi.classFilter = parsed.aclass;
+      showAnalytics();
+    } else if (parsed.route === "timeline") {
+      if (parsed.tmode) state.timelineMode = parsed.tmode;
+      if (parsed.date && state.schedule?.windowDays?.some(d => d.date === parsed.date)) state.selectedDate = parsed.date;
+      showTimeline();
+    } else if (parsed.route === "settings") showStudio("settings");
+    else if (parsed.route === "schedule" || (workspace && !location.hash)) {
+      if (parsed.date && state.schedule?.windowDays?.some(d => d.date === parsed.date)) state.selectedDate = parsed.date;
+      showSchedule();
+    }
   });
 
   if (directShell) {
@@ -7355,7 +7478,8 @@ async function init() {
       const key=await deriveAesKey("suyue-v4-sample",envelope);
       const schedule=await decryptSchedule(envelope,key);
       if(gen!==state.unlockGeneration)return;
-      state.activeStage=location.hash==="#schedule" ? null : location.hash==="#run" ? "workbench" : "homework";
+      const hashRoute = parseUrlHashState().route;
+      state.activeStage = !hashRoute ? "homework" : hashRoute === "schedule" || hashRoute === "timeline" ? null : hashRoute === "run" ? "workbench" : hashRoute;
       applyUnlockedSchedule(schedule,envelope,key);
       return;
     }

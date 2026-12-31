@@ -1,4 +1,4 @@
-/* suyue-shell-v5.3.0 */
+/* suyue-shell-v5.3.1 */
 // Student learning analytics view: unified Quiet-Luxury Warm-Paper / Pine / Slate
 // editorial format compatible with encrypted snapshots, local 127.0.0.1 bridge,
 // raw full_student_data.json, existing dashboard HTML exports, and built-in AI prompt import.
@@ -599,10 +599,33 @@ function drawLineChart(container, el, seriesList, xLabels, showTip, hideTip) {
   container.replaceChildren();
   const hasPoints = seriesList.some(s => s.points.some(p => p.y !== null && p.y !== undefined));
   if (!xLabels.length || !hasPoints) {
-    container.append(el("div", { class: "ana-chart-empty", text: "暂无已批改的连续小测得分记录" }));
+    container.append(el("div", { class: "ana-chart-empty", text: "暂无连续小测得分记录" }));
     return;
   }
-  const W = 620, H = 256, padL = 44, padR = 20, padT = 18, padB = 38;
+  // Single-period dataset: render clear annotated comparison bars instead of isolated dots in an empty box
+  if (xLabels.length === 1) {
+    const period = xLabels[0];
+    const palette = ["var(--key)", "var(--alt)", "var(--sun)"];
+    const wrap = el("div", { class: "ana-single-period", role: "group", "aria-label": `${period} 统计` });
+    seriesList.forEach((s, si) => {
+      const pt = s.points.find(p => p.y !== null && p.y !== undefined);
+      if (!pt) return;
+      const color = s.color || palette[si % palette.length];
+      const pct = Math.max(0, Math.min(100, Number(pt.y)));
+      wrap.append(el("div", { class: "ana-sp-row" }, [
+        el("div", { class: "ana-sp-row-top tabular" }, [
+          el("span", { text: s.name }),
+          el("strong", { text: `${pt.y}%` }),
+        ]),
+        el("div", { class: "ana-sp-track" }, [
+          el("span", { class: "ana-sp-fill", style: `width:${pct.toFixed(1)}%;background:${color}` }),
+        ]),
+      ]));
+    });
+    container.appendChild(wrap);
+    return;
+  }
+  const W = 620, H = 224, padL = 44, padR = 20, padT = 16, padB = 34;
   const plotW = W - padL - padR, plotH = H - padT - padB;
   const n = Math.max(xLabels.length, 1);
   const xPos = i => padL + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
@@ -613,7 +636,7 @@ function drawLineChart(container, el, seriesList, xLabels, showTip, hideTip) {
     const y = yPos(p);
     svg.appendChild(svgNode("line", {
       x1: padL, y1: y, x2: W - padR, y2: y,
-      stroke: "rgba(20, 28, 25, 0.08)", "stroke-dasharray": p === 0 ? "" : "3,3",
+      stroke: "var(--rule, rgba(20, 28, 25, 0.08))", "stroke-dasharray": p === 0 ? "" : "3,3",
     }));
     const t = svgNode("text", { x: padL - 8, y: y + 4, "text-anchor": "end", "font-size": "11", fill: "var(--muted)" });
     t.textContent = `${p}%`;
@@ -622,7 +645,7 @@ function drawLineChart(container, el, seriesList, xLabels, showTip, hideTip) {
   const step = Math.max(1, Math.ceil(xLabels.length / 9));
   xLabels.forEach((lbl, i) => {
     if (i % step === 0 || i === xLabels.length - 1) {
-      const t = svgNode("text", { x: xPos(i), y: H - 11, "text-anchor": "middle", "font-size": "11", fill: "var(--muted)" });
+      const t = svgNode("text", { x: xPos(i), y: H - 10, "text-anchor": "middle", "font-size": "11", fill: "var(--data, var(--muted))" });
       t.textContent = lbl;
       svg.appendChild(t);
     }
@@ -643,13 +666,13 @@ function drawLineChart(container, el, seriesList, xLabels, showTip, hideTip) {
       const cx = xPos(p.x).toFixed(1);
       const cy = yPos(p.y).toFixed(1);
       const c = svgNode("circle", {
-        cx, cy, r: "5", fill: color, stroke: "#FFFFFF", "stroke-width": "1.8",
+        cx, cy, r: "4.5", fill: color, stroke: "var(--surface)", "stroke-width": "1.8",
         class: "ana-chart-dot", tabindex: "0",
       });
       const lines = p.lines || [`${s.name}`, `${xLabels[p.x]}：${p.y}%`];
-      c.addEventListener("pointerenter", e => { c.setAttribute("r", "7"); showTip(e, lines); });
+      c.addEventListener("pointerenter", e => { c.setAttribute("r", "6.5"); showTip(e, lines); });
       c.addEventListener("pointermove", e => showTip(e, lines));
-      c.addEventListener("pointerleave", () => { c.setAttribute("r", "5"); hideTip(); });
+      c.addEventListener("pointerleave", () => { c.setAttribute("r", "4.5"); hideTip(); });
       c.addEventListener("click", e => showTip(e, lines));
       svg.appendChild(c);
     });
@@ -661,13 +684,13 @@ function drawLineChart(container, el, seriesList, xLabels, showTip, hideTip) {
 function drawBarChart(container, el, items, showTip, hideTip, onSelectItem) {
   container.replaceChildren();
   if (!items.length) {
-    container.append(el("div", { class: "ana-chart-empty", text: "暂无已出分阶段模考记录" }));
+    container.append(el("div", { class: "ana-chart-empty", text: "暂无模考成绩记录" }));
     return;
   }
-  const W = 620, H = 256, padL = 44, padR = 16, padT = 18, padB = 58;
+  const W = 620, H = 224, padL = 44, padR = 16, padT = 16, padB = 50;
   const plotW = W - padL - padR, plotH = H - padT - padB;
   const n = Math.max(items.length, 1);
-  const bw = Math.max(10, Math.min(32, (plotW / n) * 0.62));
+  const bw = Math.max(10, Math.min(30, (plotW / n) * 0.62));
   const yPos = v => padT + plotH - (Math.max(0, Math.min(100, v)) / 100) * plotH;
 
   const svg = svgNode("svg", { class: "ana-chart-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "模考得分率柱状图" });
@@ -675,7 +698,7 @@ function drawBarChart(container, el, items, showTip, hideTip, onSelectItem) {
     const y = yPos(p);
     svg.appendChild(svgNode("line", {
       x1: padL, y1: y, x2: W - padR, y2: y,
-      stroke: "rgba(20, 28, 25, 0.08)", "stroke-dasharray": p === 0 ? "" : "3,3",
+      stroke: "var(--rule, rgba(20, 28, 25, 0.08))", "stroke-dasharray": p === 0 ? "" : "3,3",
     }));
     const t = svgNode("text", { x: padL - 8, y: y + 4, "text-anchor": "end", "font-size": "11", fill: "var(--muted)" });
     t.textContent = `${p}%`;
@@ -702,8 +725,8 @@ function drawBarChart(container, el, items, showTip, hideTip, onSelectItem) {
     svg.appendChild(rect);
 
     const lbl = svgNode("text", {
-      transform: `translate(${cx.toFixed(1)},${H - 42}) rotate(-32)`,
-      "text-anchor": "end", "font-size": "10.5", fill: "#4C5B55",
+      transform: `translate(${cx.toFixed(1)},${H - 36}) rotate(-30)`,
+      "text-anchor": "end", "font-size": "10.5", fill: "var(--data, var(--ink-secondary))",
     });
     lbl.textContent = String(it.short || "").slice(0, 8);
     svg.appendChild(lbl);
@@ -735,18 +758,8 @@ export function renderAnalyticsView(root, {
   const hideTip = () => { tipEl.hidden = true; };
 
   const hasLoadedData = Boolean(dataset && dataset.roster?.length && !dataset.isFallback);
-  const header = embedded ? null : el("header", { class: "wb-header" }, [
-    el("div", { class: "wb-title-block" }, [
-      el("h1", { text: "学生学情统计" }),
-      hasLoadedData && dataset.updatedAt ? el("span", {
-        class: "wb-source-pill tabular",
-        text: dataset.updatedAt,
-      }) : null,
-    ]),
-  ]);
-
   const scroll = el("div", { class: "wb-scroll" });
-  root.append(...[topSlot, header, scroll, tipEl].filter(Boolean));
+  root.append(...[topSlot, scroll, tipEl].filter(Boolean));
 
   if (!hasLoadedData) {
     const fileInput = el("input", {
@@ -870,13 +883,13 @@ export function renderAnalyticsView(root, {
     return ct !== "1v1";
   };
 
-  // Filter Toolbar
+  // Filter Toolbar (timestamp tucked inline to avoid wasting a dedicated header row)
   const selectEl = el("select", {
     class: "ana-select",
     "aria-label": "选择查看学生",
     onChange: e => onUpdateState({ selectedStudent: e.target.value }),
   }, [
-    el("option", { value: "__ALL__", text: `全员总览（${dataset.roster.length} 位在读学生）` }),
+    el("option", { value: "__ALL__", text: `全员（${dataset.roster.length} 人）` }),
     ...dataset.roster.map(s => el("option", {
       value: s.name,
       selected: s.name === selectedStudent ? "selected" : null,
@@ -886,9 +899,9 @@ export function renderAnalyticsView(root, {
   selectEl.value = selectedStudent;
 
   const classPills = [
-    ["ALL", "全部班型"],
+    ["ALL", "全部"],
     ["1v1", "1v1"],
-    ["GROUP", "班课/小班"],
+    ["GROUP", "班课"],
   ].map(([id, label]) => el("button", {
     type: "button",
     class: "ana-pill" + (classFilter === id ? " is-active" : ""),
@@ -900,7 +913,7 @@ export function renderAnalyticsView(root, {
   const searchInput = el("input", {
     type: "search",
     class: "ana-search",
-    placeholder: "搜索学生 / 作业 / 模考 / 课程…",
+    placeholder: "搜索学生、作业或模考",
     "aria-label": "搜索学情记录",
     value: ui.searchText || "",
   });
@@ -910,10 +923,15 @@ export function renderAnalyticsView(root, {
     selectedStudent !== "__ALL__" ? el("button", {
       type: "button", class: "ana-reset-stu",
       onClick: () => onUpdateState({ selectedStudent: "__ALL__" }),
-      text: "返回全员 ×",
+      text: "全员 ×",
     }) : null,
     el("div", { class: "ana-pill-group", role: "group", "aria-label": "班型筛选" }, classPills),
     searchInput,
+    !embedded && dataset.updatedAt ? el("span", {
+      class: "ana-toolbar-stamp tabular",
+      text: dataset.updatedAt.slice(5, 16),
+      title: `更新时间 ${dataset.updatedAt}`,
+    }) : null,
   ]);
   scroll.append(toolbar);
 
@@ -945,8 +963,10 @@ export function renderAnalyticsView(root, {
       kpiCard("小测提交率", subRate, `${sub.length} / ${fhw.length}`),
       kpiCard("作业均分", avgAcc, `${grd.length} 次`),
       kpiCard("模考记录", `${mks.length} 场`, `${mksScored.length} 已出分`),
-      kpiCard("反馈完成率", fbRate, `${fbDone} / ${fbValid}`),
     );
+    if (fbValid > 0) {
+      kpiGrid.append(kpiCard("反馈完成率", fbRate, `${fbDone} / ${fbValid}`));
+    }
   } else {
     const s = dataset.roster.find(x => x.name === selectedStudent) || {};
     kpiGrid.append(
@@ -1025,12 +1045,12 @@ export function renderAnalyticsView(root, {
       : aggregateMonthly(dataset.homeworks.filter(h => names.has(h.student)));
     chartsGrid.append(
       el("section", { class: "ana-card" }, [
-        el("h2", { text: "月度趋势 · 提交率与正确率" }),
+        el("h2", { text: monthly.length === 1 ? `本月小测 · ${monthly[0].month}` : "月度趋势 · 提交率与正确率" }),
         chartBox1,
-        el("div", { class: "ana-legend" }, [
+        monthly.length > 1 ? el("div", { class: "ana-legend" }, [
           el("span", { class: "ana-legend-item is-pine", text: "平均正确率" }),
           el("span", { class: "ana-legend-item is-slate", text: "整体提交率" }),
-        ]),
+        ]) : null,
       ]),
       el("section", { class: "ana-card" }, [
         el("h2", { text: "阶段模考 · 得分率分布" }),
@@ -1121,9 +1141,20 @@ export function renderAnalyticsView(root, {
         (!q || [s.name, s.school, s.system].some(v => String(v || "").toLowerCase().includes(q)))
       );
       for (const s of rows) {
+        const selectRow = () => onUpdateState({ selectedStudent: selectedStudent === s.name ? "__ALL__" : s.name });
         tbody.append(el("tr", {
           class: "is-clickable" + (selectedStudent === s.name ? " is-focused" : ""),
-          onClick: () => onUpdateState({ selectedStudent: selectedStudent === s.name ? "__ALL__" : s.name }),
+          tabIndex: 0,
+          onClick: () => {
+            if (window.getSelection?.().toString()) return;
+            selectRow();
+          },
+          onKeydown: e => {
+            if (e.target === e.currentTarget && ["Enter", " "].includes(e.key)) {
+              e.preventDefault();
+              selectRow();
+            }
+          },
         }, [
           el("td", { class: "is-left" }, [el("strong", { text: s.name })]),
           el("td", { text: s.classType }),
@@ -1222,7 +1253,7 @@ export function renderAnalyticsView(root, {
     }
 
     if (!tbody.children.length) {
-      tableWrap.append(el("div", { class: "ana-chart-empty", text: "当前筛选条件下无匹配记录" }));
+      tableWrap.append(el("div", { class: "ana-chart-empty", text: "无匹配记录" }));
     } else {
       tableWrap.append(table);
     }

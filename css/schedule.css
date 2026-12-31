@@ -1,4 +1,4 @@
-/* suyue-shell-v5.3.0 */
+/* suyue-shell-v5.3.1 */
 .app-shell .sy-schedule { background:var(--paper); gap:0 }
 .sy-header { flex:none; padding-bottom:0 }
 .sy-schedule .panel-stage { padding:0 16px 16px; scroll-padding-bottom:14px }
@@ -14,10 +14,10 @@
 .sy-location { font-size:13px; font-weight:400; gap:7px; color:var(--hero-sub); text-align:left; flex-wrap:wrap; row-gap:2px; padding:0 }
 .sy-location :is(b,svg) { color:var(--hero-ink); font-size:15px; white-space:nowrap }
 .sy-transfer { color:var(--terra) }
-.sy-schedule .day-stream :is(.route-chain-card,.lesson-card-group) { background:var(--surface); border:1px solid var(--rule-strong); box-shadow:var(--elev-card); border-radius:16px }
-.sy-schedule .route-chain-card { margin-top:12px; min-height:91px; padding:8px 16px; gap:4px }
-.sy-schedule .route-chain-head { margin:0 0 3px; min-height:28px }
-.sy-schedule .route-chain-title { color:var(--ink); font-size:14px; font-weight:550 }
+.sy-schedule .day-stream :is(.route-chain-card,.lesson-card-group) { background:var(--surface); border:1px solid var(--rule-strong); box-shadow:var(--elev-card); border-radius:var(--r-card,14px) }
+.sy-schedule .route-chain-card { margin-top:10px; min-height:84px; padding:8px 14px; gap:4px }
+.sy-schedule .route-chain-head { margin:0 0 2px; min-height:26px }
+.sy-schedule .route-chain-title { color:var(--ink); font-size:13.5px; font-weight:600 }
 .route-chain-title svg { color:var(--key) }
 .sy-schedule :is(.route-action-chip,.route-chain-badge) { background:none; border:0; padding:3px; font-size:12px; font-weight:500; color:var(--data); min-height:28px }
 .sy-schedule .route-chain-row { display:flex; align-items:center; flex-wrap:nowrap; gap:0; overflow-x:auto; padding:0; margin:0; min-height:38px; scrollbar-width:none; padding-inline:6px }
@@ -81,13 +81,13 @@
   .sy-leg b,.sy-leg svg { color:var(--key) }
   .sy-leg strong { padding-right:10px; border-right:1px solid var(--rule); color:var(--ink) }
 
-  .workspace-stage .map-viewport { inset:10px 15px 69px; padding:0 }
-  .workspace-stage .map-stage { border:1px solid var(--rule-strong); border-radius:19px; box-shadow:var(--elev-card) }
-  .workspace-stage .map-island-wrap { bottom:12px; right:20px }
-  .workspace-stage .map-legend { bottom:22px; left:20px }
-  .workspace-stage .occupancy-card { --morning:var(--key); --midday:var(--alt); --afternoon:var(--accent); --evening:var(--muted); height:clamp(135px,17vh,150px); padding:clamp(8px,1.4vh,12px) 20px; margin-top:12px; background:var(--surface); border:1px solid var(--rule-strong); box-shadow:var(--elev-card); border-radius:19px }
-  .occupancy-head h2 { font-size:16px }
-  .occupancy-head { margin-bottom:clamp(13px,2.6vh,22px) }
+  .workspace-stage .map-viewport { inset:10px 15px 62px; padding:0 }
+  .workspace-stage .map-stage { border:1px solid var(--rule-strong); border-radius:var(--r-card,14px); box-shadow:var(--elev-card) }
+  .workspace-stage .map-island-wrap { bottom:12px; right:18px }
+  .workspace-stage .map-legend { bottom:20px; left:18px }
+  .workspace-stage .occupancy-card { --morning:var(--key); --midday:var(--alt); --afternoon:var(--accent); --evening:var(--muted); height:clamp(124px,16vh,142px); padding:clamp(8px,1.2vh,11px) 18px; margin-top:10px; background:var(--surface); border:1px solid var(--rule-strong); box-shadow:var(--elev-card); border-radius:var(--r-card,14px) }
+  .occupancy-head h2 { font-size:14.5px }
+  .occupancy-head { margin-bottom:clamp(10px,2vh,16px) }
   .occupancy-bands,.occupancy-stats,.occupancy-axis { font-size:12px }
   .occupancy-graph { height:clamp(42px,6vh,54px) }
   .occupancy-needle,.occupancy-needle span { background:var(--ink); color:var(--paper) }
@@ -144,7 +144,7 @@
   .workspace-stage .map-viewport { inset:8px 16px 66px }
   .workspace-stage .map-legend { background:transparent; border:0; box-shadow:none; padding:0; gap:22px }
   .workspace-stage .map-legend-item { font-size:13px; color:var(--data) }
-  .workspace-stage .map-island { box-shadow:none; border:1px solid var(--rule); border-radius:12px }
+  .workspace-stage .map-island { box-shadow:none; border:1px solid var(--rule-strong); border-radius:var(--r-control,8px) }
   .workspace-stage .map-island-btn { color:var(--data); font-size:13px }
   .workspace-stage .map-zoom-btn { font-size:19px }
 

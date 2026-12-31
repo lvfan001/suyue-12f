@@ -1,4 +1,4 @@
-/* suyue-shell-v5.3.0 */
+/* suyue-shell-v5.3.1 */
 const weekdays = "一二三四五六日";
 const modes = { offline: "线下", online: "线上" };
 const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
@@ -264,20 +264,14 @@ export function renderTimeline(root, {
 
   if (isMonth) {
     const monthEvents = columns.map(col => layoutLessons(col.lessons));
-    const flatMonth = monthEvents.flat();
-    const mStart = Math.floor(Math.min(480, ...flatMonth.map(e => e.start)) / 60) * 60;
-    const mEnd = Math.ceil(Math.max(1320, ...flatMonth.map(e => e.end)) / 60) * 60;
-    const mSpan = Math.max(60, mEnd - mStart);
-    const noonPct = Math.min(95, Math.max(5, (720 - mStart) / mSpan * 100));
-    const evePct = Math.min(95, Math.max(5, (1080 - mStart) / mSpan * 100));
-    const desktopRowH = Math.round(164 * Math.max(0.65, safeZoom));
-    const mobileRowH = Math.round(106 * Math.max(0.65, safeZoom));
+    const desktopRowH = Math.round(142 * Math.max(0.65, safeZoom));
+    const mobileRowH = Math.round(104 * Math.max(0.65, safeZoom));
     const zoomTier = safeZoom >= 1.25 ? "detailed" : safeZoom <= 0.75 ? "compact" : "normal";
 
     const grid = el("div", {
       class: `time-month is-zoom-${zoomTier}`,
       "data-zoom": String(safeZoom),
-      style: `--weeks:${days.length / 7};--month-scale:${Math.max(0.75, safeZoom)};--month-row:${desktopRowH}px;--month-row-sm:${mobileRowH}px;--noon:${noonPct.toFixed(1)}%;--eve:${evePct.toFixed(1)}%`,
+      style: `--weeks:${days.length / 7};--month-scale:${Math.max(0.75, safeZoom)};--month-row:${desktopRowH}px;--month-row-sm:${mobileRowH}px`,
     }, [...weekdays].map(w => el("span", { text: "周" + w })));
 
     columns.forEach(({ day, lessons }, idx) => {
@@ -289,31 +283,24 @@ export function renderTimeline(root, {
       const track = el("div", {
         class: "time-month-track" + (events.length ? " has-lessons" : ""),
         "aria-hidden": "true",
-      }, [
-        el("span", { class: "time-month-guide is-noon" }),
-        el("span", { class: "time-month-guide is-eve" }),
-        ...events.map(({ lesson: l, start: from, end: to, lane, columns: n }) => {
-          const vMode = normalizeTimelineMode(l.mode);
-          const roomCode = l.roomId || "线上";
-          const who = namesFor(l) || l.displayName || l.courseShort;
-          const topPct = Math.max(0, (from - mStart) / mSpan * 100);
-          const heightPct = Math.min(100 - topPct, (to - from) / mSpan * 100);
-          const isPast = isPastLessonSlot(day, to, now);
-          const tip = `${l.startTime}–${l.endTime} · ${roomCode} · ${modes[vMode]} · ${who} (${l.courseShort})`;
-          return el("span", {
-            class: `time-month-bar is-${vMode}${isPast ? " is-past" : ""}`,
-            "data-lesson-uid": l.lessonUid,
-            "data-day": day,
-            "data-end-min": String(to),
-            title: tip,
-            style: `top:${topPct.toFixed(2)}%;height:${heightPct.toFixed(2)}%;left:${(lane / n * 100).toFixed(2)}%;width:${(100 / n).toFixed(2)}%`,
-          }, [
-            el("b", { class: "tmb-time", text: safeZoom >= 1.25 ? `${l.startTime}–${l.endTime}` : l.startTime }),
-            el("em", { class: "tmb-room", text: roomCode }),
-            el("i", { class: "tmb-meta", text: safeZoom >= 1.25 ? `${who} · ${l.courseShort}` : l.courseShort }),
-          ]);
-        }),
-      ]);
+      }, events.map(({ lesson: l, end: to }) => {
+        const vMode = normalizeTimelineMode(l.mode);
+        const roomCode = l.roomId || "线上";
+        const who = namesFor(l) || l.displayName || l.courseShort;
+        const isPast = isPastLessonSlot(day, to, now);
+        const tip = `${l.startTime}–${l.endTime} · ${roomCode} · ${modes[vMode]} · ${who} (${l.courseShort})`;
+        return el("span", {
+          class: `time-month-bar is-${vMode}${isPast ? " is-past" : ""}`,
+          "data-lesson-uid": l.lessonUid,
+          "data-day": day,
+          "data-end-min": String(to),
+          title: tip,
+        }, [
+          el("b", { class: "tmb-time", text: safeZoom >= 1.25 ? `${l.startTime}–${l.endTime}` : l.startTime }),
+          el("em", { class: "tmb-room", text: roomCode }),
+          el("i", { class: "tmb-meta", text: safeZoom >= 1.25 ? `${who} · ${l.courseShort}` : l.courseShort }),
+        ]);
+      }));
 
       grid.append(button("time-cell", dateLabel(day, lessons), openDay(day), [
         el("span", { class: "time-cell-head" }, [
@@ -324,6 +311,18 @@ export function renderTimeline(root, {
       ], dateAttrs(day)));
     });
     viewport.append(grid);
+    // Keep the selected day (or first teaching week) visible instead of staring at empty leading weeks
+    const targetCell = grid.querySelector('.time-cell[aria-pressed="true"]')
+      || grid.querySelector('.time-cell .time-month-track.has-lessons')?.closest('.time-cell');
+    if (targetCell) {
+      requestAnimationFrame(() => {
+        if (!targetCell.isConnected) return;
+        const rowTop = Math.max(0, targetCell.offsetTop - 48);
+        if (rowTop > viewport.clientHeight * 0.45) {
+          viewport.scrollTop = Math.max(0, rowTop - viewport.clientHeight * 0.3);
+        }
+      });
+    }
     return;
   }
 

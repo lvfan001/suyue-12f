@@ -1,5 +1,5 @@
-/* suyue-shell-v5.3.0 */
-import { sparkline, updateDial } from "../kit/dial.js?v=5.3.0";
+/* suyue-shell-v5.3.1 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.3.1";
 
 const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
 
@@ -137,7 +137,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
   const btn = (text, onClick, attrs = {}) => el("button", { type: "button", text, onClick, ...attrs });
   const label = (cls, text) => el("span", { class: cls, text });
   const header = title => el("header", { class: "v-heading" }, [
-    el("small", { text: "苏悦 12F" }), el("h1", { class: "v-title", text: title }),
+    el("h1", { class: "v-title", text: title }),
   ]);
   const inputSearch = placeholder => {
     const input = el("input", { type: "search", placeholder, "aria-label": placeholder, autocomplete: "off" });
@@ -310,7 +310,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       ]) : null,
     ].filter(Boolean);
     const footerNotes = [
-      label("settings-version", "苏悦 12F · v5.3.0"),
+      label("settings-version", "苏悦 12F · v5.3.1"),
       directInfo ? label("settings-mode-tag", "免口令直连") : null,
     ].filter(Boolean);
     const panel = el("section", { class: "studio settings" }, [

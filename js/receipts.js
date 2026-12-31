@@ -1,4 +1,4 @@
-/* suyue-shell-v5.3.0 */
+/* suyue-shell-v5.3.1 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
 const workspace = mode === "workspace";
 export const pagesGateway = document.querySelector('meta[name="suyue-gateway"]')?.content || "";
@@ -366,8 +366,8 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     const unchanged=noteAction?.text===input.value && noteAction.id===receipt?.id;
     button.disabled=Boolean(!input.value.trim() || !checked || sending || lost || missing || (scanIssue?.() && !reply) ||
       active() || (pending && !reply) || unanswered.length>1 || (reply && (tooLong || unchanged)));
-    button.textContent=reply ? "提交回复" : "提交";
-    button.title=reply ? "回复下方待确认任务并继续" : "提交备注并立即执行 Run";
+    button.textContent=reply ? "发送回复" : "附备注执行";
+    button.title=reply ? "回复下方待确认任务并继续" : "附带备注并立即执行 Run";
     const hint=lost || missing ? "状态待同步，正在核对原回执，请勿重发" :
       sending ? "正在提交…" : notice || error ||
       (label==="待核对" ? "接收状态待核对，未重发" :
@@ -379,7 +379,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
        label==="失败" && receiptScanIssue(receipt) ? "已重新扫描，提交将启动新批次" :
        label==="失败" ? "执行失败，请核对下方回执后重试" :
        label==="已完成" && !input.value ? "已完成，详见下方回执" :
-       label==="无待办" ? "暂无待办，未执行" : "提交即执行 Run · Enter 提交，Shift + Enter 换行");
+       label==="无待办" ? "暂无待办，未执行" : "Enter 执行 · Shift + Enter 换行");
     root.querySelector(".wb-note-status").textContent=hint;
   }
   function offline() {

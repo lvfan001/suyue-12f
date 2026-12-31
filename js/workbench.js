@@ -1,4 +1,4 @@
-/* suyue-shell-v5.3.0 */
+/* suyue-shell-v5.3.1 */
 // Workbench Tasks cockpit, Obsidian Pine Run capsule, pure-graphic row actions,
 // Augustas-style editorial slide-over review drawers (Feedback & Mock Report),
 // local 127.0.0.1 bridge client, and multi-teacher onboarding importer.
@@ -7,7 +7,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=5.3.0";
+} from "./analytics.js?v=5.3.1";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-teacher-bot-v1";
@@ -1868,7 +1868,7 @@ export function renderWorkbenchView(root, {
     void onRunOrca({preset:"daily_all",teacherNote:noteInput.value,submitNote:true});
   };
   const noteSubmit = el("button", {
-    type:"button", class:"wb-note-submit", text:"提交", disabled:true,
+    type:"button", class:"wb-note-submit", text:"附备注执行", disabled:true,
     title:"提交备注并立即执行 Run", onClick:submitNote,
   });
   const noteInput = el("textarea", {
@@ -1895,7 +1895,7 @@ export function renderWorkbenchView(root, {
       noteInput.dispatchEvent(new Event("input"));
       noteInput.focus();
     }}, [icon("close",13)]), noteSubmit,
-    el("span",{class:"wb-note-status",role:"status",text:"当前模式不可提交"}),
+    el("span",{class:"wb-note-status",role:"status",text:"当前模式仅复制指令"}),
   ]);
   const notePane = pane(noteBar, noteOpen);
   const scroll = el("div", { class: "wb-scroll" });
@@ -1927,7 +1927,7 @@ export function renderWorkbenchView(root, {
         el("div", { class: "wb-guide-actions" }, [
           el("button", { type: "button", class: "wb-primary-btn", onClick: onOpenSetup }, ["数据源接入"]),
           el("button", { type: "button", class: "wb-ghost-btn", onClick: downloadTeacherBridgeScript }, ["下载桥接 (.py)"]),
-          el("button", { type: "button", class: "wb-ghost-btn", onClick: onLoadDemo }, ["载入匿名样例体验"]),
+          el("button", { type: "button", class: "wb-ghost-btn", onClick: onLoadDemo }, ["载入样例数据"]),
         ]),
       ])
     );
@@ -1999,11 +1999,23 @@ export function renderWorkbenchView(root, {
     return { visible: within, hasMore: hiddenCount > 0, hiddenCount };
   };
 
-  // Row renderer: zero checkboxes, zero 学情 link, pure-graphic action buttons on right
+  // Row renderer: zero checkboxes, zero 学情 link, keyboard-accessible clickable rows, pure-graphic action buttons on right
   const renderTaskRow = ({ badgeText, badgeTone, title, meta, extra, actions = [], onRowClick = null, active = false }) => {
     return el("div", {
       class: "wb-task-row" + (onRowClick ? " is-clickable" : "") + (active ? " is-reviewing" : ""),
-      onClick: onRowClick || null,
+      tabIndex: onRowClick ? 0 : null,
+      role: onRowClick ? "button" : null,
+      onClick: onRowClick ? (ev) => {
+        if (ev.target.closest("button, a, input")) return;
+        if (window.getSelection?.().toString()) return;
+        onRowClick();
+      } : null,
+      onKeydown: onRowClick ? (ev) => {
+        if (ev.target === ev.currentTarget && ["Enter", " "].includes(ev.key)) {
+          ev.preventDefault();
+          onRowClick();
+        }
+      } : null,
     }, [
       el("div", { class: "wb-task-main" }, [
         el("strong", { text: title }),
