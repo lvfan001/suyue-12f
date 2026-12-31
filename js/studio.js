@@ -1,5 +1,5 @@
-/* suyue-shell-v5.2.4 */
-import { sparkline, updateDial } from "../kit/dial.js?v=5.2.4";
+/* suyue-shell-v5.3.0 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.3.0";
 
 const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
 
@@ -164,7 +164,104 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
     return { input, wrap, syncClear };
   };
   const memory = { byPaper: false, query: "", expanded: new Set(), top: 0 };
-  let dialog = null;
+  let dialog = null, liveReview = null, liveLibrary = null;
+  const gradeStamp = rows => JSON.stringify(rows.map(r =>
+    [r.studentUid, r.submitted, r.graded, r.score, r.total, r.submittedAt, r.gradedAt]).sort());
+  const fresh = new Map();
+  const gradeKey = r => JSON.stringify([r.studentUid, r.homeworkUid]);
+  let picker = null;
+  function renderNew() {
+    const root = document.getElementById("app");
+    let badge = root.querySelector(".new-grades");
+    if (!fresh.size) {
+      badge?.remove();
+      picker?.close();
+      return;
+    }
+    if (!badge) {
+      badge = btn("", () => {
+        picker = el("dialog", {class:"grade-picker studio", "aria-label":"新批作业"});
+        const modal = picker;
+        modal.addEventListener("close", () => {
+          modal.remove();
+          if (picker === modal) picker = null;
+        });
+        root.append(modal);
+        renderNew();
+        modal.showModal();
+      }, {class:"new-grades", "aria-live":"polite"});
+      root.append(badge);
+    }
+    badge.textContent = "新批 " + fresh.size + " 份 · 选卷";
+    if (!picker) return;
+    const top = picker.scrollTop;
+    picker.replaceChildren(
+      el("header", {}, [el("h2", {text:"新批作业"}), btn("关闭", () => picker.close())]),
+      ...[...fresh.values()].reverse().map(row => btn("", () => {
+        picker.close();
+        void review(row);
+      }, {class:"grade-choice"}))
+    );
+    [...fresh.values()].reverse().forEach((row,i) => {
+      picker.children[i+1].append(
+        el("span", {}, [el("b", {text:row.student+" · "+row.name}),
+          el("small", {text:dateTag(row.date)+" 布置"+(row.gradedAt ? " · "+row.gradedAt.slice(5,16)+" 批改" : "")})]),
+        el("strong", {text:row.score+" / "+row.total}));
+    });
+    picker.scrollTop = top;
+  }
+  function noteGrades(previous, next) {
+    if (!previous?.homeworks || !next?.homeworks) return;
+    const old = new Map(previous.homeworks.map(r=>[gradeKey(r),r]));
+    const live = new Set();
+    for (const row of next.homeworks) {
+      if (!row.graded || !scored(row) || !row.homeworkUid || row.isOfflinePrivate) continue;
+      const key = gradeKey(row);
+      live.add(key);
+      const before = old.get(key);
+      if (!before?.graded || row.score !== before.score || row.total !== before.total ||
+          (before.gradedAt && row.gradedAt > before.gradedAt) || fresh.has(key)) fresh.set(key,row);
+    }
+    for (const key of fresh.keys()) if (!live.has(key)) fresh.delete(key);
+    renderNew();
+  }
+  function viewed(row) {
+    const key = gradeKey(row);
+    if (fresh.has(key) && gradeStamp([fresh.get(key)]) === gradeStamp([row])) {
+      fresh.delete(key);
+      renderNew();
+    }
+  }
+  function observe(modal, group, isClass, apply) {
+    const first = group[0];
+    if (first.mockUid || first.isOfflinePrivate) return;
+    liveReview = { modal, uid:first.homeworkUid, student:isClass ? null : first.studentUid,
+      stamp:gradeStamp(group), apply };
+  }
+
+  async function syncReview(dataset) {
+    const view = liveReview;
+    if (!view || dialog !== view.modal || !dialog.open || !dataset) return;
+    const rows = dataset.homeworks.filter(r => r.homeworkUid === view.uid &&
+      (!view.student || r.studentUid === view.student) && !r.isOfflinePrivate);
+    if (!rows.length || gradeStamp(rows) === view.stamp) return;
+    const fresh = view.student
+      ? await request("paper", {kind:"homework", student:view.student, paper:view.uid})
+      : await request("class-paper", {kind:"homework", paper:view.uid});
+    if (view !== liveReview || !dialog?.open) return;
+    if (!Array.isArray(fresh?.questions) || (view.student && rows[0].graded &&
+        (!fresh.graded || fresh.score !== rows[0].score || fresh.total !== rows[0].total))) {
+      throw new Error("stale_paper");
+    }
+    const dialogTop = dialog.scrollTop;
+    const scroll = [...dialog.querySelectorAll(".v-canvas,.question-strip,.page-window,.paper-sheet,.lecture-bodies")]
+      .map(e => [e.scrollLeft,e.scrollTop]);
+    view.apply(fresh, rows);
+    dialog.scrollTop = dialogTop;
+    dialog.querySelectorAll(".v-canvas,.question-strip,.page-window,.paper-sheet,.lecture-bodies")
+      .forEach((e,i) => { if (scroll[i]) e.scrollTo(...scroll[i]); });
+    view.stamp = gradeStamp(rows);
+  }
 
   function settings(root) {
     const current = normalizeTheme(document.documentElement.dataset.theme);
@@ -213,7 +310,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       ]) : null,
     ].filter(Boolean);
     const footerNotes = [
-      label("settings-version", "苏悦 12F · v5.2.4"),
+      label("settings-version", "苏悦 12F · v5.3.0"),
       directInfo ? label("settings-mode-tag", "免口令直连") : null,
     ].filter(Boolean);
     const panel = el("section", { class: "studio settings" }, [
@@ -228,25 +325,34 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
   }
 
   function library(root, dataset, schedule, today, tabs) {
+    if (liveLibrary?.root === root && liveLibrary.list.isConnected) {
+      liveLibrary.refresh(dataset, schedule, today);
+      return;
+    }
     const seg = el("div", { class: "seg" });
     const list = el("div", { class: "people" });
     const { input, wrap, syncClear } = inputSearch("搜索学生、试卷、日期或已批状态");
     input.placeholder = "学生、试卷、日期或已批";
     input.value = memory.query;
     syncClear();
-    const roster = [...(dataset?.roster || [])];
+    let roster, rows;
     const times = new Map();
-    for (const lesson of schedule.lessons) {
-      if (lesson.date !== today) continue;
-      for (const id of lesson.studentIds) {
-        const name = schedule.students.find(s => s.id === id)?.name;
-        if (!times.has(id) || times.get(id) > lesson.startTime) times.set(id, lesson.startTime);
-        if (name && (!times.has(name) || times.get(name) > lesson.startTime)) times.set(name, lesson.startTime);
-        if (name && !roster.some(s => s.studentUid === id || s.name === name)) roster.push({ studentUid: id, name });
+    function refresh(data, schedule, today) {
+      roster = [...(data?.roster || [])];
+      times.clear();
+      for (const lesson of schedule.lessons) {
+        if (lesson.date !== today) continue;
+        for (const id of lesson.studentIds) {
+          const name = schedule.students.find(s => s.id === id)?.name;
+          if (!times.has(id) || times.get(id) > lesson.startTime) times.set(id, lesson.startTime);
+          if (name && (!times.has(name) || times.get(name) > lesson.startTime)) times.set(name, lesson.startTime);
+          if (name && !roster.some(s => s.studentUid === id || s.name === name)) roster.push({ studentUid: id, name });
+        }
       }
+      rows = [...(data?.homeworks || []), ...(data?.mocks || [])]
+        .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+      render();
     }
-    const rows = [...(dataset?.homeworks || []), ...(dataset?.mocks || [])]
-      .sort((a, b) => String(b.date).localeCompare(String(a.date)));
 
     function render() {
       const paper = memory.byPaper;
@@ -386,12 +492,14 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
     root.replaceChildren(landscape("alt"), tabs, el("section", { class: "studio library" }, [
       el("div", { class: "tools" }, [seg, wrap]), list,
     ]));
-    render();
+    liveLibrary = {root, list, refresh};
+    refresh(dataset, schedule, today);
     root.scrollTop = memory.top;
     root.onscroll = () => { if (!root.hidden) memory.top = root.scrollTop; };
   }
 
   function close() {
+    liveReview = null;
     if (dialog) { dialog.close(); dialog.remove(); dialog = null; }
   }
 
@@ -525,17 +633,31 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       return;
     }
     if (dialog !== modal) return;
-    if (!data.questions.length) { fallback("暂无逐题数据"); return; }
-    const { questions, pages } = data;
+    if (!Array.isArray(data.questions) || !data.questions.length && !data.submitted) {
+      fallback("暂无逐题数据"); return;
+    }
+    if (data.graded && row.graded && (data.score !== row.score || data.total !== row.total)) {
+      fallback("成绩已变化，正在同步最新答卷"); return;
+    }
+    viewed(row);
+    let whole, questions, pages, overviewTop = 0, syncNotice = "";
+    function describe() {
+      whole = !data.questions.length;
+      pages = data.pages || [];
+      questions = whole ? [{label:"整卷", student:[], tags:[], stem:[], solution:[]}] : data.questions;
+      num.textContent = whole ? "无分题记录 · 不能按总分判断失分题" :
+        data.count + " 道大题 · " + questions.length + " 个小问 · " +
+        questions.filter(q=>q.earned!=null && q.max!=null && q.earned<q.max).length + " 问失分";
+    }
+    describe();
     score.textContent = !data.submitted ? "未交" : !data.graded ? "待批改" :
       (data.score ?? row.score ?? "—") + " / " + (data.total ?? row.total ?? "—");
-    num.textContent = data.count + " 道大题 · " + questions.length + " 个小问";
     let current = questions[0], lost = false, page = resolveQuestionPage(current, pages) ?? 0, zoom = 1;
     const strip = el("div", { class: "question-strip" });
     const bodies = el("div", { class: "lecture-bodies" });
     const { input, wrap } = inputSearch("题号、来源卷、知识点");
-    const filter = btn("失分题", () => { lost = !lost; drawStrip(); }, { "aria-pressed": "false", class: "lost" });
-    const controls = el("div", { class: "question-tools" }, [filter, wrap]);
+    const filter = btn("只看失分", () => { lost = !lost; drawStrip(); }, { "aria-pressed": "false", class: "lost" });
+    const controls = el("div", { class: "question-tools" }, [label("overview-title","全卷概览"), filter, wrap]);
     const source = el("div", { class: "question-meta" });
     const answer = el("details", { class: "answer-key" });
     canvas.append(controls, strip, source, bodies);
@@ -563,52 +685,128 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       ]);
 
       const response = el("section", { class: "pane response" });
-      const titleLabel = el("h3", { text: scoreTag ? `学生作答 · ${scoreTag}` : "学生作答" });
-      const note = label("page-note", mappedPage === page ? "已定位" : "手动翻页");
-      const toolbarLeft = el("div", { class: "response-toolbar-left" }, [titleLabel, pages.length ? note : null]);
-      const toolbar = el("div", { class: "response-toolbar" }, [toolbarLeft]);
+      const titleLabel = el("h3", { text: q.label + " · 学生作答" + (scoreTag ? " · " + scoreTag : "") });
+      const note = label("page-note", "");
+      const back = whole ? null : btn("返回概览", () => {
+        const selected = strip.querySelector('[aria-pressed=true]');
+        selected?.focus({preventScroll:true});
+        modal.scrollTop = overviewTop;
+      }, {class:"return-grid"});
+      const toolbar = el("div", { class: "response-toolbar" }, [
+        el("div", { class: "response-toolbar-left" }, [titleLabel, note]), back
+      ]);
       response.append(toolbar);
-
-      if (q.student.length || !pages.length) {
-        response.append(el("div", { class: "paper-sheet" }, renderContentBlocks(q.student, data.submitted ? "暂无作答内容" : "未交")));
+      if (syncNotice) {
+        response.append(el("p", { class: "locator-help locator-notice", role: "status", text: syncNotice }));
+      }
+      const hasImage = q.student.some(b=>b.image);
+      if (q.student.length) {
+        const sheet = el("div", { class:"paper-sheet" }, renderContentBlocks(q.student));
+        sheet.querySelectorAll("img").forEach(img=>img.alt="学生作答图");
+        response.append(sheet);
+      }
+      const links = Array.isArray(q.locations) ? q.locations : (mappedPage != null ? [{page:mappedPage,proof:"sample"}] : []);
+      note.textContent = !data.submitted ? "未交" : hasImage ? "本问作答图" :
+        !pages.length ? (q.student.length ? "文本作答" : "无原卷图") : whole ? "学生原卷" : "无明确关联";
+      if ((!whole && !links.length && !hasImage && data.submitted) || (whole && !pages.length)) {
+        response.append(el("p", {class:"locator-help", text:pages.length
+          ? "未找到这道小问的作答图或批注，可手选原卷页核对。" : "没有可查看的学生原卷图。"}));
       }
       if (pages.length) {
+        const tools = el("div",{class:"page-tools"});
         const viewer = el("div", { class: "page-window" });
         const image = el("img", { alt: "手写答卷", referrerpolicy: "no-referrer" });
+        const overlay = el("div",{class:"answer-box",hidden:true});
+        const frame = el("div",{class:"answer-frame"},[image,overlay]);
         const index = label("page-index", ""), scale = label("page-scale", "");
         const prev = btn("‹", () => flip(page - 1), { "aria-label": "上一页" });
         const next = btn("›", () => flip(page + 1), { "aria-label": "下一页" });
+        const select = el("select", {class:"answer-select", "aria-label":"手选原卷页",
+          onChange:e => { if (e.target.value !== "") flip(Number(e.target.value)); }},
+          [el("option", {value:"",text:"手选页"}), ...pages.map((_,i)=>el("option",{value:String(i),text:"第 "+(i+1)+" 页"}))]);
+        const fit = btn("整页", () => { resize(1); overlay.hidden = true; }, {class:"fit-page"});
         function resize(n) {
           zoom = Math.min(3, Math.max(0.5, n));
-          image.style.width = zoom * 100 + "%";
+          frame.style.width = zoom * 100 + "%";
           viewer.dataset.zoomed = String(zoom > 1.01);
           scale.textContent = Math.round(zoom * 100) + "%";
         }
-        function flip(n) {
+        function flip(n, hit = null) {
           page = Math.max(0, Math.min(n, pages.length - 1));
+          select.value = String(page);
+          viewer.hidden = false;
+          tools.hidden = false;
           image.dataset.page = String(page);
+          viewer.dataset.page = String(page + 1);
           applyResolvedSrc(image, pages[page]);
           prev.disabled = page === 0; next.disabled = page === pages.length - 1;
-          index.textContent = `第 ${page + 1} / ${pages.length} 页`;
-          const located = mappedPage != null && mappedPage === page;
-          note.textContent = located ? "已定位" : "手动翻页";
-          note.classList.toggle("is-located", located);
-          viewer.dataset.page = String(page + 1);
+          index.textContent = "第 " + (page+1) + " / " + pages.length + " 页";
+          const link = links.find(l=>l.page===page);
+          const box = hit?.box || link?.box;
+          const valid = Array.isArray(box) && box.length===4 && box.every(x=>Number.isFinite(x) && x>=0 && x<=1)
+            && box[0]+box[2]<=1 && box[1]+box[3]<=1 && box[2]>0 && box[3]>0;
+          overlay.hidden = !valid;
+          if (valid) {
+            ["left","top","width","height"].forEach((k,i)=>overlay.style[k]=100*box[i]+"%");
+          }
+          const spanSuffix = links.length > 1 ? " · 共 " + links.length + " 页" : "";
+          note.textContent = hit ? (valid ? "题号 "+hit.label+" · 仅定位题号" : "候选页 · 请核对") :
+            link?.proof==="sample" ? "已定位" : link ? ((valid ? "作答区域" : "关联原页") + spanSuffix) :
+              hasImage ? "本问作答图 · 原卷整页" : "手选原页";
+          note.classList.toggle("is-located", Boolean(link || valid));
+          for (const b of shortcuts.querySelectorAll("[data-page]")) b.setAttribute("aria-pressed", String(Number(b.dataset.page)===page));
         }
-        viewer.append(image);
-        toolbar.append(el("div", { class: "page-tools" }, [
-          prev, index, next,
-          el("span", { class: "page-tools-sep", "aria-hidden": "true" }),
-          btn("−", () => resize(zoom - 0.25), { "aria-label": "缩小" }), scale,
-          btn("+", () => resize(zoom + 0.25), { "aria-label": "放大" }),
-        ]));
-        response.append(viewer);
-        flip(page); resize(zoom);
+        const shortcuts = el("div",{class:"page-links"},[
+          ...links.map(link => btn("关联第 "+(link.page+1)+" 页",()=>flip(link.page),{"data-page":link.page})),
+          ...(q.candidates || []).map(i=>btn("候选第 "+(i+1)+" 页",()=>flip(i,{box:null}),{"data-page":i})),
+          hasImage && !links.length ? btn("查看原卷整页", () => flip(0), { class: "open-full-page" }) : null,
+          select
+        ]);
+        viewer.append(frame);
+        tools.append(prev, index, next, btn("−", () => resize(zoom - 0.25), { "aria-label": "缩小" }),
+          scale, btn("+", () => resize(zoom + 0.25), { "aria-label": "放大" }), fit);
+        response.append(shortcuts, tools, viewer);
+        if (!links.length && data.submission && kind==="homework") {
+          const ocr = el("div",{class:"page-links ocr-results", role:"status"});
+          response.insertBefore(ocr, tools);
+          const find = btn("本机识别题号", async () => {
+            const version = data.submission;
+            find.disabled=true;
+            find.textContent="本机识别中…";
+            try {
+              const result = await request("answer-map",{kind,student:row.studentUid,paper:row.homeworkUid,submission:version});
+              if (modal!==dialog || !ocr.isConnected || version!==data.submission || result.submission!==version) return;
+              const hits = result.hits.filter(h => pages[h.page] && (whole || h.label===q.label ||
+                h.label===String(q.group)));
+              ocr.replaceChildren(label("",hits.length ? "题号候选 · 不代表失分" : "未识别到可靠题号，请手选页"),
+                ...hits.map(h=>btn(h.label+" · 第 "+(h.page+1)+" 页",()=>flip(h.page,h))));
+            } catch (err) {
+              if (modal!==dialog || !ocr.isConnected || version!==data.submission) return;
+              if (err?.code === "stale_submission") {
+                ocr.replaceChildren(label("", "答卷已重传，旧定位已失效，请重新打开查看最新原卷"));
+              } else {
+                find.disabled=false;
+                find.textContent="识别未完成 · 重试";
+              }
+            }
+          });
+          ocr.append(find);
+        }
+        if (links.length || whole) flip(links[0]?.page ?? 0);
+        else { viewer.hidden = true; tools.hidden = true; }
+        resize(zoom);
       }
       if (q.remark) response.append(el("p", { class: "remark", text: q.remark }));
-      bodies.replaceChildren(original, response);
+      bodies.replaceChildren(...(whole ? [response] : [original, response]));
+      bodies.classList.toggle("whole",whole);
     }
     function drawStrip() {
+      controls.hidden = strip.hidden = source.hidden = whole;
+      if (whole) {
+        bodies.hidden = false;
+        drawBodies();
+        return;
+      }
       const term = input.value.trim().toLowerCase();
       const miss = q => q.earned != null && q.max != null && q.earned < q.max;
       const visible = questions.filter(q => (!lost || miss(q)) &&
@@ -616,12 +814,22 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       filter.setAttribute("aria-pressed", String(lost));
       strip.replaceChildren();
       for (const node of [source, bodies]) node.hidden = !visible.length;
-      if (!visible.length) { strip.append(label("no-record", "没有匹配的小问")); return; }
+      if (!visible.length) {
+        strip.append(label("no-record", !term && lost ?
+          (data.graded && questions.every(q=>q.earned!=null && q.max!=null) ? "全卷无失分" : "暂无可核实的失分记录") :
+          "没有匹配的小问")); return;
+      }
       if (!visible.includes(current)) current = visible[0];
       for (const q of visible) {
         strip.append(el("button", {
           class: miss(q) ? "miss" : "", type: "button", "aria-pressed": String(q === current),
-          onClick: () => { current = q; drawStrip(); },
+          onClick: () => {
+            overviewTop = modal.scrollTop;
+            syncNotice = "";
+            current = q;
+            drawStrip();
+            bodies.querySelector(".response")?.scrollIntoView({block:"start"});
+          },
         }, [
           el("b", { text: q.label }), el("small", { text: (q.earned ?? "—") + "/" + (q.max ?? "—") }),
         ]));
@@ -630,6 +838,19 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       if (mapped != null) page = mapped;
       drawBodies();
     }
+    observe(modal, [row], false, (fresh, rows) => {
+      const previousSubmission = data.submission;
+      data = fresh;
+      row = rows[0];
+      const replaced = data.submission !== previousSubmission;
+      describe();
+      if (replaced) { page = 0; zoom = 1; syncNotice = "答卷版本已更新，已重置原卷定位"; }
+      current = questions.find(q => q.label === current.label) || questions[0];
+      score.textContent = data.graded ? data.score + " / " + data.total : status(row);
+      const opened = answer.open;
+      drawStrip();
+      answer.open = opened;
+    });
     drawStrip();
   }
 
@@ -687,17 +908,22 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       return;
     }
 
-    const studentsByUid = new Map((data.students || []).map(s => [s.studentUid, s]));
-    const { questions } = data;
-    score.textContent = data.avgScore != null
-      ? `均分 ${fmtNum(data.avgScore)} / ${fmtNum(data.totalScore)}${data.avgRate != null ? ` · ${Math.round(data.avgRate)}%` : ""}`
-      : "待批改";
-    num.textContent = `${data.className || cname} · 实交 ${data.submittedCount}/${data.assignedCount} 人 · ${data.count} 道大题 · ${questions.length} 个小问`;
+    let studentsByUid, questions;
+    function applyClass() {
+      studentsByUid = new Map((data.students || []).map(s => [s.studentUid, s]));
+      questions = data.questions;
+      score.textContent = data.avgScore != null
+        ? `均分 ${fmtNum(data.avgScore)} / ${fmtNum(data.totalScore)}${data.avgRate != null ? ` · ${Math.round(data.avgRate)}%` : ""}`
+        : "待批改";
+      num.textContent = `${data.className || cname} · 实交 ${data.submittedCount}/${data.assignedCount} 人 · ${data.count} 道大题 · ${questions.length} 个小问`;
 
+    }
+    applyClass();
     let current = questions[0];
     let sortByHard = false;
     let onlyHard = false;
     let selectedUid = data.students?.find(s => s.submitted)?.studentUid || data.students?.[0]?.studentUid || "";
+    let lastStudentUid = selectedUid;
     let page = 0;
     let zoom = 1;
 
@@ -731,9 +957,18 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       if (attempt) selectedUid = attempt.studentUid;
       const stu = studentsByUid.get(selectedUid) || {};
       const pages = stu.pages || [];
-      const mappedPage = resolveQuestionPage(attempt, pages) ?? resolveQuestionPage(q, pages);
-      if (mappedPage != null) page = mappedPage;
-      else if (page >= pages.length) page = 0;
+      const mappedPage = resolveQuestionPage(attempt, pages);
+      const links = Array.isArray(attempt?.locations) ? attempt.locations : (mappedPage != null ? [{page: mappedPage, proof: "sample"}] : []);
+      const defaultPage = links[0]?.page ?? mappedPage;
+      if (selectedUid !== lastStudentUid) {
+        lastStudentUid = selectedUid;
+        page = defaultPage ?? 0;
+        zoom = 1;
+      } else if (defaultPage != null) {
+        page = defaultPage;
+      } else if (page >= pages.length) {
+        page = 0;
+      }
 
       const rateText = q.avgRate != null ? `得分率 ${Math.round(q.avgRate)}%` : "待批改";
       const avgText = q.avgEarned != null ? `均分 ${fmtNum(q.avgEarned)}/${fmtNum(q.max)}` : "";
@@ -766,8 +1001,10 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
           onClick: () => {
             selectedUid = a.studentUid;
             const nextStu = studentsByUid.get(selectedUid) || {};
-            const nextPage = resolveQuestionPage(a, nextStu.pages || []);
-            if (nextPage != null) page = nextPage;
+            const nextLinks = Array.isArray(a.locations) ? a.locations : [];
+            const nextPage = nextLinks[0]?.page ?? resolveQuestionPage(a, nextStu.pages || []);
+            page = nextPage ?? 0;
+            zoom = 1;
             drawBodies();
           },
         }, [
@@ -788,7 +1025,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
         ? `${attempt.student} 作答 · ${!attempt.submitted ? "未交" : attempt.earned != null ? `${fmtNum(attempt.earned)} / ${fmtNum(attempt.max)}` : "待批改"}`
         : "学生作答";
       const response = el("section", { class: "pane response" });
-      const note = label("page-note", mappedPage === page ? "已定位" : "手动翻页");
+      const note = label("page-note", links.some(l => l.page === page) ? "已定位" : "手动翻页");
       const toolbarLeft = el("div", { class: "response-toolbar-left" }, [
         el("h3", { text: stuHeader }),
         attempt?.submitted && pages.length ? note : null,
@@ -805,12 +1042,14 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
         if (pages.length) {
           const viewer = el("div", { class: "page-window" });
           const image = el("img", { alt: `${attempt.student} 手写答卷`, referrerpolicy: "no-referrer" });
+          const overlay = el("div", { class: "answer-box", hidden: true });
+          const frame = el("div", { class: "answer-frame" }, [image, overlay]);
           const index = label("page-index", ""), scale = label("page-scale", "");
           const prev = btn("‹", () => flip(page - 1), { "aria-label": "上一页" });
           const next = btn("›", () => flip(page + 1), { "aria-label": "下一页" });
           function resize(n) {
             zoom = Math.min(3, Math.max(0.5, n));
-            image.style.width = zoom * 100 + "%";
+            frame.style.width = zoom * 100 + "%";
             viewer.dataset.zoomed = String(zoom > 1.01);
             scale.textContent = Math.round(zoom * 100) + "%";
           }
@@ -821,18 +1060,29 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
             prev.disabled = page === 0;
             next.disabled = page === pages.length - 1;
             index.textContent = `第 ${page + 1} / ${pages.length} 页`;
-            const located = mappedPage != null && mappedPage === page;
-            note.textContent = located ? "已定位" : "手动翻页";
-            note.classList.toggle("is-located", located);
+            const link = links.find(l => l.page === page);
+            const box = link?.box;
+            const valid = Array.isArray(box) && box.length === 4 && box.every(x => Number.isFinite(x) && x >= 0 && x <= 1)
+              && box[0] + box[2] <= 1 && box[1] + box[3] <= 1 && box[2] > 0 && box[3] > 0;
+            overlay.hidden = !valid;
+            if (valid) {
+              ["left", "top", "width", "height"].forEach((k, i) => overlay.style[k] = 100 * box[i] + "%");
+            }
+            note.textContent = link ? (valid ? "作答区域" : "已定位") : "手动翻页";
+            note.classList.toggle("is-located", Boolean(link || valid));
             viewer.dataset.page = String(page + 1);
           }
-          viewer.append(image);
+          viewer.append(frame);
           toolbar.append(el("div", { class: "page-tools" }, [
             prev, index, next,
             el("span", { class: "page-tools-sep", "aria-hidden": "true" }),
             btn("−", () => resize(zoom - 0.25), { "aria-label": "缩小" }), scale,
             btn("+", () => resize(zoom + 0.25), { "aria-label": "放大" }),
           ]));
+          if (links.length > 1) {
+            response.append(el("div", { class: "page-links" },
+              links.map(l => btn("关联第 " + (l.page + 1) + " 页", () => flip(l.page), { "data-page": l.page }))));
+          }
           response.append(viewer);
           flip(page); resize(zoom);
         }
@@ -876,14 +1126,23 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       drawBodies();
     }
 
+    observe(modal, group.rows, true, fresh => {
+      data = fresh;
+      applyClass();
+      current = questions.find(q => q.label === current.label) || questions[0];
+      const opened = answer.open;
+      drawStrip();
+      answer.open = opened;
+    });
     drawSortSeg();
     drawStrip();
   }
 
   return {
-    settings, library, review, reviewClass,
+    settings, library, review, reviewClass, syncReview, noteGrades,
     clear: () => {
-      close(); memory.expanded.clear(); memory.query = ""; memory.top = 0; memory.byPaper = false;
+      picker?.close(); fresh.clear(); document.querySelector(".new-grades")?.remove();
+      close(); liveLibrary = null; memory.expanded.clear(); memory.query = ""; memory.top = 0; memory.byPaper = false;
     },
   };
 }

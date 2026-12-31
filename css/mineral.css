@@ -1,4 +1,4 @@
-/* suyue-shell-v5.2.4 */
+/* suyue-shell-v5.3.0 */
 /* ==========================================================================
  * 苏悦 12F v4.1 — Five-Theme Visual System
  *   1. green      (绿矾 · 晶簇深炭 — rebuilt with AGY /theme 4-tier luminance & specular hairlines)
@@ -949,6 +949,13 @@
   justify-content: flex-end;
   flex-wrap: wrap;
 }
+.overview-title {
+  margin-right: auto;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: 0.01em;
+}
 .studio .question-tools .search { max-width: 226px; }
 .lost {
   border: 1px solid var(--bright);
@@ -959,6 +966,11 @@
   color: var(--sun);
   font-size: 13px;
   white-space: nowrap;
+}
+.lost[aria-pressed="true"] {
+  background: var(--terra-soft);
+  border-color: var(--sun);
+  font-weight: 600;
 }
 
 .question-strip {
@@ -1152,6 +1164,20 @@
   overflow-x: auto;
   overflow-y: visible;
 }
+.answer-frame {
+  position: relative;
+  width: 100%;
+  margin: 0 auto;
+}
+.answer-box {
+  position: absolute;
+  pointer-events: none;
+  border: 2.5px solid var(--sun);
+  background: color-mix(in srgb, var(--sun) 16%, transparent);
+  border-radius: 6px;
+  box-sizing: border-box;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.72);
+}
 .page-window img {
   display: block;
   width: 100%;
@@ -1162,16 +1188,149 @@
   image-orientation: from-image;
 }
 .page-window img[data-loading="true"] { opacity: 0.45; }
-.page-tools {
-  gap: 6px;
-  margin: 0;
-  justify-content: flex-end;
+.return-grid {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--bright);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 560;
   white-space: nowrap;
 }
+.locator-help {
+  margin: 0 0 12px;
+  padding: 10px 13px;
+  border-radius: 11px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+}
+.locator-notice {
+  color: var(--sun);
+  background: var(--terra-soft);
+  border-color: var(--rate-mid-border);
+}
+.page-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.page-links button,
+.page-links .answer-select {
+  min-height: 32px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--bright);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+.page-links button[aria-pressed="true"] {
+  background: var(--tone);
+  color: var(--on);
+  border-color: transparent;
+  font-weight: 600;
+}
+.ocr-results {
+  padding-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.page-tools {
+  gap: 6px;
+  margin: 0 0 10px;
+  justify-content: flex-end;
+  white-space: nowrap;
+  flex-wrap: wrap;
+}
 .page-tools button { padding: 4px 10px; font-size: 15px; min-height: 30px; }
+.page-tools .fit-page { font-size: 12.5px; padding: 4px 11px; font-weight: 560; }
 .page-tools .page-index { font-size: 12.5px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; padding: 0 4px; }
 .page-tools .page-scale { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 38px; text-align: center; }
 .page-tools-sep { width: 1px; height: 16px; background: var(--rule-strong); margin: 0 2px; }
+.new-grades {
+  position: fixed;
+  right: 22px;
+  bottom: calc(22px + var(--safe-bottom));
+  z-index: 65;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tone) 60%, var(--bright));
+  background: var(--tone);
+  color: var(--on);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--elev-popover);
+  cursor: pointer;
+}
+.grade-picker {
+  width: min(460px, calc(100vw - 28px));
+  max-height: min(76vh, 620px);
+  overflow-y: auto;
+  margin: auto;
+  padding: 18px;
+  border-radius: 18px;
+  border: 1px solid var(--bright);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--elev-popover);
+}
+.grade-picker::backdrop { background: rgba(4, 14, 13, 0.72); }
+.grade-picker header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.grade-picker header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.grade-picker .grade-choice {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  padding: 12px 14px;
+  margin-top: 8px;
+  border-radius: 13px;
+  border: 1px solid var(--rule-strong);
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.grade-picker .grade-choice span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.grade-picker .grade-choice b {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.grade-picker .grade-choice small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.grade-picker .grade-choice strong {
+  flex: none;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--key);
+  font-variant-numeric: tabular-nums;
+}
 .lecture button:disabled { opacity: 0.4; cursor: default; }
 .answer-key { margin-top: 12px; border-top: 1px solid var(--rule); }
 .studio .answer-key summary { display: block; min-height: 0; padding: 12px 2px 4px; color: var(--key); font-size: 13.5px; font-weight: 560; cursor: pointer; }
@@ -1666,6 +1825,7 @@ button.day-rec-row { width: 100%; text-align: left; }
   .time-header { background: var(--glass); }
   .time-header .time-meta { flex: 1 1 calc(100% - 120px); justify-content: center; }
   .time-header .time-back { font-size: 13px; white-space: nowrap; color: var(--key); padding: 0 9px 0 5px; }
+  .new-grades { right: 14px; bottom: calc(76px + var(--safe-bottom)); padding: 9px 14px; font-size: 12.5px; }
 }
 @media (max-width: 767px) {
   .studio .themegrid {
@@ -1694,6 +1854,7 @@ button.day-rec-row { width: 100%; text-align: left; }
   .pane { padding: 12px 13px; border-radius: 14px; }
   .paper-sheet { padding: 12px 13px; font-size: 15.5px; }
   .response-toolbar { gap: 8px; }
+  .page-links { gap: 6px; }
   .page-tools { width: 100%; justify-content: space-between; }
   .lecture-top .name b { font-size: 18px; }
   .lecture-top { gap: 8px; }

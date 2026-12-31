@@ -1,4 +1,19 @@
-/* suyue-shell-v5.2.4 */
+/* suyue-shell-v5.3.0 */
+
+#grade-sync-status {
+  position: fixed;
+  z-index: 500;
+  bottom: calc(72px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 92vw;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: #253029;
+  color: #fff;
+  pointer-events: none;
+  font-size: 13px;
+}
 
 *,
 *::before,

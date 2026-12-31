@@ -1,8 +1,8 @@
-/* suyue-shell-v5.2.4 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.2.4";
-import { createStudio, landscape } from "./studio.js?v=5.2.4";
-import { receipts, mode as siteMode, pagesGateway } from "./receipts.js?v=5.2.4";
-import { parseAndStripClaimHash, parseClaimLink, createDirectGateway } from "./direct-gateway.js?v=5.2.4";
+/* suyue-shell-v5.3.0 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.3.0";
+import { createStudio, landscape } from "./studio.js?v=5.3.0";
+import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.3.0";
+import { parseAndStripClaimHash, parseClaimLink, createDirectGateway } from "./direct-gateway.js?v=5.3.0";
 import {
   viewBox,
   shell,
@@ -12,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.2.4";
+} from "./floorplan-data.js?v=5.3.0";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -25,7 +25,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.2.4";
+} from "./crypto.js?v=5.3.0";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -39,7 +39,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.2.4";
+} from "./proxy-client.js?v=5.3.0";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -52,16 +52,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.2.4";
-import { createPreferences } from "./preferences.js?v=5.2.4";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.2.4";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.2.4";
+} from "./routing.js?v=5.3.0";
+import { createPreferences } from "./preferences.js?v=5.3.0";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.3.0";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.3.0";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.2.4";
+} from "./analytics.js?v=5.3.0";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -78,7 +78,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.2.4";
+} from "./workbench.js?v=5.3.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const lite = location.pathname.startsWith("/suyue-12f-lite/");
@@ -219,7 +219,9 @@ let dom = {};
 function applyReceipt(keys) {
   const work=state.workbenchData;
   if(!work) return;
-  const done = new Set(keys);
+  // For real grades the verified snapshot replaces pending and score together.
+  const real = siteMode === "private" || directGateway.getInfo()?.siteMode === "private";
+  const done = new Set(keys.filter(k => !real || !k.startsWith("hwg:")));
   const lists=[work.pendingFeedbacks,work.homeworks.toAssign,work.homeworks.toGrade,
                work.mocks.toAssign,work.mocks.toGrade,work.mocks.toReport];
   let changed=false;
@@ -360,9 +362,9 @@ const runs = receipts({
   retryScan: () => handleRefreshBridge(),
   onScan: receipt => {
     if (!state.unlocked || (!directGateway.isActive() && siteMode !== "private")) return;
-    if (state.activeStage === "workbench") updateUI();
+    if (state.activeStage === "workbench") paintGradeChange();
     if (receipt && !receipt.scanning && (receipt.completedKeys?.length || !receipt.items.length)) {
-      void readLatestSnapshot();
+      void gradeUpdates.trigger();
     }
   },
   onNoteComplete: text => {
@@ -405,6 +407,66 @@ const studio = createStudio({el:htmlEl, request:requestPaper, download:handleDow
   lock:()=>lockApp(true), mode:siteMode,
   resolveImage:url=>directGateway.isActive() ? directGateway.fetchAssetObjectUrl(url) : Promise.resolve(url),
   directGateway, revokeDevice:revokeDirectDevice});
+function liveGrades() {
+  return state.unlocked && (siteMode === "private" ||
+    (state.authMode === "direct_gateway" && directGateway.isActive()));
+}
+
+// IME composition cannot be restored by resetting a field's text and cursor.
+let composing = false, deferredPaint = false;
+document.addEventListener("compositionstart", () => { composing = true; });
+document.addEventListener("compositionend", () => {
+  composing = false;
+  if (deferredPaint) queueMicrotask(paintGradeChange);
+});
+function paintGradeChange() {
+  if (!state.unlocked) return;
+  deferredPaint = composing;
+  if (deferredPaint) return;
+  const input = document.activeElement;
+  const reply = input?.dataset?.reply;
+  const analytics = input?.matches(".ana-search");
+  if (analytics) state.analyticsUi.searchText = input.value;
+  const position = (reply || analytics) && [input.selectionStart, input.selectionEnd];
+  updateUI();
+  if (reply || analytics) {
+    const next = analytics ? dom.analyticsStage.querySelector(".ana-search") : dom.workbenchStage.querySelector('[data-reply="'+CSS.escape(reply)+'"]');
+    next?.focus({preventScroll:true});
+    next?.setSelectionRange(...position);
+  }
+}
+
+const gradeUpdates = gradeWatcher({
+  enabled: liveGrades,
+  version: () => state.schedule?.workbench?.syncVersion,
+  probe: () => runs.request("changes"),
+  download: async () => {
+    if (state.authMode === "direct_gateway") return runs.request("snapshot");
+    const envelope = await fetchEnvelope();
+    return { schedule: await decryptSchedule(envelope, state.aesKey), envelope };
+  },
+  commit: ({schedule, envelope}) => {
+    if (!schedule.analytics?.homeworks || !schedule.workbench?.homeworks ||
+        Date.parse(schedule.generatedAt) < Date.parse(state.schedule.generatedAt)) throw new Error("stale_snapshot");
+    applyUnlockedSchedule(schedule, envelope || null, state.aesKey, true,
+      {directGateway: state.authMode === "direct_gateway", automatic: true});
+  },
+  review: () => studio.syncReview(state.analyticsData),
+  status: issue => {
+    if (!liveGrades()) return;
+    if (!issue && state.directOffline) {
+      state.directOffline = false;
+      state.bridgeInfo.reachable = state.bridgeInfo.authenticated = true;
+      if (state.activeStage === "workbench") paintGradeChange();
+    }
+    const alert = document.getElementById("grade-sync-status");
+    if (!issue) { alert?.remove(); return; }
+    const message = issue === "not_logged_in" ? "成绩暂未同步，请在 Mac 登录 VA" : "成绩同步延迟，保留上次数据并自动重试";
+    if (alert?.textContent === message) return;
+    if (alert) alert.textContent = message;
+    else appRoot.append(htmlEl("div", {id:"grade-sync-status", role:"status", text:message}));
+  },
+});
 const studioStages = {settings:"设置"};
 const navTitles = {schedule:"课表", timeline:"时间轴", workbench:"工作台", analytics:"学情", ...studioStages};
 const preferences = createPreferences(
@@ -1885,6 +1947,11 @@ async function handleExportMonth(event) {
 
 function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = false, options = {}) {
   const isDirect = Boolean(options.directGateway);
+  const incremental = preserveSelection && dom.shellEl && (isDirect || siteMode === "private");
+  const version = state.schedule?.workbench?.syncVersion;
+  if (incremental && version && !newerSnapshot(schedule.workbench?.syncVersion, version)) return;
+  if (incremental && isDirect) void directGateway.cacheSnapshot(schedule);
+  if (incremental) studio.noteGrades(state.analyticsData, schedule.analytics);
   const panelScroll = preserveSelection ? dom.panelStage?.scrollTop : 0;
   const canCache = !isDirect && (!lite || !("classroomOccupancy" in schedule));
   if (lite) delete schedule.classroomOccupancy;
@@ -1975,8 +2042,16 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
     if (state.subView === "lesson") state.subView = null;
   }
 
+  if (incremental) {
+    dom.timelineKey = dom.workbenchKey = dom.analyticsKey = "";
+    if (state.activeStage !== "settings") paintGradeChange();
+    if (!options.automatic) void gradeUpdates.trigger();
+    return;
+  }
   startTimers();
   renderApp();
+  gradeUpdates.stop();
+  if (liveGrades()) void gradeUpdates.trigger();
   if (state.guestMode) {
     preferences.disconnect();
     state.preferenceStatus = "仅本机（教师模式）";
@@ -2238,6 +2313,8 @@ function applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveS
 }
 
 async function lockApp(broadcast = true, errorMessage = "") {
+  gradeUpdates.stop();
+  composing = deferredPaint = false;
   if (directGateway.isActive()) {
     void directGateway.request("logout").catch(() => {});
     directGateway.revokeObjectUrls();
@@ -3800,7 +3877,7 @@ async function readLatestSnapshot() {
   if (!direct && siteMode !== "private") return;
   try {
     const env = direct ? null : await fetchEnvelope();
-    const data = direct ? await directGateway.bootstrap() : null;
+    const data = direct ? await directGateway.request("snapshot") : null;
     if (data?.offline) return;
     const fresh = direct ? data.schedule : await decryptSchedule(env, state.aesKey);
     if (!state.unlocked || gen !== state.unlockGeneration || previous !== state.schedule ||
@@ -7156,14 +7233,16 @@ async function init() {
       const key = [nowBjt, state.selectedDate, focus.kind, focus.lesson?.lessonUid || "", focus.nextLesson?.lessonUid || ""].join("|");
       if (key === lastClockBoundaryKey) patchLiveClockNodes(focus, now, true);
       else updateUI();
-      refreshCiphertextInBackground();
+      if (liveGrades()) void gradeUpdates.trigger();
+      else refreshCiphertextInBackground();
     }
   });
 
   function resumeSession() {
     if (!state.unlocked) return;
     void runs.query();
-    if (workspace && state.liveSession) void refreshLiveTeacherSession({silentToast:true});
+    if (liveGrades()) void gradeUpdates.trigger();
+    else if (workspace && state.liveSession) void refreshLiveTeacherSession({silentToast:true});
     else refreshCiphertextInBackground();
   }
   window.addEventListener("focus", resumeSession);
@@ -7185,6 +7264,7 @@ async function init() {
 
   window.addEventListener("offline", () => {
     state.isOffline = true;
+    gradeUpdates.stop();
     runs.offline();
     if (state.selectedStayPlan?.date === state.selectedDate) {
       state.refreshError = "刷新失败（设备离线），已保留当前课表与动线";

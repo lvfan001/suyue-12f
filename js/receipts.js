@@ -1,4 +1,4 @@
-/* suyue-shell-v5.2.4 */
+/* suyue-shell-v5.3.0 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
 const workspace = mode === "workspace";
 export const pagesGateway = document.querySelector('meta[name="suyue-gateway"]')?.content || "";
@@ -100,6 +100,66 @@ export function receiptScanIssue(receipt, snapshotAt) {
   if (Date.parse(snapshotAt) > Date.parse(receipt.created)) return null;
   // Older receipts lack a reason. An unknown count is never a verified zero.
   return receipt.scanError || (receipt.remaining == null && /扫描失败/.test(receipt.message) ? "scan_failed" : null);
+}
+
+// A receipt only hints at a change. The authenticated snapshot supplies grades.
+// Decimal strings avoid rounding nanosecond versions to the same JS Number.
+export function newerSnapshot(next, current) {
+  if (!/^\d{1,20}$/.test(next || "")) return false;
+  return !current || (next.length !== current.length ? next.length > current.length : next > current);
+}
+
+export function gradeWatcher({ enabled, version, probe, download, commit, review, status }) {
+  let session = 0, timer, running = null, trailing = false, failures = 0;
+  const visible = () => enabled() && document.visibilityState !== "hidden" && navigator.onLine;
+  function stop() {
+    ++session;
+    clearTimeout(timer);
+    running = null;
+    trailing = false;
+    failures = 0;
+  }
+  async function sync(gen) {
+    const current = () => gen === session && visible();
+    const info = await probe();
+    if (!current()) return;
+    if (!/^\d{1,20}$/.test(info?.version || "")) throw new Error("invalid_version");
+    if (newerSnapshot(info.version, version())) {
+      const payload = await download();
+      if (!current()) return;
+      const next = payload.schedule?.workbench?.syncVersion;
+      if (newerSnapshot(info.version, next)) throw new Error("stale_snapshot");
+      if (newerSnapshot(next, version())) commit(payload);
+    }
+    if (!current()) return;
+    status(info.issue || null);
+    await review();
+  }
+  function trigger() {
+    clearTimeout(timer);
+    if (!visible()) return;
+    if (running) {
+      trailing = true;
+      return running;
+    }
+    const gen = session;
+    running = sync(gen).then(() => {
+      if (session === gen) failures = 0;
+    }).catch(() => {
+      if (session === gen) {
+        failures = Math.min(failures + 1, 4);
+        status("sync_failed");
+      }
+    }).finally(() => {
+      if (gen !== session) return;
+      running = null;
+      const delay = trailing ? 100 : Math.min(60000, 6000 * 2 ** failures);
+      trailing = false;
+      if (visible()) timer = setTimeout(trigger, delay);
+    });
+    return running;
+  }
+  return { trigger, stop };
 }
 
 export function receipts({el, token, onComplete, onNoteComplete, refreshSession, account, onExpired, ownerAccess, directGateway,
@@ -213,7 +273,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
       response = pagesGateway ? await endpoint(route,body,key,gen) : await fetch("./v4/"+route,{
         method:"POST",cache:"no-store",redirect:"error",credentials:"same-origin",
         headers:{"Content-Type":"application/json",...(key ? {Authorization:"Bearer "+key} : {}),...(route==="pair" && device ? {"X-Suyue-Device":device} : {})},
-        signal:AbortSignal.timeout(route==="refresh"?190000:route==="class-paper"?60000:route==="paper"||route==="detail"?45000:12000),
+        signal:AbortSignal.timeout(route==="refresh"?190000:route==="answer-map"?85000:route==="class-paper"?60000:route==="paper"||route==="detail"?45000:12000),
         body:JSON.stringify(body)
       });
     } catch (cause) {
@@ -461,7 +521,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
           noteAction=null;
         }
         if(changed) onComplete(data.completedKeys);
-        if(scanChanged || recovering) onScan?.(data);
+        if(scanChanged || recovering || changed) onScan?.(data);
         if(route==="reply") drafts.delete(body.item);
       } else {
         missing=true;error="尚未查到原批次，正在查询原批次";

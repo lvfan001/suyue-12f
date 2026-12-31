@@ -1,4 +1,4 @@
-/* suyue-shell-v5.2.4 */
+/* suyue-shell-v5.3.0 */
 const LITE_PREFIX = globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "";
 const DB_NAME = LITE_PREFIX + "suyue-direct-device-v1";
 export const PENDING_CLAIM_KEY = LITE_PREFIX + "suyue-pending-claim-v1";
@@ -461,7 +461,20 @@ export function createDirectGateway({ onRevoked } = {}) {
     }
   }
 
+  // Background reads must never fall back to an old offline snapshot or
+  // overwrite the cache until the caller has accepted the version.
+  let cacheWrites = Promise.resolve();
+  function cacheSnapshot(schedule) {
+    const key = identity?.cacheKey;
+    cacheWrites = cacheWrites.then(() => {
+      if (key && key === identity?.cacheKey) return writeEncryptedSnapshot(key, schedule);
+    }).catch(() => {});
+    return cacheWrites;
+  }
+
   async function request(route, body = {}) {
+    if (route === "changes") return apiFetch("/pages/v1/changes", { timeoutMs: 10000 });
+    if (route === "snapshot") return apiFetch("/pages/v1/bootstrap", { timeoutMs: 18000 });
     if (route === "start") {
       const res = await apiFetch("/pages/v1/run/start", { method: "POST", body, timeoutMs: 25000 });
       return res.data;
@@ -477,10 +490,11 @@ export function createDirectGateway({ onRevoked } = {}) {
     }
     if (route === "refresh") {
       const res = await apiFetch("/pages/v1/refresh", { method: "POST", body: {}, timeoutMs: 190000 });
-      if (res?.schedule && identity?.cacheKey) {
-        try { await writeEncryptedSnapshot(identity.cacheKey, res.schedule); } catch {}
-      }
       return res;
+    }
+    if (route === "answer-map") {
+      const res = await apiFetch("/pages/v1/answer-map", { method: "POST", body, timeoutMs: 85000 });
+      return res.data;
     }
     if (route === "paper") {
       const params = new URLSearchParams({
@@ -545,6 +559,7 @@ export function createDirectGateway({ onRevoked } = {}) {
     getInfo,
     claim,
     bootstrap,
+    cacheSnapshot,
     request,
     fetchAssetObjectUrl,
     revokeSelf,
