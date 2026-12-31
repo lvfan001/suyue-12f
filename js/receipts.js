@@ -1,4 +1,4 @@
-/* suyue-shell-v5.2.3 */
+/* suyue-shell-v5.2.4 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
 const workspace = mode === "workspace";
 export const pagesGateway = document.querySelector('meta[name="suyue-gateway"]')?.content || "";
@@ -94,7 +94,16 @@ const messages = {
   invalid_reply:"请补充具体章节或范围", invalid_text:"请使用 300 字以内的单行备注",
   invalid_request:"未找到对应记录", unavailable:"Mac 暂时无法读取 VA"
 };
-export function receipts({el, token, onComplete, onNoteComplete, refreshSession, account, onExpired, ownerAccess, directGateway}) {
+export function receiptScanIssue(receipt, snapshotAt) {
+  if (!receipt || receipt.sandbox) return null;
+  if (receipt.scanning) return "scanning";
+  if (Date.parse(snapshotAt) > Date.parse(receipt.created)) return null;
+  // Older receipts lack a reason. An unknown count is never a verified zero.
+  return receipt.scanError || (receipt.remaining == null && /扫描失败/.test(receipt.message) ? "scan_failed" : null);
+}
+
+export function receipts({el, token, onComplete, onNoteComplete, refreshSession, account, onExpired, ownerAccess, directGateway,
+  onScan, scanIssue, retryScan}) {
   let timer, target, error="", busy=false, generation=0, receipt=null, pending="", checked=false;
   let lastStart=-Infinity, lost=false, sending=false, noteAction=null, notice="";
   let device="", retry=null, missing=false;
@@ -283,7 +292,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     if (waiting()) return "待确认";
     if (error || items.some(i=>i.state==="failed") || /失败|未执行/.test(receipt?.message)) return "失败";
     if (items.length && items.every(i=>i.state==="done")) return "已完成";
-    return receipt?.message==="暂无待办" ? "无待办" : "Run";
+    return receipt?.message==="暂无待办" && !scanIssue?.() ? "无待办" : "Run";
   }
   function syncNote() {
     const root=stage();
@@ -295,7 +304,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     const tooLong=reply && input.value.trim().length>180;
     const label=resultLabel();
     const unchanged=noteAction?.text===input.value && noteAction.id===receipt?.id;
-    button.disabled=Boolean(!input.value.trim() || !checked || sending || lost || missing ||
+    button.disabled=Boolean(!input.value.trim() || !checked || sending || lost || missing || (scanIssue?.() && !reply) ||
       active() || (pending && !reply) || unanswered.length>1 || (reply && (tooLong || unchanged)));
     button.textContent=reply ? "提交回复" : "提交";
     button.title=reply ? "回复下方待确认任务并继续" : "提交备注并立即执行 Run";
@@ -306,6 +315,8 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
        unanswered.length>1 ? "有多项待确认，请在下方逐项回复" :
        reply ? (tooLong ? "回复限 180 字" : "待确认 · " + unanswered[0].message) :
        !checked ? "正在查询回执…" :
+       scanIssue?.() ? "请先重新扫描，重扫不会执行任务" :
+       label==="失败" && receiptScanIssue(receipt) ? "已重新扫描，提交将启动新批次" :
        label==="失败" ? "执行失败，请核对下方回执后重试" :
        label==="已完成" && !input.value ? "已完成，详见下方回执" :
        label==="无待办" ? "暂无待办，未执行" : "提交即执行 Run · Enter 提交，Shift + Enter 换行");
@@ -314,6 +325,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
   function offline() {
     if (!target?.isConnected) return;
     lost=true;
+    onScan?.(null);
     error="网络已断开，状态待同步";
     paint();
   }
@@ -327,16 +339,18 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     const result=resultLabel();
     syncNote();
     if (button) {
-      button.disabled=Boolean(busy || pending || lost || active() || waiting());
+      button.disabled=Boolean(busy || pending || lost || active() || waiting() || scanIssue?.()==="scanning");
       const runTitle = directActive()
         ? (directGateway.getInfo()?.siteMode === "private" ? "蟹蟹你 · Run" : "本机工作台 · Run")
         : (mode==="private" ? "蟹蟹你 · Run" : "沙盒演练");
-      button.title=lost ? "状态待同步，未自动重发" : error || runTitle;
-      button.setAttribute("aria-label","Run · " + result);
-      if (button.dataset.result !== result) {
-        button.dataset.result = result;
+      const retryOnly = scanIssue?.() && !active() && !waiting() && !lost && !pending;
+      const action = retryOnly ? "重扫" : result==="失败" && receiptScanIssue(receipt) ? "Run" : result;
+      button.title=retryOnly ? "只读扫描，不执行 Run" : lost ? "状态待同步，未自动重发" : error || runTitle;
+      button.setAttribute("aria-label",retryOnly ? button.title : "Run · " + action);
+      if (button.dataset.result !== action) {
+        button.dataset.result = action;
         const label = button.querySelector(".wb-run-text");
-        label.textContent = result;
+        label.textContent = action;
         if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
           label.animate([{opacity:.25},{opacity:1}], {duration:180,easing:"cubic-bezier(.23,1,.32,1)"});
       }
@@ -351,13 +365,15 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
       result!=="Run" ? el("span",{class:"receipt-summary",role:"status",
         text:result==="运行中" ? "已受理 · 运行中" : result==="待同步" ? "状态待同步" : result}) : null,
       receipt ? el("span",{text:"回执 · "+receipt.created.slice(11,16)}) : null,
-      receipt ? el("span",{text:receipt.scanning?"扫描中":"VA 剩余 "+(receipt.remaining??"—")}) : null,
+      receipt ? el("span",{text:receipt.scanning?"扫描中":receipt.remaining==null || scanIssue?.()?"VA 剩余未知":"VA 剩余 "+receipt.remaining}) : null,
       refresh
     ]);
     target.append(head);
     if (notice) target.append(el("p",{role:"status",text:notice}));
     if (pairNotice) target.append(el("p",{role:"status",text:pairNotice}));
-    if(receipt?.message) target.append(el("p",{class:"receipt-error",role:"status",text:receipt.message}));
+    if(receipt?.message && !(scanIssue?.() && receipt.message==="暂无待办")) {
+      target.append(el("p",{class:"receipt-error",role:"status",text:receipt.message}));
+    }
     if(mode==="sample" && receipt && !active() && !waiting()) {
       head.append(el("button",{type:"button",text:"重置样例",disabled:busy,onClick:async()=>{
         try {
@@ -430,6 +446,8 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
           noteAction=null;
         }
         const changed=(data?.completedKeys||[]).some(key=>!receipt?.completedKeys?.includes(key));
+        const scanChanged=data && !data.sandbox && (data.id!==receipt?.id || data.scanning!==receipt?.scanning ||
+          data.scanError!==receipt?.scanError || changed);
         receipt=data;checked=true;
         // Retain just the opaque ID across reloads, including while waiting
         // for an answer. Never switch a live batch to an unrelated latest one.
@@ -443,6 +461,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
           noteAction=null;
         }
         if(changed) onComplete(data.completedKeys);
+        if(scanChanged || recovering) onScan?.(data);
         if(route==="reply") drafts.delete(body.item);
       } else {
         missing=true;error="尚未查到原批次，正在查询原批次";
@@ -456,7 +475,9 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
           void send(route,body);
         });
       }
+      const wasLost=lost;
       lost=route==="receipt" || !e.definite;
+      if(lost && !wasLost) onScan?.(null);
       if(e.definite && route==="start") {remember("");missing=false;retry=null;noteAction=null;}
       if(e.definite && route==="reply" && noteAction?.item===body.item) noteAction=null;
       error=lost ? (pending ? "状态待同步 · 正在查询原批次，未重发" : "暂时无法读取回执，状态待同步") : e.message;
@@ -486,6 +507,10 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
       if(pending || lost || !checked || error) return;
     }
     if(active() || receipt?.items.some(i=>i.state==="waiting")) {paint();return;}
+    if (scanIssue?.()) {
+      if (!submitNote && scanIssue() !== "scanning") await retryScan?.();
+      return;
+    }
     if (performance.now() - lastStart < 1000) return;
     lastStart = performance.now();
     const id=crypto.randomUUID();
@@ -513,5 +538,6 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     error="";device="";retry=null;missing=false;drafts.clear();pending="";storageKey="";ownerSession=null;grant="";
     document.querySelector("dialog.pairing")?.remove();
   }
-  return {request,run,mount,reset,pair,query,bindAccount,syncNote,offline};
+  return {request,run,mount,reset,pair,query,bindAccount,syncNote,offline,
+    issueAt:stamp=>lost ? "offline" : receiptScanIssue(receipt,stamp)};
 }

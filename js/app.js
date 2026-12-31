@@ -1,8 +1,8 @@
-/* suyue-shell-v5.2.3 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.2.3";
-import { createStudio, landscape } from "./studio.js?v=5.2.3";
-import { receipts, mode as siteMode, pagesGateway } from "./receipts.js?v=5.2.3";
-import { parseAndStripClaimHash, parseClaimLink, createDirectGateway } from "./direct-gateway.js?v=5.2.3";
+/* suyue-shell-v5.2.4 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.2.4";
+import { createStudio, landscape } from "./studio.js?v=5.2.4";
+import { receipts, mode as siteMode, pagesGateway } from "./receipts.js?v=5.2.4";
+import { parseAndStripClaimHash, parseClaimLink, createDirectGateway } from "./direct-gateway.js?v=5.2.4";
 import {
   viewBox,
   shell,
@@ -12,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.2.3";
+} from "./floorplan-data.js?v=5.2.4";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -25,7 +25,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.2.3";
+} from "./crypto.js?v=5.2.4";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -39,7 +39,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.2.3";
+} from "./proxy-client.js?v=5.2.4";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -52,16 +52,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.2.3";
-import { createPreferences } from "./preferences.js?v=5.2.3";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.2.3";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.2.3";
+} from "./routing.js?v=5.2.4";
+import { createPreferences } from "./preferences.js?v=5.2.4";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.2.4";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.2.4";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.2.3";
+} from "./analytics.js?v=5.2.4";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -69,6 +69,7 @@ import {
   fetchBridgeState,
   fetchBridgeDetail,
   buildWorkbenchFromSources,
+  scanProblem,
   createDemoWorkbenchDataset,
   getDemoWorkbenchDetail,
   buildOrcaRunPrompt,
@@ -77,7 +78,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.2.3";
+} from "./workbench.js?v=5.2.4";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const lite = location.pathname.startsWith("/suyue-12f-lite/");
@@ -355,6 +356,15 @@ async function runDirectClaimFlow(claim, pasted = false) {
 const runs = receipts({
   el:htmlEl,
   onComplete:applyReceipt,
+  scanIssue: currentScanIssue,
+  retryScan: () => handleRefreshBridge(),
+  onScan: receipt => {
+    if (!state.unlocked || (!directGateway.isActive() && siteMode !== "private")) return;
+    if (state.activeStage === "workbench") updateUI();
+    if (receipt && !receipt.scanning && (receipt.completedKeys?.length || !receipt.items.length)) {
+      void readLatestSnapshot();
+    }
+  },
   onNoteComplete: text => {
     if (state.workbenchUi.teacherNote !== text) return;
     state.workbenchUi.teacherNote = "";
@@ -1703,7 +1713,7 @@ async function manualRefresh() {
     if (!usedLiveBridge && !siteMode && !isDirect) {
       result = await refreshCiphertextInBackground();
     } else if ((siteMode || isDirect) && !usedLiveBridge) {
-      state.refreshError = navigator.onLine ? "未能连接 Mac 或读取 VA，已保留上次数据" : "当前离线，已保留本地缓存课表";
+      state.refreshError = scanProblem(currentScanIssue()) + "，已保留上次数据";
     }
   } finally {
     state.refreshing = false;
@@ -1898,6 +1908,7 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   state.guestMode = !isDirect && !envelope && !aesKey;
   state.authMode = isDirect ? "direct_gateway" : state.guestMode ? "guest_local" : "owner_offline";
   state.directOffline = isDirect ? Boolean(options.offline) : false;
+  state.workbenchUi.scanError = null;
   state.liveSession = null;
   state.envelope = envelope;
   state.envelopeSha256 = "";
@@ -3775,17 +3786,54 @@ function showAnalytics(focusStudent = null) {
   updateUI();
 }
 
+function currentScanIssue() {
+  if (state.workbenchUi.refreshing) return "scanning";
+  return state.workbenchUi.scanError || (state.directOffline ? "offline" : null) ||
+    runs.issueAt(state.schedule?.generatedAt) || state.workbenchData?.scanError;
+}
+
+// Re-read a completed scan without starting a new one. A receipt alone
+// cannot supply scores or update the student/paper index used by lectures.
+async function readLatestSnapshot() {
+  const gen = state.unlockGeneration, previous = state.schedule;
+  const direct = directGateway.isActive();
+  if (!direct && siteMode !== "private") return;
+  try {
+    const env = direct ? null : await fetchEnvelope();
+    const data = direct ? await directGateway.bootstrap() : null;
+    if (data?.offline) return;
+    const fresh = direct ? data.schedule : await decryptSchedule(env, state.aesKey);
+    if (!state.unlocked || gen !== state.unlockGeneration || previous !== state.schedule ||
+        Date.parse(fresh.generatedAt) < Date.parse(previous.generatedAt)) return;
+    applyUnlockedSchedule(fresh, env, state.aesKey, true, { directGateway: direct });
+  } catch {
+    // Keep the previous snapshot and receipt when the Mac cannot be reached.
+  }
+}
+
+async function failedRefresh(error, gen) {
+  if (!state.unlocked || gen !== state.unlockGeneration) return false;
+  if (["not_logged_in", "browser_unavailable", "browser_timeout", "incomplete_scan", "scan_failed"].includes(error?.code)) {
+    await readLatestSnapshot();
+  }
+  if (state.unlocked && gen === state.unlockGeneration) {
+    state.workbenchUi.scanError = error?.code || "offline";
+    if (state.activeStage === "workbench") updateUI();
+  }
+  return false;
+}
+
 let bridgeRequest;
 function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null) {
   if (directGateway.isActive()) {
     if (!forceRefresh) return Promise.resolve(false);
-    if (!navigator.onLine) return Promise.resolve(false);
     const gen = state.unlockGeneration;
+    if (!navigator.onLine) return failedRefresh(null, gen);
     return directGateway.request("refresh").then((fresh) => {
       if (!state.unlocked || gen !== state.unlockGeneration || !fresh?.schedule) return false;
       applyUnlockedSchedule(fresh.schedule, null, null, true, { directGateway: true, offline: false });
       return true;
-    }).catch(() => false);
+    }).catch(error => failedRefresh(error, gen));
   }
   if (workspace && state.liveSession) return forceRefresh ? refreshLiveTeacherSession({silentToast:true}) : Promise.resolve(false);
   if (siteMode && !state.guestMode) {
@@ -3804,7 +3852,7 @@ function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null) 
       if(!state.unlocked || gen!==state.unlockGeneration) return false;
       applyUnlockedSchedule(data,env,state.aesKey,true);
       return true;
-    }).catch(()=>false);
+    }).catch(error => failedRefresh(error, gen));
   }
   const cfg = state.bridgeConfig;
   if (bridgeRequest?.cfg === cfg && (!forceRefresh || bridgeRequest.forceRefresh)) return bridgeRequest.promise;
@@ -3888,6 +3936,7 @@ async function readBridge(request) {
 
 async function handleRefreshBridge({ silentToast = false } = {}) {
   const ui = state.workbenchUi;
+  if (ui.refreshing) return false;
   state.workbenchUi.refreshing = true;
   dom.workbenchKey = "";
   if (state.activeStage === "workbench") updateUI();
@@ -3898,7 +3947,7 @@ async function handleRefreshBridge({ silentToast = false } = {}) {
   if (state.unlocked && dom.shellEl) updateUI();
   if (!silentToast) {
     if (ok) showToast(workspace ? "已更新当前教师的工作台与学情" : "已同步本机工作台与学情状态", false, 2200);
-    else showToast("扫描未完成，已保留上次数据。请检查本机服务和工作台登录状态。", true, 3800);
+    else showToast(scanProblem(currentScanIssue()) + "，已保留上次数据", true, 3800);
   }
   return ok;
 }
@@ -4275,6 +4324,10 @@ function displayWorkbench(now) {
     onViewFeedback: handleViewFeedback,
     onDownloadPaper: handleDownloadPaper,
     onViewMockReport: handleViewMockReport,
+    onReview: row => studio.review(row),
+    homeworkResults: state.analyticsData?.homeworks || [],
+    scanIssue: currentScanIssue(),
+    snapshotAt: state.schedule?.generatedAt,
   });
   if (restore) {
     const next = dom.workbenchStage.querySelector(input.matches(".wb-command") ? ".wb-command" : ".wb-note-input");

@@ -1,5 +1,5 @@
-/* suyue-shell-v5.2.3 */
-import { sparkline, updateDial } from "../kit/dial.js?v=5.2.3";
+/* suyue-shell-v5.2.4 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.2.4";
 
 const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
 
@@ -92,6 +92,14 @@ function status(row) {
   if (row.formal === false) return "资料";
   if (row.submitted === false || row.reportStatus === "未提交") return "未交";
   return "待批改";
+}
+
+export function matchesPaper(row, query) {
+  const fields = [row.student, row.name, row.className, row.homeworkUid, row.mockUid,
+    row.date, row.assignedAt, row.submittedAt, row.gradedAt, row.graded ? "已批改" : status(row)];
+  const text = fields.filter(Boolean).join(" ").toLowerCase();
+  return query.trim().toLowerCase().split(/\s+/).every(term =>
+    text.includes(term) || (/^\d{2,4}\/\d{2}/.test(term) && text.includes(term.replaceAll("/", "-"))));
 }
 
 function rateTier(rate) {
@@ -205,7 +213,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       ]) : null,
     ].filter(Boolean);
     const footerNotes = [
-      label("settings-version", "苏悦 12F · v5.2.3"),
+      label("settings-version", "苏悦 12F · v5.2.4"),
       directInfo ? label("settings-mode-tag", "免口令直连") : null,
     ].filter(Boolean);
     const panel = el("section", { class: "studio settings" }, [
@@ -222,8 +230,8 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
   function library(root, dataset, schedule, today, tabs) {
     const seg = el("div", { class: "seg" });
     const list = el("div", { class: "people" });
-    const { input, wrap, syncClear } = inputSearch("搜索学生或试卷");
-    input.placeholder = "搜索";
+    const { input, wrap, syncClear } = inputSearch("搜索学生、试卷、日期或已批状态");
+    input.placeholder = "学生、试卷、日期或已批";
     input.value = memory.query;
     syncClear();
     const roster = [...(dataset?.roster || [])];
@@ -245,7 +253,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       const query = memory.query.toLowerCase().trim();
       const groups = new Map();
       for (const row of rows) {
-        if (query && ![row.student, row.name, row.className].some(x => String(x || "").toLowerCase().includes(query))) continue;
+        if (query && !matchesPaper(row, query)) continue;
         const uid = row.mockUid || row.homeworkUid;
         const key = paper
           ? (row.mockUid ? "m:" : "h:") + (uid || row.name)
@@ -355,7 +363,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
             details.append(el("button", { class: "record", type: "button", onClick: () => review(item) }, [
               el("time", { text: dateTag(item.date) }),
               label("", paper ? item.student : (item.mockUid ? "模考" : "作业") + " · " + (item.name || "未命名")),
-              label("", scored(item) ? item.score + " / " + (item.total ?? "—") : status(item)),
+              label("", scored(item) ? "已批 " + item.score + " / " + (item.total ?? "—") : status(item)),
             ]));
           }
           if (!g.rows.length) details.append(label("no-record", "暂无记录"));

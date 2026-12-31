@@ -1,4 +1,4 @@
-/* suyue-shell-v5.2.3 */
+/* suyue-shell-v5.2.4 */
 // Workbench Tasks cockpit, Obsidian Pine Run capsule, pure-graphic row actions,
 // Augustas-style editorial slide-over review drawers (Feedback & Mock Report),
 // local 127.0.0.1 bridge client, and multi-teacher onboarding importer.
@@ -7,7 +7,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=5.2.3";
+} from "./analytics.js?v=5.2.4";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-teacher-bot-v1";
@@ -510,6 +510,30 @@ function minusDaysYmd(ymd, days) {
   const [y, m, d] = ymd.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d - days));
   return `${String(dt.getUTCFullYear()).padStart(4, "0")}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+export function homeworkHistory(published, results) {
+  const papers = new Map(published.map(row => [row.homeworkUid, row]));
+  const graded = new Map();
+  for (const row of results) {
+    if (!row.graded || !row.submitted || !row.studentUid || !row.homeworkUid || row.isOfflinePrivate) continue;
+    const key = JSON.stringify([row.homeworkUid, row.studentUid]);
+    graded.set(key, { ...papers.get(row.homeworkUid), ...row, result: row });
+  }
+  for (const row of graded.values()) papers.delete(row.homeworkUid);
+  return [...graded.values(), ...papers.values()].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+}
+
+export function scanProblem(code) {
+  return ({
+    not_logged_in: "请在 Mac 登录 VA 后重新扫描",
+    browser_unavailable: "无法连接 Mac 上的 VA 浏览器",
+    browser_timeout: "读取 VA 超时",
+    incomplete_scan: "VA 数据不完整",
+    teacher_mismatch: "VA 账号不匹配",
+    offline: "无法连接 Mac",
+    scanning: "正在扫描 VA",
+  })[code] || "扫描未完成";
 }
 
 export function buildWorkbenchFromSources({ workbench, analytics, schedule, nowYmd, localFolderScan }) {
@@ -1720,7 +1744,8 @@ export function downloadTeacherBridgeScript(customBotName = "") {
 export function renderWorkbenchView(root, {
   el, icon, wb, bridgeInfo, viewState, nowYmd, topSlot = null,
   onUpdateState, onRunOrca, onNoteInput, onRefreshBridge, onOpenSetup, onLoadDemo,
-  onOpenStudentAnalytics, onViewFeedback, onDownloadPaper, onViewMockReport,
+  onOpenStudentAnalytics, onViewFeedback, onDownloadPaper, onViewMockReport, onReview, homeworkResults = [],
+  scanIssue = null, snapshotAt = "",
 }) {
   const ui = viewState;
   root.replaceChildren();
@@ -1909,6 +1934,19 @@ export function renderWorkbenchView(root, {
     return;
   }
 
+  const unknown = Boolean(scanIssue);
+  const countText = n => unknown ? "—" : String(n);
+  if (unknown) {
+    const stamp = (snapshotAt || wb.updatedAt || "").slice(0, 16).replace("T", " ");
+    scroll.append(el("div", { class: "wb-micro-meta", role: "status" }, [
+      el("span", { text: scanProblem(scanIssue) + "，待办数量未知" }),
+      el("span", { text: stamp ? "上次成功快照 " + stamp : "暂无成功快照" }),
+      scanIssue !== "scanning" ? el("button", { type: "button", class: "wb-inline-link",
+        text: "仅重试扫描", disabled: ui.refreshing, onClick: () => onRefreshBridge() }) : null,
+    ]));
+  }
+  if (wb.historyIncomplete) scroll.append(el("p", { class: "wb-empty-line", role: "status",
+    text: "作业成绩未完整同步，显示上次台账 " + (wb.ledgerAt || "") }));
   const fbPending = wb.pendingFeedbacks?.length || 0;
   const hwAssignCount = wb.homeworks?.toAssign?.length || 0;
   const hwGradeCount = wb.homeworks?.toGrade?.length || 0;
@@ -1941,7 +1979,7 @@ export function renderWorkbenchView(root, {
         onClick: () => onUpdateState({ sectionTab: item.id }),
       }, [
         el("span", { class: "wb-metric-lbl", text: item.label }),
-        el("strong", { class: "wb-metric-num tabular", text: String(item.count) }),
+        el("strong", { class: "wb-metric-num tabular", text: item.id === "students" ? String(item.count) : countText(item.count) }),
       ]))
     )
   );
@@ -1956,7 +1994,7 @@ export function renderWorkbenchView(root, {
     if (showAll || !cutoff30) {
       return { visible: arr, hasMore: false, hiddenCount: 0 };
     }
-    const within = arr.filter(x => !x.date || x.date >= cutoff30);
+    const within = arr.filter(x => !x.date || x.date >= cutoff30 || x.gradedAt >= cutoff30 || x.submittedAt >= cutoff30);
     const hiddenCount = arr.length - within.length;
     return { visible: within, hasMore: hiddenCount > 0, hiddenCount };
   };
@@ -2030,7 +2068,7 @@ export function renderWorkbenchView(root, {
       groups.push(el("section", { class: "wb-group" }, [
         el("div", { class: "wb-group-head" }, [
           el("span", { text: "反馈" }),
-          el("small", { class: "tabular", text: `${fbPending}` }),
+          el("small", { class: "tabular", text: countText(fbPending) }),
         ]),
         rows.length
           ? el("div", { class: "wb-task-list" }, rows)
@@ -2076,8 +2114,8 @@ export function renderWorkbenchView(root, {
     ];
 
     const pubSrc = Array.isArray(wb.homeworks?.published) ? wb.homeworks.published : [];
-    const gradeUids = new Set((wb.homeworks?.toGrade || []).map(x => x.homeworkUid).filter(Boolean));
-    const pubDeduped = pubSrc.filter(h => !gradeUids.has(h.homeworkUid));
+    const gradeUids = new Set((wb.homeworks?.toGrade || []).map(x => x.homeworkUid || x.paperId).filter(Boolean));
+    const pubDeduped = homeworkHistory(pubSrc, homeworkResults).filter(h => h.result || !gradeUids.has(h.homeworkUid));
     const { visible: visPub, hasMore, hiddenCount } = sectionTab === "homework"
       ? sliceByWindow(pubDeduped, "homework")
       : { visible: [], hasMore: false, hiddenCount: 0 };
@@ -2085,11 +2123,15 @@ export function renderWorkbenchView(root, {
     const historyRows = sectionTab === "homework"
       ? [
           ...visPub.map(h => renderTaskRow({
-            badgeText: h.totalScore ? `${h.totalScore}分` : (Number(h.bizType) === 3 ? "资料" : "已发"),
-            badgeTone: "is-muted",
+            badgeText: h.result ? `已批 ${h.score ?? "—"} / ${h.total ?? "—"}`
+              : h.totalScore ? `${h.totalScore}分` : (Number(h.bizType) === 3 ? "资料" : "已发"),
+            badgeTone: h.result ? "is-good" : "is-muted",
             title: `${h.student} · ${h.name}`,
-            meta: [h.date?.slice(5), h.quizCount ? `${h.quizCount}题` : ""].filter(Boolean).join(" · "),
-            actions: hwActionBtns(h),
+            meta: [h.assignedAt ? h.assignedAt.slice(5, 10) + " 布置" : h.date?.slice(5),
+              h.submittedAt && h.submittedAt.slice(5, 10) + " 交", h.gradedAt && h.gradedAt.slice(5, 10) + " 批",
+              !h.result && h.quizCount ? `${h.quizCount}题` : ""].filter(Boolean).join(" · "),
+            actions: h.result && onReview ? [el("button", { type: "button", class: "wb-inline-link",
+              text: "讲评", onClick: () => onReview(h.result) }), ...hwActionBtns(h)] : hwActionBtns(h),
           })),
           ...(!pubDeduped.length ? (wb.homeworks?.unsubmitted || []).map(h => renderTaskRow({
             badgeText: "未交",
@@ -2106,7 +2148,7 @@ export function renderWorkbenchView(root, {
       groups.push(el("section", { class: "wb-group" }, [
         el("div", { class: "wb-group-head" }, [
           el("span", { text: "作业" }),
-          el("small", { class: "tabular", text: `${hwPending}` }),
+          el("small", { class: "tabular", text: countText(hwPending) }),
         ]),
         rows.length
           ? el("div", { class: "wb-task-list" }, rows)
@@ -2196,7 +2238,7 @@ export function renderWorkbenchView(root, {
       groups.push(el("section", { class: "wb-group" }, [
         el("div", { class: "wb-group-head" }, [
           el("span", { text: "模考" }),
-          el("small", { class: "tabular", text: `${mkTotalPending}` }),
+          el("small", { class: "tabular", text: countText(mkTotalPending) }),
         ]),
         rows.length
           ? el("div", { class: "wb-task-list" }, rows)
@@ -2206,7 +2248,7 @@ export function renderWorkbenchView(root, {
     }
   }
 
-  if (sectionTab === "all" && !groups.length) {
+  if (sectionTab === "all" && !groups.length && !unknown) {
     groups.push(el("div", { class: "wb-all-clear" }, [
       el("span", { text: "当前无待办事项" }),
       el("button", {
@@ -2241,13 +2283,13 @@ export function renderWorkbenchView(root, {
             : el("span", { class: "ana-cell-muted", text: "—" }),
         ]),
         el("td", {}, [
-          s.pendingFb
+          unknown ? el("span", { text: "—" }) : s.pendingFb
             ? el("span", { class: "ana-badge is-warn", text: `${s.pendingFb}` })
             : el("span", { class: "ana-badge is-good", text: "清" }),
         ]),
-        el("td", { text: `${s.pendingHwAssign}/${s.pendingHwGrade}/${s.unsubmittedHw}` }),
+        el("td", { text: unknown ? "—" : `${s.pendingHwAssign}/${s.pendingHwGrade}/${s.unsubmittedHw}` }),
         el("td", {}, [
-          s.pendingMock
+          unknown ? el("span", { text: "—" }) : s.pendingMock
             ? el("span", { class: "ana-badge is-mid", text: `${s.pendingMock}` })
             : el("span", { class: "ana-cell-muted", text: "0" }),
         ]),

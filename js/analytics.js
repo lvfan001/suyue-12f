@@ -1,4 +1,4 @@
-/* suyue-shell-v5.2.3 */
+/* suyue-shell-v5.2.4 */
 // Student learning analytics view: unified Quiet-Luxury Warm-Paper / Pine / Slate
 // editorial format compatible with encrypted snapshots, local 127.0.0.1 bridge,
 // raw full_student_data.json, existing dashboard HTML exports, and built-in AI prompt import.
@@ -271,13 +271,17 @@ export function normalizeAnalyticsDataset(input, folderNames = null) {
         const qc = Number(h.quizCount || 0);
         const formal = qc > 0 && Number(h.bizType) !== 3;
         const tot = parseNum(h.totalScore);
-        const sub = Number(h.submitStatus || 0) === 1;
         const corr = Number(h.correctStatus || 0) === 1;
+        const sub = corr || Number(h.submitStatus || 0) === 1;
         const rawSc = parseNum(h.score);
         const sc = sub && corr && tot && tot > 0 ? rawSc : null;
         const acc = sc !== null && tot && tot > 0 ? Math.round((sc / tot) * 1000) / 10 : null;
         hwList.push({
           date: dt,
+          assignedAt: String(h.createTimeStr || ""),
+          submittedAt: String(h.submitTime || ""),
+          gradedAt: String(h.correctTime || ""),
+          quizCount: qc,
           student: stu.studentName,
           studentUid: String(suid),
           homeworkUid: String(h.homeworkUid || ""),
@@ -1144,7 +1148,8 @@ export function renderAnalyticsView(root, {
       const rows = dataset.homeworks.filter(h =>
         (selectedStudent === "__ALL__" || h.student === selectedStudent) &&
         matchClass(h.classType) &&
-        (!q || [h.student, h.name, h.remark].some(v => String(v || "").toLowerCase().includes(q)))
+        (!q || [h.student, h.name, h.remark, h.date, h.homeworkUid, h.assignedAt, h.submittedAt, h.gradedAt,
+          h.graded && "已批改"].some(v => String(v || "").toLowerCase().includes(q)))
       );
       for (const h of rows) {
         const statusBadge = !h.formal
