@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.1 */
+/* suyue-shell-v5.4.2 */
 /* ==========================================================================
  * 苏悦 12F v4.1 — Five-Theme Visual System
  *   1. green      (绿矾 · 晶簇深炭 — rebuilt with AGY /theme 4-tier luminance & specular hairlines)
@@ -2066,7 +2066,10 @@ button.day-rec-row { width: 100%; text-align: left; }
 .receipt-error { color: var(--sun); }
 .receipt-item[data-status="failed"] strong { color: var(--final); }
 .receipt-item p, .receipt-error { font-size: 13px; margin: 7px 0 0; overflow-wrap: anywhere; }
-.receipt-item[data-status="done"] p { font-size: 12px; color: var(--muted); }
+.receipt-item[data-status="done"] p,
+.receipt-item[data-status="submitted"] p { font-size: 12px; color: var(--muted); }
+.receipt-item p.receipt-history { font-size: 11.5px; color: var(--muted); opacity: 0.85; margin-top: 4px; }
+.receipt-item p.receipt-current { font-size: 12px; color: var(--key); margin-top: 5px; }
 .receipt form { margin: 13px 0 0; gap: 9px; }
 .receipt form input, .pairing input {
   flex: 1;

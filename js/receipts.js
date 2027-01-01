@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.1 */
+/* suyue-shell-v5.4.2 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
 const workspace = mode === "workspace";
 export const pagesGateway = document.querySelector('meta[name="suyue-gateway"]')?.content || "";
@@ -102,6 +102,199 @@ export function receiptScanIssue(receipt, snapshotAt) {
   return receipt.scanError || (receipt.remaining == null && /扫描失败/.test(receipt.message) ? "scan_failed" : null);
 }
 
+const RECEIPT_STATE_LABELS = {
+  queued: "待执行",
+  checking: "预检中",
+  running: "处理中",
+  waiting: "待确认",
+  failed: "失败",
+  done: "已完成",
+  submitted: "已提交",
+  verifying: "回读中",
+  uncertain: "待核对",
+};
+
+function snapshotPendingCount(work) {
+  if (!work || typeof work !== "object") return null;
+  const hw = work.homeworks || {};
+  const mk = work.mocks || {};
+  const lists = [
+    work.pendingFeedbacks,
+    hw.toAssign,
+    hw.toGrade,
+    mk.toAssign,
+    mk.toGrade,
+    mk.toReport,
+  ];
+  if (!lists.every(Array.isArray)) return null;
+  return lists.reduce((sum, rows) => sum + rows.length, 0);
+}
+
+function rawReceiptItem(item) {
+  if (!item || typeof item !== "object") return item;
+  if (!item.reconciled) return { ...item };
+  const base = {
+    ...item,
+    state: item.originalState || item.state,
+    message: item.originalMessage ?? item.message ?? "",
+  };
+  delete base.reconciled;
+  delete base.reconciledEvidence;
+  delete base.statusLabel;
+  delete base.historyNote;
+  delete base.currentNote;
+  delete base.originalState;
+  delete base.originalMessage;
+  return base;
+}
+
+// Pure read-only reconciliation of a historical batch receipt against a verified live snapshot.
+// Never mutates the receipt or queue, never guesses from same-day or remaining===0,
+// and fails closed whenever scanIssue/offline/scanning/unknown state is present.
+export function reconcileReceipt(rawReceipt, snapshot, scanIssue = null) {
+  if (!rawReceipt || typeof rawReceipt !== "object") return rawReceipt;
+  if (rawReceipt.sandbox || rawReceipt.scanning) return rawReceipt;
+  const rawItems = Array.isArray(rawReceipt.items) ? rawReceipt.items.map(rawReceiptItem) : [];
+  const rawFallback = rawItems.some((item, idx) => item.state !== rawReceipt.items?.[idx]?.state)
+    ? { ...rawReceipt, items: rawItems }
+    : rawReceipt;
+  if (scanIssue || !snapshot || typeof snapshot !== "object") return rawFallback;
+  const work = snapshot.workbench;
+  const analytics = snapshot.analytics;
+  if (!work || !analytics || work.scanError || !Array.isArray(work.pendingFeedbacks)) return rawFallback;
+  const snapMs = Date.parse(snapshot.generatedAt);
+  const createdMs = Date.parse(rawReceipt.created);
+  if (!Number.isFinite(snapMs) || (Number.isFinite(createdMs) && snapMs < createdMs)) return rawFallback;
+  if (rawReceipt.scanError && (!Number.isFinite(createdMs) || snapMs <= createdMs)) return rawFallback;
+
+  const confirmedFb = new Map();
+  for (const src of [analytics.feedbacks, work.completedFeedbacks]) {
+    if (!Array.isArray(src)) continue;
+    for (const row of src) {
+      if (!row || row.status !== "已提交") continue;
+      const suid = String(row.studentUid || "").trim();
+      const luid = String(row.lessonUid || "").trim();
+      const fid = String(row.feedbackId || "").trim();
+      if (!suid || !luid || !fid) continue;
+      const key = `${suid}\0${luid}`;
+      const prev = confirmedFb.get(key);
+      if (!prev || (!prev.submittedAt && row.submittedAt)) confirmedFb.set(key, row);
+    }
+  }
+
+  const activeHwUids = new Set();
+  const activeHwByPair = new Map();
+  for (const h of analytics.homeworks || []) {
+    if (!h || h.isOfflinePrivate) continue;
+    const hwUid = String(h.homeworkUid || "").trim();
+    if (!hwUid) continue;
+    activeHwUids.add(hwUid);
+    const suid = String(h.studentUid || "").trim();
+    const luid = String(h.lessonUid || "").trim();
+    if (suid && luid) {
+      const key = `${suid}\0${luid}`;
+      if (!activeHwByPair.has(key)) activeHwByPair.set(key, []);
+      activeHwByPair.get(key).push(h);
+    }
+  }
+  for (const h of work.homeworks?.published || []) {
+    if (!h || h.isOfflinePrivate) continue;
+    const hwUid = String(h.homeworkUid || "").trim();
+    if (hwUid) activeHwUids.add(hwUid);
+  }
+
+  const fbStillPending = (luid, sids) => {
+    const sidSet = new Set(sids);
+    for (const p of work.pendingFeedbacks) {
+      if (!p || String(p.lessonUid || "").trim() !== luid) continue;
+      if (!Array.isArray(p.studentIds) || !p.studentIds.length) return true;
+      if (p.studentIds.some(s => sidSet.has(String(s || "").trim()))) return true;
+    }
+    return false;
+  };
+
+  const createdHhmm = String(rawReceipt.created || "").slice(11, 16) || "原批次";
+  const completedKeys = [...(rawReceipt.completedKeys || [])];
+  const items = rawItems.map(item => {
+    const cur = { ...item };
+    const rawState = cur.state;
+    const rawMsg = cur.message || "";
+    const target = cur.target && typeof cur.target === "object" ? cur.target : null;
+    const kind = target?.kind || "";
+    const luid = String(target?.lessonUid || "").trim();
+    const sids = Array.isArray(target?.studentIds)
+      ? target.studentIds.map(s => String(s || "").trim()).filter(Boolean)
+      : [];
+
+    if (kind === "fb" && ["uncertain", "waiting", "failed"].includes(rawState) && luid && sids.length) {
+      if (!fbStillPending(luid, sids)) {
+        const matched = sids.map(sid => confirmedFb.get(`${sid}\0${luid}`));
+        if (matched.every(Boolean)) {
+          const fids = [];
+          const exStatuses = [];
+          const subTimes = [];
+          for (const m of matched) {
+            const fid = String(m.feedbackId).trim();
+            if (!fids.includes(fid)) fids.push(fid);
+            exStatuses.push(m.examineStatus ?? null);
+            const st = String(m.submittedAt || "").trim();
+            if (st && !subTimes.includes(st)) subTimes.push(st);
+          }
+          const parts = [`反馈 ${fids.join("、")}`];
+          if (subTimes.length) parts.push(subTimes[0].length >= 16 ? subTimes[0].slice(11, 16) : subTimes[0]);
+          const inReview = exStatuses.some(ex => ex === 0);
+          if (inReview) parts.push("审核中");
+          const rawLabel = RECEIPT_STATE_LABELS[rawState] || rawState;
+          delete cur.field;
+          cur.state = "submitted";
+          cur.statusLabel = inReview ? "已提交（审核中）" : "已提交";
+          cur.reconciled = true;
+          cur.originalState = rawState;
+          cur.originalMessage = rawMsg;
+          cur.message = `已按 VA 同课次实查确证提交（${parts.join(" · ")}）`;
+          cur.historyNote = `${createdHhmm} 原批次记录：${rawLabel} · ${rawMsg}（批次外提交，未重发）`;
+          cur.reconciledEvidence = {
+            feedbackIds: fids,
+            examineStatuses: exStatuses,
+            submittedAt: subTimes[0] || "",
+          };
+          if (target.key && !completedKeys.includes(target.key)) completedKeys.push(target.key);
+        }
+      }
+    } else if (kind === "hwa" && rawState === "done" && luid && sids.length) {
+      const mOld = /homeworkUid=(\d+)/.exec(String(rawMsg));
+      const oldUid = mOld ? mOld[1] : "";
+      if (oldUid && !activeHwUids.has(oldUid)) {
+        const replSets = sids.map(sid =>
+          (activeHwByPair.get(`${sid}\0${luid}`) || []).filter(r => String(r.homeworkUid || "") !== oldUid)
+        );
+        if (replSets.length && replSets.every(rs => rs.length > 0)) {
+          let common = new Set(replSets[0].map(r => String(r.homeworkUid)));
+          for (const rs of replSets.slice(1)) {
+            const set = new Set(rs.map(r => String(r.homeworkUid)));
+            common = new Set([...common].filter(u => set.has(u)));
+          }
+          const chosenUid = [...common].sort().at(-1) || "";
+          if (chosenUid) {
+            const chosenRow = replSets[0].find(r => String(r.homeworkUid) === chosenUid);
+            const chosenName = String(chosenRow?.name || "").trim();
+            cur.currentNote = `当前课次有效作业已替换为 ${chosenUid}${chosenName ? `（${chosenName}）` : ""}`;
+          }
+        }
+      }
+    }
+    return cur;
+  });
+
+  const liveRemaining = snapshotPendingCount(work);
+  return {
+    ...rawReceipt,
+    items,
+    completedKeys,
+    ...(liveRemaining !== null ? { remaining: liveRemaining } : {}),
+  };
+}
+
 // A receipt only hints at a change. The authenticated snapshot supplies grades.
 // Decimal strings avoid rounding nanosecond versions to the same JS Number.
 export function newerSnapshot(next, current) {
@@ -163,12 +356,12 @@ export function gradeWatcher({ enabled, version, probe, download, commit, review
 }
 
 export function receipts({el, token, onComplete, onNoteComplete, refreshSession, account, onExpired, ownerAccess, directGateway,
-  onScan, scanIssue, retryScan}) {
+  onScan, scanIssue, retryScan, snapshot}) {
   let timer, target, error="", busy=false, generation=0, receipt=null, pending="", checked=false;
   let lastStart=-Infinity, lost=false, sending=false, noteAction=null, notice="";
   let device="", retry=null, missing=false;
   let storageKey="", ownerSession=null, grant="";
-  let pairNotice="";
+  let pairNotice="", lastRenderedView="";
   const directActive=()=>Boolean(directGateway?.isActive());
   const pairSlot=()=>"suyue-pair-v1:"+edition+":"+account();
   if (pagesGateway) window.addEventListener("storage",e=>{
@@ -338,45 +531,47 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     document.getElementById("app").append(modal);
     modal.showModal();
   }
-  const active=()=>receipt?.scanning || receipt?.items.some(i=>["queued","checking","running","verifying","uncertain"].includes(i.state));
-  const waiting=()=>receipt?.items.some(i=>i.state==="waiting");
+  const currentView=(src=receipt)=>reconcileReceipt(src, snapshot?.(), lost ? "offline" : scanIssue?.());
+  const active=(v=currentView())=>v?.scanning || v?.items.some(i=>["queued","checking","running","verifying","uncertain"].includes(i.state));
+  const waiting=(v=currentView())=>v?.items.some(i=>i.state==="waiting");
   const stage=()=>target?.closest(".workbench-stage");
-  function resultLabel() {
+  function resultLabel(v=currentView()) {
     // A request can time out while the server is still working. Only the
-    // authenticated batch receipt can report a terminal task outcome.
-    const items=receipt?.items || [];
-    if (lost || missing || (pending && !receipt && !sending)) return "待同步";
+    // authenticated batch receipt (or strict same-student/same-lesson VA confirmation)
+    // can report a terminal task outcome.
+    const items=v?.items || [];
+    if (lost || missing || (pending && !v && !sending)) return "待同步";
     if (sending) return "提交中";
     if (items.some(i=>i.state==="uncertain")) return "待核对";
-    if (active()) return "运行中";
-    if (waiting()) return "待确认";
-    if (error || items.some(i=>i.state==="failed") || /失败|未执行/.test(receipt?.message)) return "失败";
-    if (items.length && items.every(i=>i.state==="done")) return "已完成";
-    return receipt?.message==="暂无待办" && !scanIssue?.() ? "无待办" : "Run";
+    if (active(v)) return "运行中";
+    if (waiting(v)) return "待确认";
+    if (error || items.some(i=>i.state==="failed") || /失败|未执行/.test(v?.message)) return "失败";
+    if (items.length && items.every(i=>i.state==="done" || i.state==="submitted")) return "已完成";
+    return v?.message==="暂无待办" && !scanIssue?.() ? "无待办" : "Run";
   }
-  function syncNote() {
+  function syncNote(v=currentView()) {
     const root=stage();
     const input=root?.querySelector(".wb-note-input");
     const button=root?.querySelector(".wb-note-submit");
     if (!input || !button) return;
-    const unanswered=receipt?.items.filter(i=>i.state==="waiting") || [];
+    const unanswered=v?.items.filter(i=>i.state==="waiting") || [];
     const reply=unanswered.length===1;
     const tooLong=reply && input.value.trim().length>180;
-    const label=resultLabel();
-    const unchanged=noteAction?.text===input.value && noteAction.id===receipt?.id;
+    const label=resultLabel(v);
+    const unchanged=noteAction?.text===input.value && noteAction.id===v?.id;
     button.disabled=Boolean(!input.value.trim() || !checked || sending || lost || missing || (scanIssue?.() && !reply) ||
-      active() || (pending && !reply) || unanswered.length>1 || (reply && (tooLong || unchanged)));
+      active(v) || (pending && !reply) || unanswered.length>1 || (reply && (tooLong || unchanged)));
     button.textContent=reply ? "发送回复" : "附备注执行";
     button.title=reply ? "回复下方待确认任务并继续" : "附带备注并立即执行 Run";
     const hint=lost || missing ? "状态待同步，正在核对原回执，请勿重发" :
       sending ? "正在提交…" : notice || error ||
       (label==="待核对" ? "接收状态待核对，未重发" :
-       active() ? "已受理 · 运行中，完成后将显示回执" :
+       active(v) ? "已受理 · 运行中，完成后将显示回执" :
        unanswered.length>1 ? "有多项待确认，请在下方逐项回复" :
        reply ? (tooLong ? "回复限 180 字" : "待确认 · " + unanswered[0].message) :
        !checked ? "正在查询回执…" :
        scanIssue?.() ? "请先重新扫描，重扫不会执行任务" :
-       label==="失败" && receiptScanIssue(receipt) ? "已重新扫描，提交将启动新批次" :
+       label==="失败" && receiptScanIssue(v) ? "已重新扫描，提交将启动新批次" :
        label==="失败" ? "执行失败，请核对下方回执后重试" :
        label==="已完成" && !input.value ? "已完成，详见下方回执" :
        label==="无待办" ? "暂无待办，未执行" : "Enter 执行 · Shift + Enter 换行");
@@ -392,19 +587,25 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
   function paint() {
     clearTimeout(timer);
     if (!target?.isConnected) return;
+    const view=currentView();
+    if (checked && view && !lost && !missing) {
+      const watch=(active(view) || waiting(view)) ? view.id : "";
+      if (watch!==pending) remember(watch);
+    }
+    lastRenderedView=JSON.stringify(view||null);
     const focus=document.activeElement;
     const focused=target.contains(focus) ? focus.dataset.reply : "";
     const offset=focused ? focus.selectionStart : 0;
     const button=stage()?.querySelector(".wb-run-btn");
-    const result=resultLabel();
-    syncNote();
+    const result=resultLabel(view);
+    syncNote(view);
     if (button) {
-      button.disabled=Boolean(busy || pending || lost || active() || waiting() || scanIssue?.()==="scanning");
+      button.disabled=Boolean(busy || pending || lost || active(view) || waiting(view) || scanIssue?.()==="scanning");
       const runTitle = directActive()
         ? (directGateway.getInfo()?.siteMode === "private" ? "蟹蟹你 · Run" : "本机工作台 · Run")
         : (mode==="private" ? "蟹蟹你 · Run" : "沙盒演练");
-      const retryOnly = scanIssue?.() && !active() && !waiting() && !lost && !pending;
-      const action = retryOnly ? "重扫" : result==="失败" && receiptScanIssue(receipt) ? "Run" : result;
+      const retryOnly = scanIssue?.() && !active(view) && !waiting(view) && !lost && !pending;
+      const action = retryOnly ? "重扫" : result==="失败" && receiptScanIssue(view) ? "Run" : result;
       button.title=retryOnly ? "只读扫描，不执行 Run" : lost ? "状态待同步，未自动重发" : error || runTitle;
       button.setAttribute("aria-label",retryOnly ? button.title : "Run · " + action);
       if (button.dataset.result !== action) {
@@ -424,20 +625,20 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
       el("b",{text:headTitle}),
       result!=="Run" ? el("span",{class:"receipt-summary",role:"status",
         text:result==="运行中" ? "已受理 · 运行中" : result==="待同步" ? "状态待同步" : result}) : null,
-      receipt ? el("span",{text:"回执 · "+receipt.created.slice(11,16)}) : null,
-      receipt ? el("span",{text:receipt.scanning?"扫描中":receipt.remaining==null || scanIssue?.()?"VA 剩余未知":"VA 剩余 "+receipt.remaining}) : null,
+      view ? el("span",{text:"回执 · "+view.created.slice(11,16)}) : null,
+      view ? el("span",{text:view.scanning?"扫描中":view.remaining==null || scanIssue?.()?"VA 剩余未知":"VA 剩余 "+view.remaining}) : null,
       refresh
     ]);
     target.append(head);
     if (notice) target.append(el("p",{role:"status",text:notice}));
     if (pairNotice) target.append(el("p",{role:"status",text:pairNotice}));
-    if(receipt?.message && !(scanIssue?.() && receipt.message==="暂无待办")) {
-      target.append(el("p",{class:"receipt-error",role:"status",text:receipt.message}));
+    if(view?.message && !(scanIssue?.() && view.message==="暂无待办")) {
+      target.append(el("p",{class:"receipt-error",role:"status",text:view.message}));
     }
-    if(mode==="sample" && receipt && !active() && !waiting()) {
+    if(mode==="sample" && view && !active(view) && !waiting(view)) {
       head.append(el("button",{type:"button",text:"重置样例",disabled:busy,onClick:async()=>{
         try {
-          if(await request("reset-example",{id:receipt.id})) location.reload();
+          if(await request("reset-example",{id:view.id})) location.reload();
           else await query();
         } catch(e){error=e.message;paint();}
       }}));
@@ -451,18 +652,19 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     if (error) target.append(el("div",{class:"receipt-error",role:"status"},[
       error,(!directActive() && (mode==="private" || pagesGateway) && error.includes("授权")) ? el("button",{text:"授权",onClick:pair}) : null
     ]));
-    for (const item of receipt?.items||[]) {
-      const state={queued:"待执行",checking:"预检中",running:"处理中",waiting:"待确认",failed:"失败",done:"已完成",
-        verifying:"回读中",uncertain:"待核对"}[item.state];
+    for (const item of view?.items||[]) {
+      const state=item.statusLabel || RECEIPT_STATE_LABELS[item.state];
       const row=el("div",{class:"receipt-item","data-status":item.state},[
         el("div",{class:"receipt-line"},[el("b",{text:item.student}),el("span",{text:item.title}),el("strong",{text:state})]),
-        el("p",{text:item.message})
+        el("p",{text:item.message}),
+        item.historyNote ? el("p",{class:"receipt-history",text:item.historyNote}) : null,
+        item.currentNote ? el("p",{class:"receipt-current",text:item.currentNote}) : null,
       ]);
       if (item.state==="waiting") {
         const input=el("input",{type:"text","data-reply":item.id,"aria-label":"回复 "+item.student,
           autocomplete:"off",placeholder:item.field==="chapters"?"章节范围":"输入回复",required:true,
           maxlength:180,value:drafts.get(item.id)||"",onInput:e=>drafts.set(item.id,e.target.value)});
-        const id=receipt.id;
+        const id=view.id;
         row.append(el("form",{onSubmit:e=>{
           e.preventDefault();
           if (!busy && !lost && input.value.trim()) void send("reply",{id,item:item.id,revision:item.revision,answer:input.value});
@@ -474,8 +676,8 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
       const next=target.querySelector('[data-reply="'+focused+'"]');
       next?.focus({preventScroll:true});next?.setSelectionRange(offset,offset);
     }
-    if (active() || pending || lost || waiting())
-      timer=setTimeout(query,lost?5000:active()?1400:5000);
+    if (active(view) || pending || lost || waiting(view))
+      timer=setTimeout(query,lost?5000:active(view)?1400:5000);
   }
   async function send(route,body) {
     if (busy) return;
@@ -493,10 +695,12 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
       if (route==="receipt" && pending && receipt?.id===pending && data && data.id!==pending) {
         throw new Error("回执批次不符");
       }
+      const nextView=currentView(data);
       if(route==="receipt" && target===mounted && !recovering && !lost && checked && data && JSON.stringify(data)===JSON.stringify(receipt)
+         && JSON.stringify(nextView||null)===lastRenderedView
          && !target.querySelector(".receipt-error, form button:disabled")) {
         busy=false;
-        if (active() || waiting()) timer=setTimeout(query,active()?1400:5000);
+        if (active(nextView) || waiting(nextView)) timer=setTimeout(query,active(nextView)?1400:5000);
         return;
       }
       if (data || !pending) {
@@ -505,23 +709,25 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
           notice="已有其他批次在执行，本次未提交";
           noteAction=null;
         }
-        const changed=(data?.completedKeys||[]).some(key=>!receipt?.completedKeys?.includes(key));
+        const prevView=currentView();
+        const changed=(nextView?.completedKeys||[]).some(key=>!prevView?.completedKeys?.includes(key));
         const scanChanged=data && !data.sandbox && (data.id!==receipt?.id || data.scanning!==receipt?.scanning ||
           data.scanError!==receipt?.scanError || changed);
         receipt=data;checked=true;
         // Retain just the opaque ID across reloads, including while waiting
         // for an answer. Never switch a live batch to an unrelated latest one.
-        const watch=(active() || waiting()) ? data.id : "";
+        const viewNow=currentView();
+        const watch=(active(viewNow) || waiting(viewNow)) ? viewNow.id : "";
         if (watch!==pending) remember(watch);
         if (data) retry=null;
-        if (data && noteAction?.id===data.id && !watch) {
-          if (data.items.length && data.items.every(i=>i.state==="done") && !/失败|未执行/.test(data.message)) {
+        if (viewNow && noteAction?.id===viewNow.id && !watch) {
+          if (viewNow.items.length && viewNow.items.every(i=>i.state==="done" || i.state==="submitted") && !/失败|未执行/.test(viewNow.message)) {
             onNoteComplete?.(noteAction.text);
           }
           noteAction=null;
         }
-        if(changed) onComplete(data.completedKeys);
-        if(scanChanged || recovering || changed) onScan?.(data);
+        if(changed) onComplete(nextView.completedKeys);
+        if(scanChanged || recovering || changed) onScan?.(viewNow);
         if(route==="reply") drafts.delete(body.item);
       } else {
         missing=true;error="尚未查到原批次，正在查询原批次";
@@ -554,19 +760,21 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     // The Mac queue validates a single line. Keep line breaks in the draft.
     const text=note.trim().replace(/[\r\n\t]+/g," ");
     if (submitNote && !text) return;
-    if (submitNote && waiting() && !active() && !lost && !missing) {
-      const rows=receipt.items.filter(i=>i.state==="waiting");
+    const viewNow=currentView();
+    if (submitNote && waiting(viewNow) && !active(viewNow) && !lost && !missing) {
+      const rows=viewNow.items.filter(i=>i.state==="waiting");
       if (rows.length!==1 || text.length>180 || noteAction?.text===note) return;
       const item=rows[0];
       lastStart=performance.now();
-      noteAction={id:receipt.id,item:item.id,text:note};
-      return send("reply",{id:receipt.id,item:item.id,revision:item.revision,answer:text});
+      noteAction={id:viewNow.id,item:item.id,text:note};
+      return send("reply",{id:viewNow.id,item:item.id,revision:item.revision,answer:text});
     }
     if(pending || lost || !checked) {
       await query();
       if(pending || lost || !checked || error) return;
     }
-    if(active() || receipt?.items.some(i=>i.state==="waiting")) {paint();return;}
+    const latestView=currentView();
+    if(active(latestView) || waiting(latestView)) {paint();return;}
     if (scanIssue?.()) {
       if (!submitNote && scanIssue() !== "scanning") await retryScan?.();
       return;
@@ -586,14 +794,15 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     const mounted=el("section",{class:"receipt","aria-label":"Run 回执"});
     target=mounted;
     root.querySelector(".wb-scroll")?.prepend(target);
-    if(receipt?.completedKeys?.length) onComplete(receipt.completedKeys);
+    const mountedView=currentView();
+    if(mountedView?.completedKeys?.length) onComplete(mountedView.completedKeys);
     // Applying completed keys may synchronously replace the entire workbench.
     if (target!==mounted) return;
     paint();
     if (!busy) void query();
   }
   function reset() {
-    lastStart=-Infinity;lost=false;sending=false;noteAction=null;notice="";
+    lastStart=-Infinity;lost=false;sending=false;noteAction=null;notice="";lastRenderedView="";
     generation++;pairNotice="";clearTimeout(timer);target=null;receipt=null;busy=false;checked=false;
     error="";device="";retry=null;missing=false;drafts.clear();pending="";storageKey="";ownerSession=null;grant="";
     document.querySelector("dialog.pairing")?.remove();
