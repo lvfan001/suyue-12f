@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.0 */
+/* suyue-shell-v5.4.1 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
 const workspace = mode === "workspace";
 export const pagesGateway = document.querySelector('meta[name="suyue-gateway"]')?.content || "";
@@ -153,7 +153,7 @@ export function gradeWatcher({ enabled, version, probe, download, commit, review
     }).finally(() => {
       if (gen !== session) return;
       running = null;
-      const delay = trailing ? 100 : Math.min(60000, 6000 * 2 ** failures);
+      const delay = trailing ? 100 : Math.min(60000, 3000 * 2 ** failures);
       trailing = false;
       if (visible()) timer = setTimeout(trigger, delay);
     });

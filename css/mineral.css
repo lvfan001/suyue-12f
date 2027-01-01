@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.0 */
+/* suyue-shell-v5.4.1 */
 /* ==========================================================================
  * 苏悦 12F v4.1 — Five-Theme Visual System
  *   1. green      (绿矾 · 晶簇深炭 — rebuilt with AGY /theme 4-tier luminance & specular hairlines)
@@ -1101,6 +1101,39 @@
   padding: calc(clamp(16px, 2.08vw, 34px) + var(--safe-top)) var(--gutter) calc(var(--gutter) + var(--safe-bottom));
 }
 .split-review .distribution { margin: 0; align-items: center; justify-content: space-between; gap: 8px; }
+.review-back { display: flex; gap: 14px; align-items: center; }
+.review-return { display: none; color: var(--key); font-size: 14px; white-space: nowrap; }
+.review-back.is-zoomed .review-return { display: block; }
+.copy-stem {
+  margin-left: auto;
+  padding: 6px 10px;
+  font-size: 13px;
+  color: var(--key);
+  border-radius: 8px;
+  min-height: 36px;
+  white-space: nowrap;
+}
+.copy-stem:hover { background: var(--key-soft); }
+.split-review .original, .is-class-lecture .original > .paper-sheet {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.copy-preview {
+  width: min(94vw, 880px);
+  max-height: 88dvh;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--rule-strong);
+  color: var(--ink);
+  background: var(--surface);
+  overscroll-behavior: contain;
+}
+.copy-preview::backdrop { background: #051326bb; }
+.copy-preview .lecture-top { font-size: 13px; padding-bottom: 12px; gap: 6px; }
+.copy-preview a { color: var(--key); white-space: nowrap; }
+.copy-preview .paper-sheet { overflow: auto; max-height: 74dvh; }
+.copy-preview img { -webkit-touch-callout: default; }
 .split-review .result {
   display: flex;
   align-items: baseline;
@@ -1283,7 +1316,7 @@
 .split-review .locator-help { margin: auto; }
 .split-review .locator-notice { margin: 0 0 4px; }
 .split-review .lecture-bodies:not(.solo) .response:not(.no-answer,.image-failed,.manual-page) .review-locator,
-.split-review .review-locator:not(:has(.page-links)) { display: none; }
+.split-review .review-locator:not(:has(.page-links,.crop-tools)) { display: none; }
 .review-divider {
   position: relative;
   cursor: col-resize;
@@ -1302,8 +1335,14 @@
   .split-review .question-strip button { padding-block: 8px; }
   .review-filters button { min-height: 29px; padding: 0 14px; font-size: 13px; }
 }
+@media (max-width: 1023px), (pointer: coarse) {
+  .review-back { min-height: 36px; gap: 10px; }
+  .review-return { display: block; }
+  .split-review .solo .review-work { cursor: default; }
+}
 @media (max-width: 780px) {
   .split-review { --space: 12px; --sheet-height: 36.4vw; }
+  .split-review .copy-stem { padding-inline: 5px; font-size: 12px; }
   .split-review .result { font-size: 24px; gap: 7px; }
   .split-review .question-strip b { font-size: 11px; }
   .split-review .question-strip button { padding-block: 6px; gap: 3px; border-radius: 7px; }
@@ -1322,6 +1361,12 @@
   .split-review .question-strip button { padding-block: 5px; }
   .split-review .pane { --pad: 2px; border-radius: 8px; }
   .split-review .original > .paper-sheet, .review-work { border-radius: 4px; }
+}
+@media (max-width: 369px) {
+  .split-review .distribution { gap: 4px; }
+  .review-back { gap: 6px; }
+  .split-review .result { font-size: 17px; gap: 4px; }
+  .review-filters button { padding-inline: 6px; }
 }
 
 .lecture-bodies {
@@ -1405,7 +1450,14 @@
   position: relative;
   width: 100%;
   margin: 0 auto;
+  overflow: hidden;
 }
+.scan-layer { width: 100%; }
+.scan-layer.is-ready { position: absolute; left: 50%; top: 50%; }
+.crop-window { overflow: auto; }
+.crop-window img { width: 100%; }
+.crop-tools { margin-left: auto; }
+.crop-tools:empty { display: none; }
 .answer-box {
   position: absolute;
   pointer-events: none;
@@ -1478,6 +1530,14 @@
 }
 .page-tools button { padding: 4px 10px; font-size: 15px; min-height: 30px; }
 .page-tools .fit-page { font-size: 12.5px; padding: 4px 11px; font-weight: 560; }
+.page-turns { display: flex; gap: inherit; }
+.page-tools :is(.rotate-page,.reset-page) { font-size: 13px; border-radius: 8px; }
+.page-tools button:disabled { opacity: .48; }
+@media (max-width: 540px) {
+  .lecture .page-tools { gap: 4px; justify-content: space-between; }
+  .lecture .page-tools button { padding-inline: 7px; min-width: 30px; min-height: 32px; }
+  .lecture .page-tools .page-index { font-size: 11px; padding: 0; }
+}
 .page-tools .page-index { font-size: 12.5px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; padding: 0 4px; }
 .page-tools .page-scale { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 38px; text-align: center; }
 .page-tools-sep { width: 1px; height: 16px; background: var(--rule-strong); margin: 0 2px; }

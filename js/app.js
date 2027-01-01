@@ -1,8 +1,8 @@
-/* suyue-shell-v5.4.0 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.4.0";
-import { createStudio, landscape } from "./studio.js?v=5.4.0";
-import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.4.0";
-import { parseAndStripClaimHash, parseClaimLink, createDirectGateway } from "./direct-gateway.js?v=5.4.0";
+/* suyue-shell-v5.4.1 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.4.1";
+import { createStudio, landscape } from "./studio.js?v=5.4.1";
+import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.4.1";
+import { parseAndStripClaimHash, parseClaimLink, createDirectGateway } from "./direct-gateway.js?v=5.4.1";
 import {
   viewBox,
   shell,
@@ -12,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.4.0";
+} from "./floorplan-data.js?v=5.4.1";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -25,7 +25,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.4.0";
+} from "./crypto.js?v=5.4.1";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -39,7 +39,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.4.0";
+} from "./proxy-client.js?v=5.4.1";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -52,16 +52,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.4.0";
-import { createPreferences } from "./preferences.js?v=5.4.0";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.4.0";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.4.0";
+} from "./routing.js?v=5.4.1";
+import { createPreferences } from "./preferences.js?v=5.4.1";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.4.1";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.4.1";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.4.0";
+} from "./analytics.js?v=5.4.1";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -78,7 +78,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.4.0";
+} from "./workbench.js?v=5.4.1";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const lite = location.pathname.startsWith("/suyue-12f-lite/");
@@ -2037,7 +2037,14 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   const isDirect = Boolean(options.directGateway);
   const incremental = preserveSelection && dom.shellEl && (isDirect || siteMode === "private");
   const version = state.schedule?.workbench?.syncVersion;
-  if (incremental && version && !newerSnapshot(schedule.workbench?.syncVersion, version)) return;
+  const nextVersion = schedule.workbench?.syncVersion;
+  if (incremental && version) {
+    if (!nextVersion || newerSnapshot(version, nextVersion)) return false;
+    if (!newerSnapshot(nextVersion, version)) {
+      const recovering = (state.directOffline && !options.offline) || Boolean(state.workbenchUi.scanError);
+      if (!recovering) return true;
+    }
+  }
   if (incremental && isDirect) void directGateway.cacheSnapshot(schedule);
   if (incremental) studio.noteGrades(state.analyticsData, schedule.analytics);
   const panelScroll = preserveSelection ? dom.panelStage?.scrollTop : 0;
@@ -2063,7 +2070,11 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   state.guestMode = !isDirect && !envelope && !aesKey;
   state.authMode = isDirect ? "direct_gateway" : state.guestMode ? "guest_local" : "owner_offline";
   state.directOffline = isDirect ? Boolean(options.offline) : false;
-  state.workbenchUi.scanError = null;
+  state.workbenchUi.scanError = schedule.workbench?.scanError || null;
+  if (!options.offline && !state.workbenchUi.scanError) {
+    state.refreshError = "";
+    document.getElementById("grade-sync-status")?.remove();
+  }
   state.liveSession = null;
   state.envelope = envelope;
   state.envelopeSha256 = "";
@@ -3988,12 +3999,13 @@ async function readLatestSnapshot() {
   }
 }
 
-async function failedRefresh(error, gen) {
+async function failedRefresh(error, gen, reqSeq = null) {
   if (!state.unlocked || gen !== state.unlockGeneration) return false;
+  if (reqSeq !== null && reqSeq !== latestLiveRefreshSeq) return false;
   if (["not_logged_in", "browser_unavailable", "browser_timeout", "incomplete_scan", "scan_failed"].includes(error?.code)) {
     await readLatestSnapshot();
   }
-  if (state.unlocked && gen === state.unlockGeneration) {
+  if (state.unlocked && gen === state.unlockGeneration && (reqSeq === null || reqSeq === latestLiveRefreshSeq)) {
     state.workbenchUi.scanError = error?.code || "offline";
     if (state.activeStage === "workbench") updateUI();
   }
@@ -4001,35 +4013,39 @@ async function failedRefresh(error, gen) {
 }
 
 let bridgeRequest;
+let latestLiveRefreshSeq = 0;
 function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null) {
   if (directGateway.isActive()) {
     if (!forceRefresh) return Promise.resolve(false);
     const gen = state.unlockGeneration;
-    if (!navigator.onLine) return failedRefresh(null, gen);
+    const reqSeq = ++latestLiveRefreshSeq;
+    if (!navigator.onLine) return failedRefresh(null, gen, reqSeq);
     return directGateway.request("refresh").then((fresh) => {
-      if (!state.unlocked || gen !== state.unlockGeneration || !fresh?.schedule) return false;
-      applyUnlockedSchedule(fresh.schedule, null, null, true, { directGateway: true, offline: false });
-      return true;
-    }).catch(error => failedRefresh(error, gen));
+      if (!state.unlocked || gen !== state.unlockGeneration || reqSeq !== latestLiveRefreshSeq || !fresh?.schedule) return false;
+      if (fresh.schedule?.workbench?.scanError) {
+        return failedRefresh({ code: fresh.schedule.workbench.scanError }, gen, reqSeq);
+      }
+      const applied = applyUnlockedSchedule(fresh.schedule, null, null, true, { directGateway: true, offline: false });
+      return applied !== false;
+    }).catch(error => failedRefresh(error, gen, reqSeq));
   }
   if (workspace && state.liveSession) return forceRefresh ? refreshLiveTeacherSession({silentToast:true}) : Promise.resolve(false);
   if (siteMode && !state.guestMode) {
     if(!forceRefresh) return Promise.resolve(false);
     const gen=state.unlockGeneration;
+    const reqSeq = ++latestLiveRefreshSeq;
     return runs.request("refresh").then(async fresh=>{
-      if(!state.unlocked || gen!==state.unlockGeneration) return false;
-      if (pagesGateway) {
-        const data=await decryptSchedule(fresh.envelope,state.aesKey);
-        if(!state.unlocked || gen!==state.unlockGeneration) return false;
-        applyUnlockedSchedule(data,fresh.envelope,state.aesKey,true);
-        return true;
-      }
-      const env=await fetchEnvelope();
+      if(!state.unlocked || gen!==state.unlockGeneration || reqSeq !== latestLiveRefreshSeq) return false;
+      const env = fresh?.envelope || (pagesGateway ? null : await fetchEnvelope());
+      if (!env) return false;
       const data=await decryptSchedule(env,state.aesKey);
-      if(!state.unlocked || gen!==state.unlockGeneration) return false;
-      applyUnlockedSchedule(data,env,state.aesKey,true);
-      return true;
-    }).catch(error => failedRefresh(error, gen));
+      if(!state.unlocked || gen!==state.unlockGeneration || reqSeq !== latestLiveRefreshSeq) return false;
+      if (data?.workbench?.scanError) {
+        return failedRefresh({ code: data.workbench.scanError }, gen, reqSeq);
+      }
+      const applied = applyUnlockedSchedule(data,env,state.aesKey,true);
+      return applied !== false;
+    }).catch(error => failedRefresh(error, gen, reqSeq));
   }
   const cfg = state.bridgeConfig;
   if (bridgeRequest?.cfg === cfg && (!forceRefresh || bridgeRequest.forceRefresh)) return bridgeRequest.promise;
