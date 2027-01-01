@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.6 */
+/* suyue-shell-v5.5.0 */
 const LITE_PREFIX = globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "";
 const DB_NAME = LITE_PREFIX + "suyue-direct-device-v1";
 export const PENDING_CLAIM_KEY = LITE_PREFIX + "suyue-pending-claim-v1";
@@ -6,6 +6,7 @@ const DB_VERSION = 1;
 const STORE_NAME = "device";
 const IDENTITY_KEY = "identity";
 const SNAPSHOT_KEY = "snapshot";
+export const DIRECT_LOCK_KEY = "suyue-12f-direct-locked";
 
 const utf8 = (text) => new TextEncoder().encode(text);
 const fromUtf8 = (bytes) => new TextDecoder().decode(bytes);
@@ -151,11 +152,18 @@ async function readIdentity() {
   }
 }
 
-async function writeEncryptedSnapshot(cacheKey, schedule) {
+async function writeEncryptedSnapshot(device, schedule) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const plaintext = utf8(JSON.stringify(schedule));
-  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, cacheKey, plaintext);
-  await idbOp("readwrite", (s) => s.put({ iv, ct, savedAt: Date.now() }, SNAPSHOT_KEY));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, device.cacheKey, plaintext);
+  await idbOp("readwrite", (store) => {
+    const current = store.get(IDENTITY_KEY);
+    current.onsuccess = () => {
+      if (current.result?.deviceId === device.deviceId && current.result.gatewayOrigin === device.gatewayOrigin) {
+        store.put({ iv, ct, savedAt: Date.now() }, SNAPSHOT_KEY);
+      }
+    };
+  });
 }
 
 async function readEncryptedSnapshot(cacheKey) {
@@ -189,13 +197,14 @@ const ERROR_MESSAGES = {
   unavailable: "Mac 暂时无法读取 VA",
 };
 
-export function createDirectGateway({ onRevoked } = {}) {
+export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
   let identity = null;
   let sessionToken = "";
   let sessionExpiresAt = 0;
   let online = false;
   let siteMode = "private";
   let authInFlight = null;
+  let sessionGeneration = 0;
   const objectUrls = new Set();
 
   function revokeObjectUrls() {
@@ -206,6 +215,7 @@ export function createDirectGateway({ onRevoked } = {}) {
   }
 
   async function wipeLocal() {
+    sessionGeneration += 1;
     identity = null;
     sessionToken = "";
     sessionExpiresAt = 0;
@@ -223,9 +233,10 @@ export function createDirectGateway({ onRevoked } = {}) {
     return err;
   }
 
-  async function rawFetch(origin, path, { method = "GET", body, headers = {}, timeoutMs = 20000 } = {}) {
+  async function rawFetch(origin, path, { method = "GET", body, headers = {}, timeoutMs = 20000,
+                                      contentType = "application/json" } = {}) {
     const reqHeaders = { ...headers };
-    if (body !== undefined) reqHeaders["Content-Type"] = "application/json";
+    if (body !== undefined) reqHeaders["Content-Type"] = contentType;
     return fetch(origin + path, {
       method,
       mode: "cors",
@@ -239,17 +250,34 @@ export function createDirectGateway({ onRevoked } = {}) {
     });
   }
 
-  async function authenticate() {
+  async function authPost(device, path, body, timeoutMs) {
+    const options = { method: "POST", body, timeoutMs };
+    if (fastStartup && path === "/pages/v1/auth/challenge") {
+      const response = await rawFetch(device.gatewayOrigin, path, {
+        ...options, contentType: "text/plain;charset=UTF-8",
+      });
+      if (response.status !== 400) return response;
+      const error = await response.clone().json().catch(() => null);
+      if (error?.error !== "invalid_content_type") return response;
+    }
+    return rawFetch(device.gatewayOrigin, path, options);
+  }
+
+  async function authenticate(startupCache = null) {
     if (!identity) identity = await readIdentity();
     if (!identity) throw makeError("device_unknown", "设备未绑定", 401);
     if (authInFlight) return authInFlight;
-    authInFlight = (async () => {
-      const chRes = await rawFetch(identity.gatewayOrigin, "/pages/v1/auth/challenge", {
-        method: "POST",
-        body: { deviceId: identity.deviceId },
-        timeoutMs: 12000,
-      });
+    const device = identity;
+    const generation = sessionGeneration;
+    const checkIdentity = () => {
+      if (identity !== device || sessionGeneration !== generation) {
+        throw makeError("device_unknown", "设备未绑定", 401);
+      }
+    };
+    const attempt = (async () => {
+      const chRes = await authPost(device, "/pages/v1/auth/challenge", { deviceId: device.deviceId }, 12000);
       const chJson = await chRes.json().catch(() => ({}));
+      checkIdentity();
       if (!chRes.ok) {
         const code = chJson.error || "unauthorized";
         if (code === "device_revoked" || code === "device_unknown") {
@@ -259,44 +287,59 @@ export function createDirectGateway({ onRevoked } = {}) {
         throw makeError(code, "设备验证失败，请重试", chRes.status);
       }
       const { challengeId, challenge } = chJson;
-      const payload = utf8(`suyue-v5-auth\n${location.origin}\n${identity.deviceId}\n${challengeId}\n${challenge}`);
+      const payload = utf8(`suyue-v5-auth\n${location.origin}\n${device.deviceId}\n${challengeId}\n${challenge}`);
       const sigBuf = await crypto.subtle.sign(
         { name: "ECDSA", hash: "SHA-256" },
-        identity.privateKey,
+        device.privateKey,
         payload,
       );
       const signature = b64urlEncode(new Uint8Array(sigBuf));
-      const vRes = await rawFetch(identity.gatewayOrigin, "/pages/v1/auth/verify", {
+      const body = { deviceId: device.deviceId, challengeId, signature };
+      if (startupCache) {
+        const version = (await startupCache)?.schedule?.workbench?.syncVersion;
+        body.startupVersion = /^\d{1,20}$/.test(version || "") ? String(version) : "";
+      }
+      checkIdentity();
+      const vRes = await rawFetch(device.gatewayOrigin, "/pages/v1/auth/verify", {
         method: "POST",
-        body: { deviceId: identity.deviceId, challengeId, signature },
-        timeoutMs: 12000,
+        body,
+        contentType: fastStartup && chJson.simpleAuth === true ? "text/plain;charset=UTF-8" : "application/json",
+        timeoutMs: startupCache ? 18000 : 12000,
       });
       const vJson = await vRes.json().catch(() => ({}));
+      checkIdentity();
       if (!vRes.ok || !vJson.token) {
         const code = vJson.error || "unauthorized";
-        if (code === "device_revoked") {
+        if (code === "device_revoked" || code === "device_unknown") {
           await wipeLocal();
-          onRevoked?.(ERROR_MESSAGES.device_revoked);
+          onRevoked?.(ERROR_MESSAGES[code]);
         }
         throw makeError(code, "设备验证失败，请重试", vRes.status);
       }
       sessionToken = vJson.token;
-      sessionExpiresAt = Date.now() + Math.max(60, (Number(vJson.expiresIn) || 1800) - 30) * 1000;
+      sessionExpiresAt = Date.now() + Math.max(0, (Number(vJson.expiresIn) || 1800) - 30) * 1000;
       if (vJson.label) identity.label = vJson.label;
       online = true;
-      return sessionToken;
+      return vJson;
     })().finally(() => {
-      authInFlight = null;
+      if (authInFlight === attempt) authInFlight = null;
     });
+    authInFlight = attempt;
     return authInFlight;
   }
 
   async function apiFetch(path, { method = "GET", body, timeoutMs = 20000, expectBlob = false } = {}, retried = false) {
+    const generation = sessionGeneration;
+    const checkSession = () => {
+      if (generation !== sessionGeneration) throw makeError("device_unknown", "设备未绑定", 401);
+    };
     if (!identity) identity = await readIdentity();
     if (!identity) throw makeError("device_unknown", "设备未绑定", 401);
+    checkSession();
     if (!sessionToken || Date.now() >= sessionExpiresAt) {
       await authenticate();
     }
+    checkSession();
     let res;
     try {
       res = await rawFetch(identity.gatewayOrigin, path, {
@@ -311,6 +354,7 @@ export function createDirectGateway({ onRevoked } = {}) {
       err.code = cause?.name === "TimeoutError" ? "timeout" : "offline";
       throw err;
     }
+    checkSession();
     if (res.status === 401 && !retried) {
       sessionToken = "";
       sessionExpiresAt = 0;
@@ -319,6 +363,7 @@ export function createDirectGateway({ onRevoked } = {}) {
     }
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
+      checkSession();
       const code = errJson.error || "gateway_error";
       if (res.status === 403 && code === "device_revoked") {
         await wipeLocal();
@@ -326,9 +371,10 @@ export function createDirectGateway({ onRevoked } = {}) {
       }
       throw makeError(code, errJson.error, res.status);
     }
+    const payload = await (expectBlob ? res.blob() : res.json());
+    checkSession();
     online = true;
-    if (expectBlob) return res.blob();
-    return res.json();
+    return payload;
   }
 
   async function hasDevice() {
@@ -422,31 +468,54 @@ export function createDirectGateway({ onRevoked } = {}) {
     return bootstrap();
   }
 
-  async function bootstrap() {
+  async function bootstrap({ allowOffline = true } = {}) {
     if (!identity) identity = await readIdentity();
     if (!identity) throw makeError("device_unknown", "设备未绑定", 401);
+    const device = identity;
+    const generation = sessionGeneration;
+    const readCache = () => readEncryptedSnapshot(device.cacheKey).catch(() => null);
+    const startupCache = fastStartup ? readCache() : null;
     try {
-      const data = await apiFetch("/pages/v1/bootstrap", { method: "GET", timeoutMs: 18000 });
-      if (!data?.schedule) throw makeError("invalid_bootstrap", "课表数据无效", 500);
+      let data;
+      if (startupCache && navigator.onLine === false) throw makeError("offline");
+      if (startupCache && (!sessionToken || Date.now() >= sessionExpiresAt)) {
+        data = (await authenticate(startupCache)).bootstrap;
+      }
+      data ??= await apiFetch("/pages/v1/bootstrap", { method: "GET", timeoutMs: 18000 });
+      if (identity !== device || generation !== sessionGeneration ||
+          (data.deviceId && data.deviceId !== device.deviceId)) {
+        throw makeError("device_unknown", "设备未绑定", 401);
+      }
+      let schedule = data.schedule;
+      if (data.unchanged && startupCache) {
+        const cached = (await startupCache)?.schedule;
+        if (data.unchanged === cached?.workbench?.syncVersion) schedule = cached;
+      }
+      if (identity !== device || generation !== sessionGeneration) throw makeError("device_unknown", "设备未绑定", 401);
+      if (!schedule) throw makeError("invalid_bootstrap", "课表数据无效", 500);
       online = true;
       siteMode = data.siteMode || "private";
       if (data.deviceLabel) identity.label = data.deviceLabel;
-      try {
-        await writeEncryptedSnapshot(identity.cacheKey, data.schedule);
-      } catch {}
+      if (data.schedule) {
+        const saved = cacheSnapshot(data.schedule);
+        if (!fastStartup) await saved;
+      }
       return {
         ok: true,
         offline: false,
-        schedule: data.schedule,
+        schedule,
         enableRun: Boolean(data.enableRun),
         deviceLabel: identity.label,
         siteMode,
       };
     } catch (err) {
-      if (err?.code === "device_revoked" || err?.code === "device_unknown") throw err;
+      if (!allowOffline || identity !== device || err?.code === "device_revoked" || err?.code === "device_unknown") throw err;
+      // A response denying authorization is never permission to read cached data.
+      // On the official shell, require a browser-declared offline state to use it.
+      if (fastStartup && navigator.onLine !== false) throw err;
       online = false;
-      const cached = await readEncryptedSnapshot(identity.cacheKey).catch(() => null);
-      if (cached?.schedule) {
+      const cached = await (startupCache || readCache());
+      if (identity === device && generation === sessionGeneration && cached?.schedule) {
         return {
           ok: true,
           offline: true,
@@ -465,14 +534,35 @@ export function createDirectGateway({ onRevoked } = {}) {
   // overwrite the cache until the caller has accepted the version.
   let cacheWrites = Promise.resolve();
   function cacheSnapshot(schedule) {
-    const key = identity?.cacheKey;
+    const device = identity;
     cacheWrites = cacheWrites.then(() => {
-      if (key && key === identity?.cacheKey) return writeEncryptedSnapshot(key, schedule);
+      if (device && device === identity) return writeEncryptedSnapshot(device, schedule);
     }).catch(() => {});
     return cacheWrites;
   }
 
   async function request(route, body = {}) {
+    if (route === "foreground") {
+      if (fastStartup && identity && sessionToken && Date.now() < sessionExpiresAt) {
+        const generation = sessionGeneration;
+        const response = await rawFetch(identity.gatewayOrigin, "/pages/v1/auth/foreground", {
+          method: "POST",
+          contentType: "text/plain;charset=UTF-8",
+          body: { token: sessionToken, knownVersion: body.knownVersion },
+          timeoutMs: 10000,
+        });
+        const result = await response.json().catch(() => null);
+        if (generation !== sessionGeneration) throw makeError("device_unknown", "设备未绑定", 401);
+        if (response.ok && result) return result;
+        if (response.status === 403 && result?.error === "device_revoked") {
+          await wipeLocal();
+          onRevoked?.(ERROR_MESSAGES.device_revoked);
+          throw makeError("device_revoked", "", response.status);
+        }
+        // The authenticated changes route handles expired sessions and revocation.
+      }
+      return apiFetch("/pages/v1/changes", { timeoutMs: 10000 });
+    }
     if (route === "changes") return apiFetch("/pages/v1/changes", { timeoutMs: 10000 });
     if (route === "snapshot") return apiFetch("/pages/v1/bootstrap", { timeoutMs: 18000 });
     if (route === "start") {
@@ -522,6 +612,21 @@ export function createDirectGateway({ onRevoked } = {}) {
       return res.data;
     }
     if (route === "logout") {
+      if (fastStartup) {
+        const device = identity;
+        const token = sessionToken;
+        sessionGeneration += 1;
+        authInFlight = null;
+        sessionToken = "";
+        sessionExpiresAt = 0;
+        online = false;
+        if (device && token) {
+          await rawFetch(device.gatewayOrigin, "/pages/v1/device/logout", {
+            method: "POST", body: {}, headers: { Authorization: "Bearer " + token }, timeoutMs: 5000,
+          }).catch(() => {});
+        }
+        return true;
+      }
       try {
         await apiFetch("/pages/v1/device/logout", { method: "POST", body: {}, timeoutMs: 5000 });
       } catch {}
@@ -566,4 +671,29 @@ export function createDirectGateway({ onRevoked } = {}) {
     wipeLocal,
     revokeObjectUrls,
   };
+}
+
+let preparedStartup = null;
+let preparedGateway = null;
+let preparedRevoked;
+
+// This module can run before the larger app graph. A claim or explicit lock
+// belongs to the app, which alone decides whether to display any result.
+if (globalThis.location?.pathname?.startsWith("/suyue-12f/") &&
+    globalThis.document && !document.querySelector('meta[name="suyue-mode"],meta[name="suyue-gateway"]') &&
+    !location.hash.startsWith("#claim=")) {
+  try {
+    if (!localStorage.getItem(DIRECT_LOCK_KEY) && !sessionStorage.getItem(PENDING_CLAIM_KEY)) {
+      preparedGateway = createDirectGateway({ fastStartup: true, onRevoked: reason => preparedRevoked?.(reason) });
+      preparedStartup = preparedGateway.hasDevice()
+        .then(found => found ? preparedGateway.bootstrap() : null)
+        .then(value => ({ value }), error => ({ error }));
+    }
+  } catch {}
+}
+
+export function takePreparedStartup(onRevoked) {
+  if (!preparedGateway) return null;
+  preparedRevoked = onRevoked;
+  return { gateway: preparedGateway, result: preparedStartup };
 }

@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.6 */
+/* suyue-shell-v5.5.0 */
 const weekdays = "一二三四五六日";
 const modes = { offline: "线下", online: "线上" };
 const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
@@ -202,7 +202,7 @@ export function renderTimeline(root, {
   }, children);
   const meta = el("div", { class: "time-meta" }, [
     el("h1", { text: title, "aria-live": "polite" }),
-    el("span", { text: `${total} 节` }),
+    isWeek ? null : el("span", { text: `${total} 节` }),
   ]);
   const unit = { day: "天", week: "周", month: "月" }[mode];
   const controls = el("div", { class: "time-controls" }, [
@@ -229,7 +229,7 @@ export function renderTimeline(root, {
   const legend = el("div", { class: "time-legend" }, Object.entries(modes).map(([id, text]) =>
     el("span", { class: "time-color is-" + id, text })));
   const header = el("header", { class: "time-header" }, [
-    !isDesktop && onBack ? button("time-back", "返回课表", onBack, [icon("chevron-left", 17), "课表"]) : null,
+    !isDesktop && onBack ? button("time-back", "返回课表", onBack, [icon("chevron-left", 17)], { title: "返回课表" }) : null,
     meta, controls, zoomControls, legend, switches,
     button("time-download", "下载本月课表 PDF", download, [icon("download")]),
     filter ? button("time-filter", "清除时间轴学生筛选", clearFilter, [filter, icon("close", 14)]) : null,
@@ -463,10 +463,12 @@ export function renderTimeline(root, {
 
   columns.forEach(({ day, lessons }, index) => {
     const active = day === selected;
-    heads.append(button("time-heading", dateLabel(day, lessons), openDay(day), [
-      el("span", { class: "time-date", text: String(Number(day.slice(8))) }),
-      el("span", { text: "周" + weekdays[(new Date(day).getUTCDay() + 6) % 7] }),
-      el("small", { text: enabled(day) ? `${lessons.length}节` : "未同步" }),
+    const weekday = "周" + weekdays[(new Date(day).getUTCDay() + 6) % 7];
+    const date = el("span", { class: "time-date", text: String(Number(day.slice(8))) });
+    const week = el("span", { class: "time-weekday", text: weekday });
+    heads.append(button("time-heading", isWeek ? [shortDate(day), weekday, !enabled(day) && "未同步"]
+      .filter(Boolean).join("，") : dateLabel(day, lessons), openDay(day), isWeek ? [week, date] : [
+      date, week, el("small", { text: enabled(day) ? `${lessons.length}节` : "未同步" }),
     ], dateAttrs(day)));
     const col = el("div", {
       class: "time-column" + (active ? " is-selected" : "") + (enabled(day) ? "" : " is-outside"),

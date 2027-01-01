@@ -1,8 +1,8 @@
-/* suyue-shell-v5.4.6 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.4.6";
-import { createStudio, landscape } from "./studio.js?v=5.4.6";
-import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.4.6";
-import { parseAndStripClaimHash, parseClaimLink, createDirectGateway } from "./direct-gateway.js?v=5.4.6";
+/* suyue-shell-v5.5.0 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.5.0";
+import { createStudio, landscape } from "./studio.js?v=5.5.0";
+import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.5.0";
+import { parseAndStripClaimHash, parseClaimLink, createDirectGateway, takePreparedStartup, DIRECT_LOCK_KEY } from "./direct-gateway.js?v=5.5.0";
 import {
   viewBox,
   shell,
@@ -12,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.4.6";
+} from "./floorplan-data.js?v=5.5.0";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -25,7 +25,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.4.6";
+} from "./crypto.js?v=5.5.0";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -39,7 +39,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.4.6";
+} from "./proxy-client.js?v=5.5.0";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -52,16 +52,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.4.6";
-import { createPreferences } from "./preferences.js?v=5.4.6";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.4.6";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.4.6";
+} from "./routing.js?v=5.5.0";
+import { createPreferences } from "./preferences.js?v=5.5.0";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.5.0";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.5.0";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.4.6";
+} from "./analytics.js?v=5.5.0";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -78,12 +78,13 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.4.6";
+} from "./workbench.js?v=5.5.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const lite = location.pathname.startsWith("/suyue-12f-lite/");
 const workspace = siteMode === "workspace";
 const directShell = !siteMode && !pagesGateway;
+const officialDirectStartup = directShell && location.pathname.startsWith("/suyue-12f/");
 const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const editionKey = key => lite ? "lite:"+key : key;
 const tabSession = editionKey("suyue-workspace-session");
@@ -100,6 +101,11 @@ const MAX_SCALE = 3.2;
 const AXIS_START_MIN = 8 * 60;  // 08:00
 const AXIS_END_MIN = 22 * 60;   // 22:00
 const AXIS_SPAN_MIN = AXIS_END_MIN - AXIS_START_MIN; // 840 min
+const OCCUPANCY_END_MIN = 22 * 60 + 30;
+const OCCUPANCY_SPAN_MIN = OCCUPANCY_END_MIN - AXIS_START_MIN;
+const REGULAR_LESSON_SLOTS = [
+  ["10:30", "12:30"], ["13:30", "15:30"], ["16:00", "18:00"], ["18:30", "20:30"],
+].map(slot => slot.map(parseHhmmToMin));
 const AXIS_TICKS = ["08:00", "11:30", "15:00", "18:30", "22:00"];
 const largeRooms = rooms.filter(room => room.roomSize === "large");
 const layerOptions = [
@@ -384,16 +390,101 @@ function openPrivateSite(hash = "") {
   return true;
 }
 
-const directGateway = createDirectGateway({
+const directOptions = {
+  fastStartup: officialDirectStartup,
   onRevoked: (reason) => {
     if (state.unlocked || state.unlocking) {
       void lockApp(false, reason || "本机设备绑定已解除，请重新打开认领链接");
     }
   },
-});
+};
+const preparedDirect = officialDirectStartup ? takePreparedStartup(directOptions.onRevoked) : null;
+const directGateway = preparedDirect?.gateway || createDirectGateway(directOptions);
+
+function directLock(value) {
+  if (!officialDirectStartup) return false;
+  try {
+    if (value === true) localStorage.setItem(DIRECT_LOCK_KEY, "yes");
+    if (value === false) localStorage.removeItem(DIRECT_LOCK_KEY);
+    return localStorage.getItem(DIRECT_LOCK_KEY) === "yes";
+  } catch { return false; }
+}
+
+let directForegroundCheck = null;
+let directVisibilityRevision = 0;
+function concealDirectView() {
+  if (officialDirectStartup && state.authMode === "direct_gateway") {
+    directVisibilityRevision += 1;
+    document.body.style.display = "none";
+  }
+}
+
+function revealDirectView() {
+  if (!officialDirectStartup || document.body.style.display !== "none") return;
+  document.body.style.removeProperty("display");
+}
+
+async function revalidateDirectView() {
+  if (!officialDirectStartup || document.body.style.display !== "none") return "already_visible";
+  const visibility = directVisibilityRevision;
+  if (directForegroundCheck?.visibility === visibility) return directForegroundCheck.promise;
+  const generation = state.unlockGeneration;
+  const sameView = () => state.unlocked && state.unlockGeneration === generation &&
+    directVisibilityRevision === visibility && document.visibilityState === "visible";
+  const current = () => sameView() && !directLock();
+  const promise = (async () => {
+    try {
+      if (directLock()) {
+        await lockApp(false);
+        return false;
+      }
+      const knownVersion = state.schedule?.workbench?.syncVersion;
+      const info = navigator.onLine ? await directGateway.request("foreground", {
+        knownVersion: /^\d{1,20}$/.test(knownVersion || "") ? knownVersion : undefined,
+      }) : null;
+      if (!current()) return false;
+      if (info) {
+        if (!/^\d{1,20}$/.test(info.version || "") || newerSnapshot(knownVersion, info.version)) {
+          throw new Error("课表版本校验失败，请重试");
+        }
+        if (newerSnapshot(info.version, state.schedule?.workbench?.syncVersion)) {
+          const payload = info.schedule ? info : await directGateway.request("snapshot");
+          if (!current()) return false;
+          const next = payload.schedule?.workbench?.syncVersion;
+          if (!/^\d{1,20}$/.test(next || "") || newerSnapshot(info.version, next)) {
+            throw new Error("未能取得最新课表，请重试");
+          }
+          if (newerSnapshot(next, state.schedule?.workbench?.syncVersion)) commitGradeSnapshot(payload);
+        }
+      }
+      updateDirectFreshness();
+      revealDirectView();
+      if (info) void gradeUpdates.trigger(info);
+      return "revalidated";
+    } catch (error) {
+      if (sameView()) {
+        await lockApp(false, error?.message || "连接失败，请重新验证设备");
+      }
+      return false;
+    }
+  })().finally(() => {
+    if (directForegroundCheck?.promise === promise) directForegroundCheck = null;
+  });
+  directForegroundCheck = { visibility, promise };
+  return promise;
+}
+
+function updateDirectFreshness() {
+  if (!dom.directFreshness) return;
+  const offline = state.directOffline || !navigator.onLine;
+  const text = offline ? "离线 · 上次课表" : "";
+  dom.directFreshness.textContent = text;
+  dom.directFreshness.hidden = !text;
+}
 
 async function revokeDirectDevice() {
   await directGateway.revokeSelf();
+  directLock(false);
   await lockApp(false, "已解除本机绑定，请使用新的认领链接");
 }
 
@@ -525,6 +616,13 @@ function paintGradeChange() {
   }
 }
 
+function commitGradeSnapshot({schedule, envelope}) {
+  if (!schedule.analytics?.homeworks || !schedule.workbench?.homeworks ||
+      Date.parse(schedule.generatedAt) < Date.parse(state.schedule.generatedAt)) throw new Error("课表版本校验失败，请重试");
+  applyUnlockedSchedule(schedule, envelope || null, state.aesKey, true,
+    {directGateway: state.authMode === "direct_gateway", automatic: true});
+}
+
 const gradeUpdates = gradeWatcher({
   enabled: liveGrades,
   version: () => state.schedule?.workbench?.syncVersion,
@@ -534,12 +632,7 @@ const gradeUpdates = gradeWatcher({
     const envelope = await fetchEnvelope();
     return { schedule: await decryptSchedule(envelope, state.aesKey), envelope };
   },
-  commit: ({schedule, envelope}) => {
-    if (!schedule.analytics?.homeworks || !schedule.workbench?.homeworks ||
-        Date.parse(schedule.generatedAt) < Date.parse(state.schedule.generatedAt)) throw new Error("stale_snapshot");
-    applyUnlockedSchedule(schedule, envelope || null, state.aesKey, true,
-      {directGateway: state.authMode === "direct_gateway", automatic: true});
-  },
+  commit: commitGradeSnapshot,
   review: () => studio.syncReview(state.analyticsData),
   status: issue => {
     if (!liveGrades()) return;
@@ -548,6 +641,7 @@ const gradeUpdates = gradeWatcher({
       state.bridgeInfo.reachable = state.bridgeInfo.authenticated = true;
       if (state.activeStage === "workbench") paintGradeChange();
     }
+    updateDirectFreshness();
     const alert = document.getElementById("grade-sync-status");
     if (!issue) { alert?.remove(); return; }
     const message = issue === "not_logged_in" ? "成绩暂未同步，请在 Mac 登录 VA" : "成绩同步延迟，保留上次数据并自动重试";
@@ -806,6 +900,8 @@ function createIconSvg(name, size = 18) {
     svg.appendChild(svgEl("path", { d: "M10.6 10.6a2 2 0 0 0 2.8 2.8" }));
     svg.appendChild(svgEl("path", { d: "M9.9 5.2A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.3 4.3" }));
     svg.appendChild(svgEl("path", { d: "M6.6 6.6A17.2 17.2 0 0 0 2 12s3.5 7 10 7a10.4 10.4 0 0 0 4.3-.9" }));
+  } else if (name === "clock") {
+    svg.append(svgEl("circle", { cx: 12, cy: 12, r: 8.5 }), svgEl("path", { d: "M12 7.5V12l3 2" }));
   } else if (name === "chevron-down") {
     svg.appendChild(svgEl("path", { d: "M6 9l6 6 6-6" }));
   } else if (name === "chevron-left") {
@@ -2071,6 +2167,7 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   state.guestMode = !isDirect && !envelope && !aesKey;
   state.authMode = isDirect ? "direct_gateway" : state.guestMode ? "guest_local" : "owner_offline";
   state.directOffline = isDirect ? Boolean(options.offline) : false;
+  if (document.visibilityState !== "visible") concealDirectView();
   state.workbenchUi.scanError = schedule.workbench?.scanError || null;
   if (!options.offline && !state.workbenchUi.scanError) {
     state.refreshError = "";
@@ -2086,6 +2183,7 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   }
   state.aesKey = aesKey;
   state.schedule = schedule;
+  if (isDirect) updateDirectFreshness();
   state.studentsById = new Map(schedule.students.map((s) => [s.id, s]));
 
   if (isDirect) {
@@ -2431,6 +2529,7 @@ async function lockApp(broadcast = true, errorMessage = "") {
   gradeUpdates.stop();
   composing = deferredPaint = false;
   if (directGateway.isActive()) {
+    if (broadcast) directLock(true);
     void directGateway.request("logout").catch(() => {});
     directGateway.revokeObjectUrls();
   }
@@ -2512,6 +2611,7 @@ async function lockApp(broadcast = true, errorMessage = "") {
   document.removeEventListener("pointerdown", handleGlobalPointerDown);
   dom = {};
   appRoot.replaceChildren();
+  revealDirectView();
   if (prevAuthMode === "teacher_live") {
     if (!workspace) clearProxySession(LIVE_SESSION_KEY, LIVE_CACHE_KEY);
   } else if (!wasGuest && !pagesGateway) {
@@ -2922,10 +3022,17 @@ function renderUnlockScreen(initialError = "", mode = "teacher", retryClaim = nu
         class: "unlock-submit",
         "data-action": "resume-direct-gateway",
         onClick: async () => {
+          if (state.unlocking) return;
+          const generation = ++state.unlockGeneration;
+          state.unlocking = true;
           try {
-            const res = await directGateway.bootstrap();
+            const res = await directGateway.bootstrap({ allowOffline: !directLock() });
+            if (generation !== state.unlockGeneration) return;
+            directLock(false);
             applyUnlockedSchedule(res.schedule, null, null, false, { directGateway: true, offline: res.offline });
           } catch (err) {
+            if (generation !== state.unlockGeneration) return;
+            state.unlocking = false;
             errorEl.textContent = err?.message || "恢复连接失败，请重试";
           }
         },
@@ -3298,6 +3405,15 @@ function showStudio(id) {
   state.subView=state.roomOpenedFrom=null;
   updateUI();
 }
+function crystalMark() {
+  return htmlEl("span", { class: "crystal-mark-pair" }, [
+    htmlEl("img", { class: "crystal-mark crystal-mark-dark", src: "./icons/crystal-mark-dark.png",
+      alt: "", width: 36, height: 36, draggable: "false" }),
+    htmlEl("img", { class: "crystal-mark crystal-mark-light", src: "./icons/crystal-mark-light.png",
+      alt: "", width: 36, height: 36, draggable: "false" }),
+  ]);
+}
+
 function createDesktopRail() {
   const scheduleBtn = htmlEl("button", {
     type: "button",
@@ -3349,10 +3465,7 @@ function createDesktopRail() {
     "aria-label": "刷新数据",
     onClick: () => manualRefresh(),
   }, [
-    htmlEl("span", { class: "rail-mark-text", "aria-hidden": "true" }, [
-      "12",
-      htmlEl("sup", { text: "f" }),
-    ]),
+    htmlEl("span", { class: "rail-mark-image", "aria-hidden": "true" }, [crystalMark()]),
     htmlEl("span", { class: "rail-mark-spin", "aria-hidden": "true" }, [createRefreshButtonInner(17)]),
   ]));
 
@@ -3517,19 +3630,21 @@ function renderApp() {
   const monthLabel = htmlEl("span", { class: "sy-date" });
   const monthChevron = createIconSvg("chevron-down", 16);
   monthChevron.classList.add("month-chevron");
+  const toggleMonth = () => {
+    state.monthOpen = !state.monthOpen;
+    if (state.monthOpen && state.selectedDate) state.calendarMonth = state.selectedDate.slice(0, 7);
+    updateUI();
+  };
   const monthTrigger = htmlEl("button", {
-    type: "button",
-    class: "month-trigger",
-    "aria-expanded": "false",
-    "aria-label": "展开或收起月历",
-    onClick: () => {
-      state.monthOpen = !state.monthOpen;
-      if (state.monthOpen && state.selectedDate) {
-        state.calendarMonth = state.selectedDate.slice(0, 7);
-      }
-      updateUI();
-    },
+    type: "button", class: "month-trigger month-trigger-desktop",
+    "aria-expanded": "false", "aria-controls": "schedule-months",
+    "aria-label": "展开或收起月历", onClick: toggleMonth,
   }, [monthTitle, monthChevron]);
+  const mobileMonthTrigger = htmlEl("button", {
+    type: "button", class: "month-trigger month-trigger-mobile",
+    "aria-expanded": "false", "aria-controls": "schedule-months",
+    "aria-label": "选择月份", onClick: toggleMonth,
+  }, [createIconSvg("chevron-down", 19)]);
 
   const todayPill = htmlEl("button", {
     type: "button",
@@ -3552,10 +3667,13 @@ function renderApp() {
   }, [createIconSvg("more", 19)]);
 
   const dayHeading = htmlEl("span", {class:"sy-weekday"});
+  const directFreshness = officialDirectStartup && state.authMode === "direct_gateway"
+    ? htmlEl("span", { class: "sy-weekday", role: "status", hidden: true })
+    : null;
   const topbar = htmlEl("header", { class: "sy-header" }, [
     htmlEl("div",{class:"sy-tools"}, [mobileRefreshBtn,monthTrigger,studentFilterSlot,moreBtn]),
     dayHeading,
-    htmlEl("div",{class:"sy-caption"}, [monthLabel,todayPill]),
+    htmlEl("div",{class:"sy-caption"}, [monthLabel,todayPill,directFreshness,mobileMonthTrigger]),
   ]);
 
   // 2. Inline Collapsible Month Calendar Popover
@@ -3581,7 +3699,9 @@ function renderApp() {
     },
   });
   const monthGrid = htmlEl("div", { class: "month-grid" });
-  const monthPopover = htmlEl("div", { class: "month-popover", hidden: true }, [
+  const monthChoices = htmlEl("div", { class: "month-choices", role: "group", "aria-label": "可选月份" });
+  const monthPopover = htmlEl("div", { id: "schedule-months", class: "month-popover", hidden: true }, [
+    monthChoices,
     htmlEl("div", { class: "month-popover-head" }, [monthPrevBtn, monthPopoverLabel, monthNextBtn]),
     htmlEl("div", { class: "cal-weekdays", "aria-hidden": "true" },
       ["一", "二", "三", "四", "五", "六", "日"].map((d) => htmlEl("span", { class: "cal-weekday-label", text: d }))
@@ -3633,7 +3753,8 @@ function renderApp() {
   });
 
   // ===== Map Stage =====
-  const svg = createStaticFloorplanSvg();
+  const deferMap = officialDirectStartup && state.authMode === "direct_gateway" && !desktopLayout.matches;
+  const svg = deferMap ? null : createStaticFloorplanSvg();
   const mapTransform = htmlEl("div", { class: "map-transform" }, [svg]);
   const mapViewport = htmlEl("div", { class: "map-viewport" }, [mapTransform]);
 
@@ -3727,7 +3848,7 @@ function renderApp() {
     sheetMask, mobileSheet,
   ]);
 
-  const occupancy = lite ? null : createOccupancyChart();
+  const occupancy = lite || deferMap ? null : createOccupancyChart();
   const mapHeader = htmlEl("header", { class: "sy-map-header" }, [
     htmlEl("h2", {}, ["教室地图", htmlEl("small", {text:"12F"})]),
   ]);
@@ -3751,7 +3872,7 @@ function renderApp() {
   appRoot.appendChild(shellEl);
 
   dom = {
-    shellEl, mapHeader,
+    shellEl, mapHeader, directFreshness,
     appRail: null,
     railNavGroup: null,
     railActivePill: null,
@@ -3759,7 +3880,7 @@ function renderApp() {
     railButtons: null,
     sidePanel,
     mobileRefreshBtn,
-    monthTrigger,
+    monthTrigger, mobileMonthTrigger, monthChoices,
     dayHeading,
     monthLabel, monthTitle,
     todayPill,
@@ -3827,6 +3948,7 @@ function renderApp() {
   document.addEventListener("pointerdown", handleGlobalPointerDown);
 
   updateUI();
+  updateDirectFreshness();
   requestAnimationFrame(() => {
     updateSvgBaseScale();
     updateDynamicLabelSizes();
@@ -3910,13 +4032,13 @@ function renderMoreMenuItems() {
       class: "more-menu-item",
       role: "menuitem",
       onClick: () => { closeMoreMenu(); handleExportMonth({currentTarget:dom.moreBtn}); },
-    }, [htmlEl("span", { text: "下载本月课表" }), htmlEl("span", { class: "more-menu-meta", text: "PDF" })]),
+    }, [createIconSvg("download", 16), htmlEl("span", { text: "下载课表 PDF" })]),
     directGateway.isActive() ? null : htmlEl("button", {
       type: "button",
       class: "more-menu-item",
       role: "menuitem",
       onClick: () => { closeMoreMenu(); openSetupModal(); },
-    }, [htmlEl("span", { text: "工作台与数据源" }), htmlEl("span", { class: "more-menu-meta", text: "本地" })]),
+    }, [htmlEl("span", { text: "数据源" })]),
     htmlEl("div", { class: "more-menu-sep" }),
     htmlEl("button", {
       type: "button",
@@ -4556,7 +4678,7 @@ function displayWorkbench(now) {
     if (run) {
       run.disabled = true;
       run.classList.remove("is-live");
-      run.title = run.ariaLabel = "当前为只读离线壳，请用 Mac 签发的一次性认领链接打开以启用直连 Run";
+      run.title = run.ariaLabel = "离线只读。配对设备后可运行。";
       const labelEl = run.querySelector(".wb-run-text");
       if (labelEl) labelEl.textContent = "需认领设备";
     }
@@ -4565,10 +4687,10 @@ function displayWorkbench(now) {
       scrollBox.prepend(
         htmlEl("section", { class: "receipt receipt-unclaimed", role: "status", "aria-label": "设备未认领提示" }, [
           htmlEl("div", { class: "receipt-title" }, [
-            htmlEl("b", { text: "只读模式 · 尚未认领本机设备" }),
+            htmlEl("b", { text: "设备未配对" }),
           ]),
           htmlEl("p", {
-            text: "请直接打开 Mac 生成的一次性认领链接以启用免口令直连 Run；若刚从旧版升级，请重新打开该认领链接一次。",
+            text: "在 Mac 生成认领链接，打开链接配对。",
           }),
         ]),
       );
@@ -4631,7 +4753,6 @@ function buildDayStudentInspector(container, lesson, { isMobileDrawer = false, o
   if (!lesson) {
     container.append(htmlEl("div", { class: "day-insp-empty" }, [
       htmlEl("span", { class: "day-insp-empty-title", text: "当日无排课" }),
-      htmlEl("span", { class: "day-insp-empty-sub", text: "切换日期查看学生进度与学情" }),
     ]));
     return;
   }
@@ -5246,6 +5367,16 @@ function updateUI() {
   renderToastBar();
   renderStayAlert();
   renderPanelStage(fullItinerary, visibleDayLessons, focusInfo, nowMs);
+  if (!dom.svg && (desktopLayout.matches || state.mobileMapOpen)) {
+    dom.svg = createStaticFloorplanSvg();
+    dom.mapTransform.append(dom.svg);
+    applyMapOrientation();
+    if (!lite) {
+      dom.occupancy = createOccupancyChart();
+      dom.workspaceStage.append(dom.occupancy.card);
+    }
+  }
+  if (!dom.svg) return;
   renderMapDynamicLayers(fullItinerary, focusInfo, nowMs);
   renderOnlineIsland(fullItinerary, focusInfo);
   renderMapOptionsPopover();
@@ -5269,6 +5400,7 @@ function renderCalendarChrome(nowMs = Date.now()) {
   dom.dayHeading.textContent = "星期" + weekday;
   if (state.selectedDate === todayYmd) dom.monthLabel.append(htmlEl("b", {text:"今天"}));
   dom.monthTrigger.setAttribute("aria-expanded", String(state.monthOpen));
+  dom.mobileMonthTrigger.setAttribute("aria-expanded", String(state.monthOpen));
   dom.todayPill.hidden = state.selectedDate === todayYmd;
 
   popoverVisibility(dom.monthPopover, state.monthOpen);
@@ -5325,7 +5457,26 @@ function renderCalendarChrome(nowMs = Date.now()) {
     return btn;
   };
 
-  if (state.monthOpen) {
+  if (state.monthOpen && !desktopLayout.matches) {
+    const months = new Map();
+    for (const { date } of state.schedule.windowDays) {
+      const ym = date.slice(0, 7);
+      if (!months.has(ym)) months.set(ym, date);
+    }
+    dom.monthChoices.replaceChildren(...Array.from(months, ([ym, firstDate]) => {
+      const selected = state.selectedDate.startsWith(ym);
+      return htmlEl("button", {
+        type: "button", text: formatMonthTitle(ym), "aria-pressed": String(selected),
+        onClick: () => {
+          if (selected) {
+            state.monthOpen = false;
+            updateUI();
+          } else selectDate(firstDate);
+          dom.mobileMonthTrigger.focus({ preventScroll: true });
+        },
+      });
+    }));
+  } else if (state.monthOpen) {
     dom.monthPopoverLabel.textContent = formatMonthTitle(activeMonth);
     const monthDates = getMonthGridDates(activeMonth);
     dom.monthGrid.replaceChildren(
@@ -5339,12 +5490,6 @@ function renderCalendarChrome(nowMs = Date.now()) {
 
 function renderTopbarStudentSlot() {
   if (!dom.studentFilterSlot) return;
-  if (!desktopLayout.matches) {
-    dom.studentFilterSlot.replaceChildren(htmlEl("button", {
-      type:"button", class:"topbar-student-btn", "data-nav-id":"timeline", "aria-label":"时间轴", onClick: showTimeline
-    }, [createIconSvg("timeline", 14), "时间轴"]));
-    return;
-  }
   if (state.filterStudentId) {
     const st = state.studentsById.get(state.filterStudentId);
     const label = st?.name || "学生";
@@ -5386,6 +5531,11 @@ function renderTopbarStudentSlot() {
       htmlEl("span", { text: "学生" }),
     ]);
     dom.studentFilterSlot.replaceChildren(btn);
+  }
+  if (!desktopLayout.matches) {
+    dom.studentFilterSlot.prepend(htmlEl("button", {
+      type:"button", class:"topbar-student-btn", "data-nav-id":"timeline", "aria-label":"时间轴", onClick: showTimeline,
+    }, [createIconSvg("timeline", 14), "时间轴"]));
   }
 }
 
@@ -6531,61 +6681,71 @@ function getLargeRoomCounts(queryMin) {
   return counts;
 }
 
+const occupancyX = minute => (minute - AXIS_START_MIN) * 10 / 15;
+
 function createOccupancyChart() {
   const graph = svgEl("svg", {
-    viewBox: "0 0 560 63", preserveAspectRatio: "none",
+    viewBox: `0 0 ${occupancyX(OCCUPANCY_END_MIN)} 63`, preserveAspectRatio: "none",
     "aria-hidden": "true", class: "occupancy-tiles",
   });
   const bands = [
     [8, "上午", "morning"], [12, "午间", "midday"],
     [16, "下午", "afternoon"], [19, "晚间", "evening"],
   ];
+  for (const [start, end] of REGULAR_LESSON_SLOTS) {
+    graph.append(svgEl("rect", { class: "occupancy-slot", x: occupancyX(start), y: 0, width: occupancyX(end) - occupancyX(start), height: 63 }));
+  }
   const columns = [];
-  for (let i = 0; i < AXIS_SPAN_MIN / 15; i++) {
+  for (let i = 0; i < OCCUPANCY_SPAN_MIN / 15; i++) {
     const minute = AXIS_START_MIN + i * 15;
     const group = svgEl("g", { class: `occupancy-column is-${bands.findLast(([hour]) => minute >= hour * 60)[2]}` });
-    const tiles = [];
     for (let row = 0; row < 7; row++) {
       const tile = svgEl("rect", { x: i * 10 + 1, y: 55 - row * 9, width: 7.8, height: 6.8, rx: 1.3 });
-      tiles.push(tile);
       group.appendChild(tile);
     }
+    const fills = svgEl("g");
+    group.append(fills);
     graph.appendChild(group);
-    columns.push({ minute, group, tiles });
+    columns.push({ minute, group, fills });
   }
 
+  for (const minute of REGULAR_LESSON_SLOTS.flat()) {
+    const x = occupancyX(minute);
+    graph.append(svgEl("line", { class: "occupancy-slot-edge", x1: x, x2: x, y1: 0, y2: 63 }));
+  }
   const clock = htmlEl("span");
   const needle = htmlEl("div", { class: "occupancy-needle", "aria-hidden": "true" }, [clock]);
   const scrubber = htmlEl("input", {
-    type: "range", min: AXIS_START_MIN, max: AXIS_END_MIN, step: 1,
+    type: "range", min: AXIS_START_MIN, max: OCCUPANCY_END_MIN, step: 1,
     class: "occupancy-input", "aria-label": "查看时段占用",
+    "aria-description": "常规排课时段 " + REGULAR_LESSON_SLOTS.map(slot => slot.map(formatMinToHhmm).join("–")).join("、"),
     onInput: (event) => selectOccupancyMinute(Number(event.currentTarget.value)),
   });
   const scrubArea = htmlEl("div", { class: "occupancy-graph" }, [graph, needle, scrubber]);
   const minuteFromPointer = event => {
-    const bounds = scrubber.getBoundingClientRect();
+    const bounds = scrubArea.getBoundingClientRect();
     const fraction = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
-    return AXIS_START_MIN + Math.round(fraction * AXIS_SPAN_MIN / 5) * 5;
+    return AXIS_START_MIN + Math.round(fraction * OCCUPANCY_SPAN_MIN / 5) * 5;
   };
-  scrubber.addEventListener("pointerdown", event => {
-    if (event.button !== 0) return;
+  scrubArea.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || scrubber.disabled) return;
     event.preventDefault();
     scrubber.focus({ preventScroll: true });
-    scrubber.setPointerCapture(event.pointerId);
+    scrubArea.setPointerCapture(event.pointerId);
     selectOccupancyMinute(minuteFromPointer(event));
   });
-  scrubber.addEventListener("pointermove", event => {
-    if (scrubber.hasPointerCapture(event.pointerId)) selectOccupancyMinute(minuteFromPointer(event));
+  scrubArea.addEventListener("pointermove", event => {
+    if (scrubArea.hasPointerCapture(event.pointerId)) selectOccupancyMinute(minuteFromPointer(event));
   });
 
   const stats = htmlEl("span", { class: "occupancy-stats" });
   const nowBtn = htmlEl("button", {
-    type: "button", class: "occupancy-now", text: "回到现在", "aria-label": "回到当前时刻",
+    type: "button", class: "occupancy-now", title: "回到当前时刻", "aria-label": "回到当前时刻",
     onClick: () => {
       state.previewRouteUid = null;
       jumpToToday();
     },
-  });
+  }, [createIconSvg("clock", 17)]);
   const card = htmlEl("section", { class: "occupancy-card", "aria-label": "分时占用" }, [
     htmlEl("div", { class: "occupancy-head" }, [
       htmlEl("h2", { text: "分时占用" }), stats,
@@ -6596,7 +6756,9 @@ function createOccupancyChart() {
     ]),
     scrubArea,
     htmlEl("div", { class: "occupancy-axis tabular", "aria-hidden": "true" },
-      [8, 10, 12, 14, 16, 18, 20, 22].map(hour => htmlEl("span", { text: `${hour.toString().padStart(2, "0")}:00` }))
+      [480, 600, 720, 840, 960, 1080, 1200, OCCUPANCY_END_MIN].map(minute => htmlEl("span", {
+        text: formatMinToHhmm(minute), style: `--tick:${100 * (minute - AXIS_START_MIN) / OCCUPANCY_SPAN_MIN}%`,
+      }))
     ),
   ]);
   return { card, clock, columns, lastDate: null, needle, nowBtn, scrubber, stats };
@@ -6627,11 +6789,11 @@ function repaintOccupancy(nowMs) {
 }
 
 function renderOccupancyChart(nowMs) {
-  if (lite) return;
   const chart = dom.occupancy;
+  if (!chart) return;
   const available = hasOccupancyData();
   const queryMin = getOccupancyMinute(nowMs);
-  const chartMin = Math.max(AXIS_START_MIN, Math.min(AXIS_END_MIN, queryMin));
+  const chartMin = Math.max(AXIS_START_MIN, Math.min(OCCUPANCY_END_MIN, queryMin));
   lastMapMinute = queryMin;
   const counts = getLargeRoomCounts(queryMin);
   const activeRooms = counts.free + counts.busy;
@@ -6648,23 +6810,48 @@ function renderOccupancyChart(nowMs) {
   chart.scrubber.value = chartMin;
   chart.scrubber.setAttribute("aria-valuetext", `${formatDateShort(state.selectedDate)} ${formatMinToHhmm(queryMin)} · ${chart.stats.textContent}`);
   chart.needle.hidden = !available;
-  const fraction = (chartMin - AXIS_START_MIN) / AXIS_SPAN_MIN;
+  const fraction = (chartMin - AXIS_START_MIN) / OCCUPANCY_SPAN_MIN;
   chart.needle.style.left = `${fraction * 100}%`;
   chart.needle.classList.toggle("at-start", fraction < 0.05);
   chart.needle.classList.toggle("at-end", fraction > 0.95);
   chart.clock.textContent = formatMinToHhmm(queryMin);
 
-  const refreshTiles = chart.lastDate !== state.selectedDate;
-  const activeColumn = Math.floor((Math.min(chartMin, AXIS_END_MIN - 1) - AXIS_START_MIN) / 15);
+  const refreshTiles = chart.lastDate !== state.selectedDate || chart.occupancy !== state.schedule.classroomOccupancy;
+  let segments = [];
+  if (refreshTiles && available) {
+    const transitions = new Set([AXIS_START_MIN, OCCUPANCY_END_MIN]);
+    for (const room of largeRooms) {
+      for (const [start, end] of getRoomOccupancyForDate(room.id, state.selectedDate).busy) {
+        if (start > AXIS_START_MIN && start < OCCUPANCY_END_MIN) transitions.add(start);
+        if (end > AXIS_START_MIN && end < OCCUPANCY_END_MIN) transitions.add(end);
+      }
+    }
+    const times = [...transitions].sort((a, b) => a - b);
+    segments = times.slice(0, -1).map((start, i) => {
+      const busy = getLargeRoomCounts(start).busy;
+      return { start, end: times[i + 1], rows: busy ? Math.max(1, Math.round(7 * busy / activeRooms)) : 0 };
+    });
+  }
+  const activeColumn = Math.floor((Math.min(chartMin, OCCUPANCY_END_MIN - 1) - AXIS_START_MIN) / 15);
   for (const [index, column] of chart.columns.entries()) {
     column.group.classList.toggle("is-active", available && index === activeColumn);
     if (refreshTiles) {
-      const busy = activeRooms ? getLargeRoomCounts(column.minute).busy : 0;
-      const lit = busy ? Math.max(1, Math.round(7 * busy / activeRooms)) : 0;
-      column.tiles.forEach((tile, row) => tile.classList.toggle("is-lit", row < lit));
+      const x = occupancyX(column.minute) + 1;
+      const fills = [];
+      for (const { start, end, rows } of segments) {
+        const left = Math.max(occupancyX(start), x);
+        const right = Math.min(occupancyX(end), x + 7.8);
+        if (!rows || right <= left) continue;
+        for (let row = 0; row < rows; row++) {
+          fills.push(svgEl("rect", { class: "is-lit", x: left, y: 55 - row * 9,
+            width: right - left, height: 6.8, rx: Math.min(1.3, (right - left) / 3) }));
+        }
+      }
+      column.fills.replaceChildren(...fills);
     }
   }
   chart.lastDate = state.selectedDate;
+  chart.occupancy = state.schedule.classroomOccupancy;
 }
 
 function buildMapLegend() {
@@ -6695,7 +6882,7 @@ function renderMapOptionsPopover() {
 
   const land = isMapLandscape();
   const tabs = htmlEl("div", { class: "map-display-tabs", role: "group", "aria-label": "地图显示" },
-    [["layers", "图层显示"], ["rooms", `全部 ${rooms.length} 房`]].map(([tab, label]) =>
+    [["layers", "图层"], ["rooms", "教室"]].map(([tab, label]) =>
       htmlEl("button", {
         type: "button", text: label, "aria-pressed": String(state.mapTab === tab),
         onClick: () => {
@@ -6728,8 +6915,7 @@ function renderMapOptionsPopover() {
       },
     }, [label, htmlEl("span", { "aria-hidden": "true" })])
   ), htmlEl("div", { class: "map-opt-row" }, [
-    htmlEl("span", { class: "map-opt-label", text: "视图方向" }),
-    htmlEl("div", { class: "map-opt-group" }, [
+    htmlEl("div", { class: "map-opt-group", role: "group", "aria-label": "视图方向" }, [
       htmlEl("button", {
         type: "button", class: "map-opt-btn", "aria-pressed": String(land), text: "横版",
         onClick: () => setMapOrientation("landscape"),
@@ -7317,7 +7503,11 @@ async function init() {
     if (!state.unlocked) return;
     if (state.moreMenuOpen) { closeMoreMenu(); dom.moreBtn.focus(); }
     else if (state.mapOptionsOpen) { state.mapOptionsOpen = false; renderMapOptionsPopover(); }
-    else if (state.monthOpen) { state.monthOpen = false; updateUI(); dom.monthTrigger.focus(); }
+    else if (state.monthOpen) {
+      state.monthOpen = false;
+      updateUI();
+      (desktopLayout.matches ? dom.monthTrigger : dom.mobileMonthTrigger).focus();
+    }
     else if (state.mobileMapOpen && state.mobileSheetState === "expanded") setMobileSheetState("peek");
   });
 
@@ -7352,14 +7542,18 @@ async function init() {
     reducedMotionMql.addEventListener?.("change", onRm);
   }
 
-  document.addEventListener("visibilitychange", () => {
+  document.addEventListener("visibilitychange", async () => {
     if (document.visibilityState !== "visible" && state.unlocked) {
+      concealDirectView();
+      if (officialDirectStartup && state.authMode === "direct_gateway") gradeUpdates.stop();
       sheetSpring.dragging = false;
       stopSheetSpring();
       syncMobileSheetPosition(false);
       return;
     }
     if (document.visibilityState === "visible" && state.unlocked) {
+      const resumed = await revalidateDirectView();
+      if (!resumed) return;
       void runs.query();
       const nowBjt = getBjtParts().ymd;
       if (state.selectedDate !== nowBjt && !state.userSelectedDate && state.schedule.windowDays.some((d) => d.date === nowBjt)) {
@@ -7371,21 +7565,28 @@ async function init() {
       const key = [nowBjt, state.selectedDate, focus.kind, focus.lesson?.lessonUid || "", focus.nextLesson?.lessonUid || ""].join("|");
       if (key === lastClockBoundaryKey) patchLiveClockNodes(focus, now, true);
       else updateUI();
-      if (liveGrades()) void gradeUpdates.trigger();
+      if (liveGrades()) {
+        if (resumed === "already_visible") void gradeUpdates.trigger();
+      }
       else refreshCiphertextInBackground();
     }
   });
 
-  function resumeSession() {
+  async function resumeSession() {
     if (!state.unlocked) return;
+    const resumed = await revalidateDirectView();
+    if (!resumed) return;
     void runs.query();
-    if (liveGrades()) void gradeUpdates.trigger();
+    if (liveGrades()) {
+      if (resumed === "already_visible") void gradeUpdates.trigger();
+    }
     else if (workspace && state.liveSession) void refreshLiveTeacherSession({silentToast:true});
     else refreshCiphertextInBackground();
   }
   window.addEventListener("focus", resumeSession);
 
   window.addEventListener("pagehide", () => {
+    concealDirectView();
     const link = document.getElementById("pair-link");
     if (link) link.value = "";
     if (pagesGateway && (state.unlocked || state.unlocking)) void lockApp(false);
@@ -7402,6 +7603,7 @@ async function init() {
 
   window.addEventListener("offline", () => {
     state.isOffline = true;
+    updateDirectFreshness();
     gradeUpdates.stop();
     runs.offline();
     if (state.selectedStayPlan?.date === state.selectedDate) {
@@ -7443,12 +7645,26 @@ async function init() {
       await runDirectClaimFlow(claim);
       return;
     }
-    if (await directGateway.hasDevice()) {
+    // The early module may already have authorized the device while the rest
+    // of the application loaded. Do not issue a duplicate challenge.
+    const prepared = preparedDirect ? await preparedDirect.result : null;
+    const found = prepared ? Boolean(prepared.value || prepared.error) : await directGateway.hasDevice();
+    if (found) {
+      if (directLock()) {
+        renderUnlockScreen("", "teacher");
+        return;
+      }
+      const generation = ++state.unlockGeneration;
+      state.unlocking = true;
       try {
-        const res = await directGateway.bootstrap();
+        if (prepared?.error) throw prepared.error;
+        const res = prepared?.value || await directGateway.bootstrap();
+        if (generation !== state.unlockGeneration || directLock()) return;
         applyUnlockedSchedule(res.schedule, null, null, false, { directGateway: true, offline: res.offline });
         return;
       } catch (err) {
+        if (generation !== state.unlockGeneration) return;
+        state.unlocking = false;
         if (err?.code === "device_revoked" || err?.code === "device_unknown") {
           renderUnlockScreen(err.message || "本机设备绑定已解除，请使用新的认领链接", unclaimedMode());
           return;

@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.6 */
+/* suyue-shell-v5.5.0 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
 const workspace = mode === "workspace";
 export const pagesGateway = document.querySelector('meta[name="suyue-gateway"]')?.content || "";
@@ -373,9 +373,9 @@ export function gradeWatcher({ enabled, version, probe, download, commit, review
     trailing = false;
     failures = 0;
   }
-  async function sync(gen) {
+  async function sync(gen, probeResult) {
     const current = () => gen === session && visible();
-    const info = await probe();
+    const info = probeResult ?? await probe();
     if (!current()) return;
     if (!/^\d{1,20}$/.test(info?.version || "")) throw new Error("invalid_version");
     if (newerSnapshot(info.version, version())) {
@@ -389,7 +389,7 @@ export function gradeWatcher({ enabled, version, probe, download, commit, review
     status(info.issue || null);
     await review();
   }
-  function trigger() {
+  function trigger(probeResult) {
     clearTimeout(timer);
     if (!visible()) return;
     if (running) {
@@ -397,7 +397,7 @@ export function gradeWatcher({ enabled, version, probe, download, commit, review
       return running;
     }
     const gen = session;
-    running = sync(gen).then(() => {
+    running = sync(gen, probeResult).then(() => {
       if (session === gen) failures = 0;
     }).catch(() => {
       if (session === gen) {

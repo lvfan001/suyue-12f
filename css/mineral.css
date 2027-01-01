@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.6 */
+/* suyue-shell-v5.5.0 */
 /* ==========================================================================
  * 苏悦 12F v4.1 — Five-Theme Visual System
  *   1. green      (绿矾 · 晶簇深炭 — rebuilt with AGY /theme 4-tier luminance & specular hairlines)
@@ -1102,38 +1102,16 @@
 }
 .split-review .distribution { margin: 0; align-items: center; justify-content: space-between; gap: 8px; }
 .review-back { display: flex; gap: 14px; align-items: center; }
-.review-return { display: none; color: var(--key); font-size: 14px; white-space: nowrap; }
-.review-back.is-zoomed .review-return { display: block; }
-.copy-stem {
-  margin-left: auto;
-  padding: 6px 10px;
-  font-size: 13px;
+.review-back {
   color: var(--key);
-  border-radius: 8px;
-  min-height: 36px;
+  font-size: 14px;
   white-space: nowrap;
+  min-height: 36px;
+  padding-inline: 8px;
+  border-radius: 8px;
 }
-.copy-stem:hover { background: var(--key-soft); }
-.split-review .original, .is-class-lecture .original > .paper-sheet {
-  -webkit-touch-callout: none;
-  -webkit-user-select: none;
-  user-select: none;
-}
-.copy-preview {
-  width: min(94vw, 880px);
-  max-height: 88dvh;
-  padding: 12px;
-  border-radius: 14px;
-  border: 1px solid var(--rule-strong);
-  color: var(--ink);
-  background: var(--surface);
-  overscroll-behavior: contain;
-}
-.copy-preview::backdrop { background: #051326bb; }
-.copy-preview .lecture-top { font-size: 13px; padding-bottom: 12px; gap: 6px; }
-.copy-preview a { color: var(--key); white-space: nowrap; }
-.copy-preview .paper-sheet { overflow: auto; max-height: 74dvh; }
-.copy-preview img { -webkit-touch-callout: default; }
+.review-back:hover { background: var(--key-soft); }
+.split-review .distribution .result { margin-inline-end: auto; }
 .split-review .result {
   display: flex;
   align-items: baseline;
@@ -1148,38 +1126,95 @@
 .split-review .result span { font-size: .78em; font-weight: 500; color: var(--ink-2); }
 .split-review .result:hover { color: var(--key); }
 .review-filters {
-  display: flex;
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: repeat(2, 44px);
   align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--tile-line);
-  border-radius: 11px;
-  background: var(--nav);
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--track) 80%, var(--nav));
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.10), inset 0 -1px 0 rgba(255, 255, 255, 0.45);
+  flex: none;
 }
-.review-filters button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border: none;
-  border-radius: 8px;
+.review-filters::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  bottom: 3px;
+  width: calc(50% - 3px);
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--key) 28%, var(--rule-strong));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 1px 2px rgba(15, 23, 42, 0.14), 0 3px 8px -3px rgba(15, 23, 42, 0.16);
+  pointer-events: none;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1), background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease;
+}
+.review-filters[data-filter="lost"]::before {
+  transform: translateX(100%);
+  background: color-mix(in srgb, var(--warn) 8%, var(--surface));
+  border-color: color-mix(in srgb, var(--warn) 38%, var(--rule-strong));
+}
+:root:is([data-theme="green"], [data-theme="chem-dark"], [data-theme="econ-dark"]) .review-filters {
+  background: color-mix(in srgb, var(--nav) 86%, #000);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.46), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+:root:is([data-theme="green"], [data-theme="chem-dark"], [data-theme="econ-dark"]) .review-filters::before {
+  background: var(--surface-2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 3px rgba(0, 0, 0, 0.44), 0 4px 10px -4px rgba(0, 0, 0, 0.54);
+}
+:root:is([data-theme="green"], [data-theme="chem-dark"], [data-theme="econ-dark"]) .review-filters[data-filter="lost"]::before {
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface-2));
+}
+.split-review .review-filters button,
+.split-review .review-filters button[aria-pressed="true"] {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  min-height: 34px;
-  padding: 0 17px;
-  font-size: 14px;
-  font-weight: 500;
-  white-space: nowrap;
+  cursor: pointer;
   box-shadow: none;
+  transition: color 180ms ease, transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
-.review-filters span { font-size: .93em; opacity: .92; }
-.review-filters button:hover { color: var(--ink); }
-.review-filters button[aria-pressed=true] { background: var(--key-soft); color: var(--key); font-weight: 600; }
-.split-review .review-filters .lost[aria-pressed=true] {
-  background: color-mix(in srgb, var(--warn) 15%, var(--nav));
-  color: var(--warn);
+.split-review .review-filters button:hover { color: var(--ink); background: transparent; border: 0; }
+.split-review .review-filters button:active { transform: scale(0.93); }
+.split-review .review-filters button:focus-visible { outline: 2px solid var(--key); outline-offset: -3px; }
+.split-review .review-filters button.all[aria-pressed="true"] { color: var(--key); background: transparent; }
+.split-review .review-filters button.lost[aria-pressed="true"] { color: var(--ink); background: transparent; }
+.review-filters .rf-icon {
+  width: 19px;
+  height: 19px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.72;
+  transition: opacity 180ms ease, stroke-width 180ms ease, transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
-[data-theme="chem-dark"] .review-filters .lost[aria-pressed=true] { color: #ffc571; background: #382c20; }
+.review-filters button:hover .rf-icon { opacity: 0.95; }
+.review-filters button[aria-pressed="true"] .rf-icon { opacity: 1; stroke-width: 1.8; }
+.review-filters button.all[aria-pressed="true"] .rf-fill { fill: currentColor; fill-opacity: 0.12; }
+.review-filters button.lost[aria-pressed="true"] .rf-fill { fill: var(--warn); fill-opacity: 0.12; }
+.review-filters button.lost .rf-mark { stroke: currentColor; stroke-width: 1.75; }
+.review-filters button.lost[aria-pressed="true"] .rf-mark { stroke: var(--warn); stroke-width: 2.05; }
+[data-theme="chem-dark"] .split-review .review-filters button.lost[aria-pressed="true"] .rf-mark { stroke: #ffc571; }
+[data-theme="chem-light"] .split-review .review-filters button.lost[aria-pressed="true"] .rf-mark { stroke: var(--accent); }
+@media (prefers-reduced-motion: reduce) {
+  .review-filters::before, .split-review .review-filters button, .review-filters .rf-icon { transition: none; }
+}
 
 .split-review .question-strip {
   position: relative;
@@ -1287,7 +1322,9 @@
 .review-work > :last-child, .review-work > :has(+ [hidden]:last-child) { margin-bottom: auto; }
 .split-review .paper-sheet img { width: 100%; }
 .split-review .review-stem img + img { margin-top: 5%; }
-.split-review .pane img { mix-blend-mode: multiply; pointer-events: none; }
+.split-review .pane img { mix-blend-mode: multiply; }
+.split-review .review-stem img { -webkit-touch-callout: default; }
+.split-review .answer-box { pointer-events: none; }
 .split-review .answer-key {
   margin-top: 0;
   padding: 3%;
@@ -1315,7 +1352,6 @@
 .split-review .page-tools { margin-left: auto; }
 .split-review .locator-help { margin: auto; }
 .split-review .locator-notice { margin: 0 0 4px; }
-.split-review .lecture-bodies:not(.solo) .response:not(.no-answer,.image-failed,.manual-page) .review-locator,
 .split-review .review-locator:not(:has(.page-links,.crop-tools)) { display: none; }
 .review-divider {
   position: relative;
@@ -1333,30 +1369,26 @@
 .split-review .solo .review-work { cursor: zoom-out; }
 @media (max-width: 1150px) {
   .split-review .question-strip button { padding-block: 8px; }
-  .review-filters button { min-height: 29px; padding: 0 14px; font-size: 13px; }
 }
 @media (max-width: 1023px), (pointer: coarse) {
   .review-back { min-height: 36px; gap: 10px; }
-  .review-return { display: block; }
   .split-review .solo .review-work { cursor: default; }
 }
 @media (max-width: 780px) {
   .split-review { --space: 12px; --sheet-height: 36.4vw; }
-  .split-review .copy-stem { padding-inline: 5px; font-size: 12px; }
   .split-review .result { font-size: 24px; gap: 7px; }
   .split-review .question-strip b { font-size: 11px; }
   .split-review .question-strip button { padding-block: 6px; gap: 3px; border-radius: 7px; }
-  .review-filters { padding: 2px; border-radius: 9px; }
-  .review-filters button { font-size: 12px; min-height: 28px; padding: 0 11px; gap: 5px; border-radius: 6px; }
   .split-review .pane { --pad: 3px; }
   .split-review .solo { --sheet-height: max(240px, 100dvh - 170px - var(--safe-top) - var(--safe-bottom)); }
-  .split-review .no-answer .review-locator { max-height: 52%; }
+  .split-review .response { position: relative; }
+  .split-review .review-locator { flex: none; max-height: 44%; padding: 3px; }
+  .split-review .page-links, .split-review .page-tools { gap: 3px; }
   .split-review .no-answer .locator-help { padding: 5px; font-size: 11px; }
 }
 @media (max-width: 540px) {
   .split-review { --space: 10px; --tile-gap: 3px; --sheet-height: max(152px, 39vw); }
   .split-review .result { font-size: 20px; }
-  .review-filters button { font-size: 11px; padding: 0 8px; }
   .split-review .question-strip { margin-top: 10px; }
   .split-review .question-strip button { padding-block: 5px; }
   .split-review .pane { --pad: 2px; border-radius: 8px; }
@@ -1366,7 +1398,6 @@
   .split-review .distribution { gap: 4px; }
   .review-back { gap: 6px; }
   .split-review .result { font-size: 17px; gap: 4px; }
-  .review-filters button { padding-inline: 6px; }
 }
 
 .lecture-bodies {
@@ -1773,17 +1804,10 @@
   .sy-rail-mark.rail-refresh-btn.is-pressed {
     transform: scale(0.93);
   }
-  .sy-rail-mark.rail-refresh-btn .rail-mark-text {
-    display: inline-flex;
-    align-items: baseline;
-    font: italic 700 20px/1 Georgia, serif;
-    letter-spacing: -1px;
-    transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
-  }
-  .sy-rail-mark.rail-refresh-btn .rail-mark-text sup {
-    font: italic 600 12px/1 Georgia, serif;
-    margin-left: 1px;
-    vertical-align: super;
+  .sy-rail-mark.rail-refresh-btn .rail-mark-image {
+    display: grid;
+    place-items: center;
+    transition: opacity 160ms var(--ease-out), transform 190ms var(--ease-spring);
   }
   .sy-rail-mark.rail-refresh-btn .rail-mark-spin {
     position: absolute;
@@ -1795,7 +1819,7 @@
     pointer-events: none;
     transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
   }
-  .sy-rail-mark.rail-refresh-btn:not([data-refresh-state="idle"]) .rail-mark-text {
+  .sy-rail-mark.rail-refresh-btn:not([data-refresh-state="idle"]) .rail-mark-image {
     opacity: 0;
     transform: scale(0.76);
   }

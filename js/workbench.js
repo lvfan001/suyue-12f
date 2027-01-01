@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.6 */
+/* suyue-shell-v5.5.0 */
 // Workbench Tasks cockpit, Obsidian Pine Run capsule, pure-graphic row actions,
 // Augustas-style editorial slide-over review drawers (Feedback & Mock Report),
 // local 127.0.0.1 bridge client, and multi-teacher onboarding importer.
@@ -7,7 +7,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=5.4.6";
+} from "./analytics.js?v=5.5.0";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-teacher-bot-v1";
@@ -804,7 +804,7 @@ export function createDemoWorkbenchDataset(nowYmd = "2026-12-25") {
   const d35 = minusDaysYmd(nowYmd, 35);
   return {
     updatedAt: `${nowYmd} 21:30`,
-    sourceLabel: "匿名演示样例",
+    sourceLabel: "匿名样例",
     isDemo: true,
     pendingFeedbacks: [
       { key: "fb:demo-1", date: nowYmd, time: "16:00–18:00", student: "样例学员乙", classType: "1v1", classTypeCode: 1, course: "Edexcel IAL 化学", hasWhiteboard: true, status: "待提交" },
@@ -1948,7 +1948,7 @@ export function renderWorkbenchView(root, {
     onClick:() => {
       if (ui.noteOpen) toggle(noteBtn, notePane, "noteOpen", noteInput);
     },
-  }, [icon("close",14), el("span", { class: "wb-note-close-lbl", text: "关闭" })]);
+  }, [icon("close",14)]);
   const noteActions = el("div", { class: "wb-note-actions" }, [noteCloseBtn, noteSubmit]);
   const noteBar = el("div", {class:"wb-note-bar"}, [
     noteInput,
@@ -1963,7 +1963,7 @@ export function renderWorkbenchView(root, {
   // Optional demo tag or latest run receipt (peach agent strip removed; running state lives in Run capsule)
   if (wb?.isDemo || ui.lastRunReceipt) {
     scroll.append(el("div", { class: "wb-micro-meta" }, [
-      wb?.isDemo ? el("span", { class: "wb-meta-tag", text: "演示样例" }) : null,
+      wb?.isDemo ? el("span", { class: "wb-meta-tag", text: "样例" }) : null,
       wb?.isDemo ? el("button", { type: "button", class: "wb-inline-link", onClick: onOpenSetup, text: "接入真实数据" }) : null,
       ui.lastRunReceipt ? el("span", { class: "wb-receipt-text", text: ui.lastRunReceipt }) : null,
     ]));
@@ -1999,13 +1999,13 @@ export function renderWorkbenchView(root, {
     const stamp = (snapshotAt || wb.updatedAt || "").slice(0, 16).replace("T", " ");
     scroll.append(el("div", { class: "wb-micro-meta", role: "status" }, [
       el("span", { text: scanProblem(scanIssue) + "，待办数量未知" }),
-      el("span", { text: stamp ? "上次成功快照 " + stamp : "暂无成功快照" }),
+      el("span", { text: stamp ? "上次同步 " + stamp : "尚未同步" }),
       scanIssue !== "scanning" ? el("button", { type: "button", class: "wb-inline-link",
         text: "仅重试扫描", disabled: ui.refreshing, onClick: () => onRefreshBridge() }) : null,
     ]));
   }
   if (wb.historyIncomplete) scroll.append(el("p", { class: "wb-empty-line", role: "status",
-    text: "作业成绩未完整同步，显示上次台账 " + (wb.ledgerAt || "") }));
+    text: "成绩同步未完成 · 上次记录 " + (wb.ledgerAt || "") }));
   const fbPending = wb.pendingFeedbacks?.length || 0;
   const hwAssignCount = wb.homeworks?.toAssign?.length || 0;
   const hwGradeCount = wb.homeworks?.toGrade?.length || 0;
@@ -2321,7 +2321,7 @@ export function renderWorkbenchView(root, {
 
   if (sectionTab === "all" && !groups.length && !unknown) {
     groups.push(el("div", { class: "wb-all-clear" }, [
-      el("span", { text: "当前无待办事项" }),
+      el("span", { text: "暂无待办" }),
       el("button", {
         type: "button",
         class: "wb-inline-link",
@@ -2438,7 +2438,7 @@ export function openTeacherSetupDialog({
     const badgeText = siteMode === "private" ? "已直连"
       : siteMode === "local" || siteMode === "sample" ? "本机预览"
         : hasSavedUrl ? "已配置" : "未配置";
-    const statusTitle = isOnlinePrivate ? "个人私网在线" : "当前为公网课表壳";
+    const statusTitle = isOnlinePrivate ? "私网连接" : "公网只读";
     const dotCls = isOnlinePrivate ? "is-online" : (hasSavedUrl ? "is-online" : "is-warn");
     privateDotEl = el("span", { class: `private-dot ${dotCls}`, "aria-hidden": "true" });
     privateBadgeEl = el("span", { class: `ana-badge ${isOnlinePrivate || hasSavedUrl ? "is-good" : "is-mid"}`, text: badgeText });
@@ -2501,7 +2501,7 @@ export function openTeacherSetupDialog({
           el("button", {
             type: "button", class: "wb-ghost-btn",
             onClick: () => { onLoadDemo(); dialog.close(); },
-            text: "载入匿名样例体验",
+            text: "载入匿名样例",
           }),
         ]) : null,
         statusMsg,
@@ -2606,7 +2606,7 @@ export function openTeacherSetupDialog({
         el("div", { class: "private-status-head" }, [
           el("span", { class: "private-status-title" }, [
             el("span", { class: `private-dot ${privateSiteUrl ? "is-online" : ""}`, "aria-hidden": "true" }),
-            el("span", { text: "个人私网直连（推荐）" }),
+            el("span", { text: "个人私网" }),
           ]),
           el("span", { class: `ana-badge ${privateSiteUrl ? "is-good" : "is-mid"}`, text: privateSiteUrl ? "已配置" : "未配置" }),
         ]),
@@ -2632,12 +2632,12 @@ export function openTeacherSetupDialog({
         ]),
       ]),
       localOnly ? null : el("div", { class: "wb-diag-box" }, [
-        checkPill(bridgeOk, "本机 127.0.0.1 桥接", bridgeOk ? "已连接本机服务" : "本机运行桥接脚本可实时联动 Orca"),
+        checkPill(bridgeOk, "本机桥接", bridgeOk ? "已连接" : "未连接"),
         checkPill(folderOk, "本地学生目录", folderOk ? `已识别 ${localFolderScan?.folderNames?.length || "本地"} 个在读目录` : "「学生姓名-体系/MM.DD/」"),
-        checkPill(orcaOk, "Orca 客户端", orcaOk ? `已就绪（${bridgeConfig.botName || "白费劲"}）` : "打开 Orca 准备目标会话"),
+        checkPill(orcaOk, "Orca 客户端", orcaOk ? `已就绪（${bridgeConfig.botName || "白费劲"}）` : "未就绪"),
       ]),
       localOnly ? null : el("section", { class: "wb-setup-sec" }, [
-        el("h3", { text: "方式一：连接本机桥接服务" }),
+        el("h3", { text: "本机桥接" }),
         !guestMode && bridgeConfig.token ? null : el("div", { class: "wb-cmd-bar" }, [
           el("code", { text: cmdText }),
           el("button", {
@@ -2682,7 +2682,7 @@ export function openTeacherSetupDialog({
         ]),
       ]),
       el("section", { class: "wb-setup-sec" }, [
-        el("h3", { text: localOnly ? "本地文件" : "方式二：本地文件夹或数据文件" }),
+        el("h3", { text: localOnly ? "本地文件" : "本地文件" }),
         el("div", { class: "wb-guide-actions" }, [
           el("button", {
             type: "button", class: "wb-primary-btn",

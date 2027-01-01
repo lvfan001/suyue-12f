@@ -1,4 +1,4 @@
-const SHELL_RELEASE = "suyue-12f-shell-v5.4.6";
+const SHELL_RELEASE = "suyue-12f-shell-v5.5.0";
 const SHELL_VERSION = SHELL_RELEASE.split("-v").at(-1);
 // Older workers delete any unrecognized cache starting with "suyue-12f-".
 const lite = new URL(self.registration.scope).pathname === "/suyue-12f-lite/";
@@ -82,10 +82,14 @@ const ICON_PATHS = [
   "./kit/motifs/green/footer.svg",
   "./kit/motifs/green/glyph.svg",
   "./kit/motifs/green/rail.svg",
-  "./icons/icon.svg",
-  "./icons/icon-192.png",
-  "./icons/icon-512.png",
-  "./icons/apple-touch-icon.png",
+  "./icons/crystal-mark.png",
+  "./icons/crystal-mark-dark.png",
+  "./icons/crystal-mark-light.png",
+  "./icons/crystal-favicon.png",
+  "./icons/crystal-apple-touch.png",
+  "./icons/crystal-192.png",
+  "./icons/crystal-512.png",
+  "./icons/crystal-maskable-512.png",
 ];
 
 const versionedUrl = (path) => scopedUrl(`${path}?v=${SHELL_VERSION}`);

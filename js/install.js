@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.6 */
+/* suyue-shell-v5.5.0 */
 
     (() => {
       // Apply stored paper before the body can paint, including offline reloads.
@@ -51,5 +51,8 @@
         if (event.persisted) checkShell();
       });
       window.addEventListener("online", checkShell);
-      checkShell();
+      // A controlled reopen already has a complete version. Let its critical
+      // resources start first instead of competing with a worker update.
+      if (controller) window.addEventListener("load", checkShell, { once: true });
+      else checkShell();
     })();

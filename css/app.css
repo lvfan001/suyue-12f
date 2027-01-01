@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.6 */
+/* suyue-shell-v5.5.0 */
 
 #grade-sync-status {
   position: fixed;
@@ -4337,7 +4337,7 @@ button.detail-name-btn:hover {
   font-weight: 650;
 }
 .occupancy-now[aria-pressed="true"] { color: var(--on-accent); border-color: var(--pine); background: var(--pine); }
-.occupancy-graph { position: relative; height: 57px; }
+.occupancy-graph { position: relative; height: 57px; touch-action: none; cursor: ew-resize; }
 .occupancy-graph:focus-within { outline: 2px solid var(--pine); outline-offset: 4px; border-radius: 3px; }
 .occupancy-tiles { display: block; width: 100%; height: 100%; }
 .occupancy-column rect { fill: #eae8e2; }
@@ -4357,8 +4357,19 @@ button.detail-name-btn:hover {
 }
 .occupancy-needle.at-start span { transform: translate(0, -66%); }
 .occupancy-needle.at-end span { transform: translate(-100%, -66%); }
-.occupancy-input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: none; cursor: ew-resize; }
-.occupancy-axis { display: flex; justify-content: space-between; font-size: 10px; color: var(--ink-muted); margin-top: 3px; }
+.occupancy-input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; pointer-events: none; }
+.occupancy-slot { fill: var(--muted); opacity: .10; }
+.occupancy-slot-edge {
+  stroke: var(--muted);
+  opacity: .48;
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  vector-effect: non-scaling-stroke;
+}
+.occupancy-axis { position: relative; height: 1.3em; font-size: 10px; color: var(--ink-muted); margin-top: 3px; }
+.occupancy-axis span { position: absolute; left: var(--tick); transform: translateX(-50%); }
+.occupancy-axis span:first-child { transform: none; }
+.occupancy-axis span:last-child { transform: translateX(-100%); }
 
 @media (min-width: 1280px) {
   .lesson-row { grid-template-columns: 45px 3px minmax(0, 1fr) auto; gap: 10px; }

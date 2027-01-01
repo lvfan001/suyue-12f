@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.6 */
+/* suyue-shell-v5.5.0 */
 // Student learning analytics view: unified Quiet-Luxury Warm-Paper / Pine / Slate
 // editorial format compatible with encrypted snapshots, local 127.0.0.1 bridge,
 // raw full_student_data.json, existing dashboard HTML exports, and built-in AI prompt import.
@@ -528,7 +528,7 @@ export function buildScheduleFallbackAnalytics(schedule, nowYmd) {
 export function createDemoAnalyticsDataset() {
   return {
     updatedAt: "2026-12-24 22:30",
-    sourceLabel: "匿名演示样例",
+    sourceLabel: "匿名样例",
     isDemo: true,
     roster: [
       {
@@ -599,7 +599,7 @@ function drawLineChart(container, el, seriesList, xLabels, showTip, hideTip) {
   container.replaceChildren();
   const hasPoints = seriesList.some(s => s.points.some(p => p.y !== null && p.y !== undefined));
   if (!xLabels.length || !hasPoints) {
-    container.append(el("div", { class: "ana-chart-empty", text: "暂无连续小测得分记录" }));
+    container.append(el("div", { class: "ana-chart-empty", text: "暂无小测成绩" }));
     return;
   }
   // Single-period dataset: render clear annotated comparison bars instead of isolated dots in an empty box
@@ -684,7 +684,7 @@ function drawLineChart(container, el, seriesList, xLabels, showTip, hideTip) {
 function drawBarChart(container, el, items, showTip, hideTip, onSelectItem) {
   container.replaceChildren();
   if (!items.length) {
-    container.append(el("div", { class: "ana-chart-empty", text: "暂无模考成绩记录" }));
+    container.append(el("div", { class: "ana-chart-empty", text: "暂无模考成绩" }));
     return;
   }
   const W = 620, H = 224, padL = 44, padR = 16, padT = 16, padB = 50;
@@ -789,7 +789,7 @@ export function renderAnalyticsView(root, {
     });
     const statusLine = el("p", { class: "ana-empty-status", role: "status", hidden: true });
     let copyTimer = null;
-    const copyLabel = el("span", { text: "复制 Prompt" });
+    const copyLabel = el("span", { text: "复制学情模板" });
     const copyBtn = el("button", {
       type: "button",
       class: "wb-primary-btn ana-copy-prompt-btn",
@@ -817,7 +817,7 @@ export function renderAnalyticsView(root, {
           copyLabel.textContent = "已复制 ✓";
           copyTimer = setTimeout(() => {
             copyBtn.dataset.copied = "false";
-            copyLabel.textContent = "复制 Prompt";
+            copyLabel.textContent = "复制学情模板";
           }, 1100);
         } else {
           statusLine.textContent = "复制失败";
@@ -856,14 +856,14 @@ export function renderAnalyticsView(root, {
 
   if (dataset.isDemo) {
     scroll.append(el("div", { class: "wb-micro-meta" }, [
-      el("span", { class: "wb-meta-tag", text: "演示样例" }),
+      el("span", { class: "wb-meta-tag", text: "样例" }),
       el("button", { type: "button", class: "wb-inline-link", onClick: onOpenSetup, text: "接入真实数据" }),
     ]));
   }
 
   if (dataset.waitAlerts?.length) {
     scroll.append(el("div", { class: "ana-alert-bar", role: "status" }, [
-      el("strong", { text: "待布置模考提醒：" }),
+      el("strong", { text: "待布置模考" }),
       el("span", {
         text: dataset.waitAlerts.map(w => `${w.student}${w.due ? `（截止 ${w.due}）` : ""}`).join("、"),
       }),
