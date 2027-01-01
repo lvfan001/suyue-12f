@@ -187,7 +187,7 @@ html,body { background:var(--paper) }
   .timeline > .landscape { background:none; opacity:0 }
   .studio .people { background:var(--surface); border-radius:var(--r-card); padding:0 16px; border:1px solid var(--rule); box-shadow:var(--elev-card) }
   .studio .search { max-width:260px; width:40% }
-  .app-shell .wb-action-bar,.app-shell .workbench-stage .wb-scroll,.app-shell .wb-note-bar { width:min(100%,1080px); margin-inline:auto; padding-inline:clamp(18px,3vw,34px) }
+  .app-shell .wb-action-bar,.app-shell .workbench-stage .wb-scroll { width:min(100%,1080px); margin-inline:auto; padding-inline:clamp(18px,3vw,34px) }
   .app-shell .wb-action-bar { border-bottom:0; padding-bottom:6px }
   .app-shell .analytics-stage .wb-scroll,.app-shell .analytics-stage .wb-header { width:min(100%,1200px); margin-inline:auto; padding-inline:clamp(18px,3vw,34px) }
   .app-shell .analytics-stage .wb-mobile-top { display:none }
@@ -274,9 +274,8 @@ html,body { background:var(--paper) }
 }
 .wb-disclosure { display:grid; flex:none; grid-template-rows:0fr; transition:grid-template-rows 170ms var(--ease-out) }
 .wb-disclosure[data-open=true] { grid-template-rows:1fr; transition-duration:210ms }
-.wb-clip { overflow:hidden; min-height:0; display:flex; align-items:center; gap:8px }
-.wb-clip .wb-note-bar { flex:1 }
-.wb-clip:has(.wb-command) { width:min(100%,1080px); padding-inline:clamp(14px,3vw,34px); margin-inline:auto }
+.wb-clip { overflow:hidden; min-height:0; width:min(100%,1080px); margin-inline:auto; padding-inline:clamp(18px,3vw,34px); display:flex; align-items:center; gap:8px }
+.wb-clip:has(.wb-note-bar) { display:block }
 .wb-command { flex:1; min-width:0; margin:5px 0; resize:none; background:var(--surface); color:var(--ink); border:1px solid var(--bright); border-radius:var(--r-control); padding:8px; font:13px/1.45 var(--font) }
 [data-export] { position:relative }
 [data-export] svg { opacity:0 }
@@ -309,10 +308,14 @@ html,body { background:var(--paper) }
   .sy-schedule .week-strip-wrap,
   .sy-schedule .sy-header { max-width:680px; width:100%; margin-inline:auto }
 }
+@media(max-width:720px) {
+  .wb-clip { padding-inline:14px }
+  .app-shell .wb-run-btn { min-height:44px; height:44px; min-width:92px; width:auto; padding:0 14px }
+  .app-shell .wb-action-bar .wb-icon-btn { width:44px; height:44px; min-width:44px; min-height:44px }
+}
 @media(max-width:360px) {
-  .workbench-stage .wb-action-bar { padding-inline:9px }
-  .app-shell .wb-run-btn { min-width:88px }
-  .app-shell .wb-action-bar .wb-icon-btn { width:34px; height:34px; min-width:34px; min-height:34px }
+  .workbench-stage .wb-action-bar, .wb-clip { padding-inline:10px }
+  .app-shell .wb-run-btn { min-width:84px; padding:0 10px }
   .studio.library .seg button { padding-inline:10px }
 }
 @media(prefers-reduced-motion:reduce) {

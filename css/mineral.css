@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.2 */
+/* suyue-shell-v5.4.3 */
 /* ==========================================================================
  * 苏悦 12F v4.1 — Five-Theme Visual System
  *   1. green      (绿矾 · 晶簇深炭 — rebuilt with AGY /theme 4-tier luminance & specular hairlines)
@@ -1983,7 +1983,7 @@ button.day-rec-row { width: 100%; text-align: left; }
 .wb-header .wb-title-block h1 { display: none; }
 .wb-scroll { isolation: isolate; }
 .wb-scroll > * { flex: none; }
-.wb-action-bar, .wb-header, .wb-note-bar, .wb-scroll { padding-inline: clamp(14px, 4vw, 55px); }
+.wb-action-bar, .wb-header, .wb-scroll { padding-inline: clamp(14px, 4vw, 55px); }
 .wb-action-bar .wb-tool-btn,
 .wb-action-bar .wb-icon-btn,
 .wb-header .wb-ghost-btn,
@@ -2049,27 +2049,131 @@ button.day-rec-row { width: 100%; text-align: left; }
 .rev-drawer .rev-dict-lvl.is-a { color: var(--key); }
 
 /* Receipts & Pairing */
-.receipt { padding: 2px 0; max-width: 100%; width: 100%; align-self: stretch; }
-.receipt-title {
-  font-size: 12px; color: var(--muted); gap: 10px; padding: 6px 12px; flex-wrap: wrap;
-  background: var(--surface); border: 1px solid var(--rule); border-radius: 10px;
+.receipt { padding: 0; max-width: 100%; width: 100%; align-self: stretch; }
+.receipt.is-history { margin-top: 4px; }
+.receipt-box {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-card, 12px);
+  overflow: hidden;
+  box-shadow: var(--elev-control);
 }
-.receipt-title b { color: var(--key); font-weight: 600; }
-.receipt-title button { margin-left: auto; padding: 4px 10px; border-radius: var(--r-control, 8px); font-size: 12px; }
+.receipt-title {
+  font-size: 12.5px;
+  color: var(--muted);
+  gap: 8px;
+  padding: 9px 14px;
+  min-height: 44px;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-card, 12px);
+  line-height: 1.4;
+}
+.receipt-box > summary.receipt-title {
+  list-style: none;
+  cursor: pointer;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  user-select: none;
+}
+.receipt-box > summary.receipt-title::-webkit-details-marker { display: none; }
+.receipt-box > summary.receipt-title:hover { background: var(--surface-tint, color-mix(in srgb, var(--ink) 3%, transparent)); }
+.receipt-title b { color: var(--ink); font-weight: 600; white-space: nowrap; }
+.receipt-summary {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--r-pill, 999px);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--key);
+  background: var(--key-soft);
+  border: 1px solid color-mix(in srgb, var(--key) 30%, var(--rule));
+}
+.receipt-summary[data-tone="warn"] {
+  color: var(--sun);
+  background: color-mix(in srgb, var(--sun) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--sun) 38%, var(--rule));
+}
+.receipt-summary[data-tone="error"] {
+  color: var(--final);
+  background: color-mix(in srgb, var(--final) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--final) 38%, var(--rule));
+}
+.receipt-stamp, .receipt-count, .receipt-live-meta { white-space: nowrap; }
+.receipt-live-meta {
+  padding-left: 8px;
+  border-left: 1px solid var(--rule);
+  color: var(--data);
+}
+.receipt-title button {
+  margin-left: auto;
+  padding: 4px 11px;
+  min-height: 28px;
+  border-radius: var(--r-control, 8px);
+  font-size: 12px;
+}
 .receipt-title button + button { margin-left: 0; }
-.receipt-item { padding: 15px 0; border-top: 1px solid var(--rule); }
-.receipt-line { font-size: 14px; color: var(--data); }
-.receipt-line b { font-size: 15px; color: var(--ink); font-weight: 550; }
-.receipt-line strong { margin-left: auto; font-size: 12px; font-weight: 550; color: var(--key); }
+.receipt-chevron {
+  width: 7px;
+  height: 7px;
+  margin-left: 2px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: translateY(-1px) rotate(45deg);
+  transition: transform 160ms var(--ease-out);
+  flex: none;
+}
+.receipt-box[open] > summary .receipt-chevron { transform: translateY(2px) rotate(-135deg); }
+.receipt-body { padding: 0 14px 4px; border-top: 1px solid var(--rule); }
+.receipt-item { padding: 12px 0; border-top: 1px solid var(--rule); }
+.receipt-body > .receipt-item:first-child { border-top: 0; }
+.receipt-line { font-size: 14px; color: var(--data); gap: 8px; }
+.receipt-line b { font-size: 14.5px; color: var(--ink); font-weight: 600; }
+.receipt-line strong {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--key);
+  white-space: nowrap;
+}
 .receipt-item[data-status="waiting"] strong,
 .receipt-item[data-status="uncertain"] strong,
 .receipt-error { color: var(--sun); }
 .receipt-item[data-status="failed"] strong { color: var(--final); }
-.receipt-item p, .receipt-error { font-size: 13px; margin: 7px 0 0; overflow-wrap: anywhere; }
+.receipt-item p, .receipt-error { font-size: 13px; line-height: 1.5; margin: 6px 0 0; overflow-wrap: anywhere; }
 .receipt-item[data-status="done"] p,
-.receipt-item[data-status="submitted"] p { font-size: 12px; color: var(--muted); }
-.receipt-item p.receipt-history { font-size: 11.5px; color: var(--muted); opacity: 0.85; margin-top: 4px; }
-.receipt-item p.receipt-current { font-size: 12px; color: var(--key); margin-top: 5px; }
+.receipt-item[data-status="submitted"] p { font-size: 12.5px; color: var(--data); }
+.receipt-item p.receipt-history { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.receipt-item p.receipt-current { font-size: 12.5px; color: var(--key); margin-top: 5px; }
+.receipt-raw { margin-top: 6px; font-size: 11.5px; color: var(--muted); }
+.receipt-raw > summary {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  color: var(--muted);
+  user-select: none;
+}
+.receipt-raw > summary:hover { color: var(--data); }
+.receipt-raw-body {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2, var(--glass));
+  border: 1px solid var(--rule);
+}
+.receipt-raw-body p {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 0;
+}
+.receipt-raw-body p + p { margin-top: 4px; }
 .receipt form { margin: 13px 0 0; gap: 9px; }
 .receipt form input, .pairing input {
   flex: 1;
@@ -2109,7 +2213,7 @@ button.day-rec-row { width: 100%; text-align: left; }
  * Responsive Adjustments (Tablet, 540px, 390px, 360px)
  * ========================================================================== */
 @media (max-width: 1023px) {
-  .wb-scroll, .wb-header, .wb-action-bar, .wb-note-bar { padding-inline: 16px; }
+  .wb-scroll, .wb-header, .wb-action-bar { padding-inline: 14px; }
   .analytics-stage > .landscape { height: 85px; mask-image: linear-gradient(#000 42%, transparent); }
   .ana-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
   .ana-tab { font-size: 12px; padding-inline: 0; }
@@ -2186,5 +2290,7 @@ button.day-rec-row { width: 100%; text-align: left; }
   .studio .sample { aspect-ratio: 1.28; }
   .studio .record { font-size: 11.5px; }
   .studio .session { grid-template-columns: 49px 1fr auto; }
-  .receipt-title { gap: 6px; font-size: 11px; }
+  .receipt-title { gap: 6px; padding: 8px 12px; font-size: 11.5px; }
+  .receipt-title button { min-height: 36px; padding: 6px 12px; }
+  .receipt-live-meta { padding-left: 6px; }
 }

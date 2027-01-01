@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.2 */
+/* suyue-shell-v5.4.3 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
 const workspace = mode === "workspace";
 export const pagesGateway = document.querySelector('meta[name="suyue-gateway"]')?.content || "";
@@ -143,9 +143,66 @@ function rawReceiptItem(item) {
   delete base.statusLabel;
   delete base.historyNote;
   delete base.currentNote;
+  delete base.replacedHomeworkUid;
   delete base.originalState;
   delete base.originalMessage;
   return base;
+}
+
+// Strip technical IDs, readback flags, and internal tokens from expanded receipt copy
+// while preserving the full original record separately in a collapsed raw disclosure.
+export function sanitizeReceiptText(rawText) {
+  let s = String(rawText || "").trim();
+  if (!s) return "";
+  // Remove parenthetical technical blocks containing UIDs, bizType, volUid, feedbackId, readback, etc.
+  s = s.replace(/[（(][^）)]*(?:homeworkUid|volUid|feedbackId|lessonUid|mockUid|reportUid|bizType|readback|readOnlyIntact|stillInPre|correctStatus|feedbackType|error_log|\b\d{12,}\b)[^）)]*[）)]/gi, "");
+  // Remove inline key=value technical markers
+  s = s.replace(/\b(?:homeworkUid|volUid|feedbackId|lessonUid|mockUid|reportUid|bizType|readback(?:\.ok)?|readOnlyIntact|stillInPre|correctStatus|feedbackType|verify-hw)\s*[=:]?\s*[^\s，,。；;、）)]*/gi, "");
+  // Remove internal phrases like "从 myVol 直选" or "服务端回读 ... 且" or "独立标签页已关闭"
+  s = s.replace(/从\s*myVol\s*直选/gi, "选用");
+  s = s.replace(/服务端回读\s*且/g, "已核验");
+  s = s.replace(/服务端回读(?=\s*[，,。；;]|$)/g, "已核验");
+  s = s.replace(/[，,、]\s*独立标签页已关闭/g, "");
+  // Remove any remaining standalone 12+ digit IDs
+  s = s.replace(/(?:反馈|作业|模考)?\s*\b\d{12,}\b/g, "");
+  // Clean leftover punctuation artifacts
+  s = s.replace(/[（(]\s*[）)]/g, "");
+  s = s.replace(/[:：]\s*(?=[，,。；;]|$)/g, "");
+  s = s.replace(/[，,、]{2,}/g, "，");
+  s = s.replace(/([：:])\s*[，,、]/g, "$1");
+  s = s.replace(/\s{2,}/g, " ");
+  s = s.replace(/[，,、；;·\s]+$/g, "");
+  return s.trim();
+}
+
+export function formatReceiptCopy(item) {
+  const rawMsg = String(item?.message || "").trim();
+  const cleanMsg = sanitizeReceiptText(rawMsg) || (item?.state === "done" ? "已完成并核验" : item?.state === "submitted" ? "已按 VA 同课次实查确证提交" : rawMsg);
+  const rawCurrent = String(item?.currentNote || "").trim();
+  const cleanCurrent = rawCurrent ? sanitizeReceiptText(rawCurrent) : "";
+  const rawHistory = String(item?.historyNote || "").trim();
+  const cleanHistory = rawHistory ? sanitizeReceiptText(rawHistory) : "";
+  const rawLines = [];
+  if (rawMsg && rawMsg !== cleanMsg) rawLines.push(`原回执：${rawMsg}`);
+  if (item?.originalMessage && item.originalMessage !== rawMsg) {
+    rawLines.push(`批次原始状态：${RECEIPT_STATE_LABELS[item.originalState] || item.originalState || ""} · ${item.originalMessage}`);
+  }
+  if (item?.reconciledEvidence?.feedbackIds?.length) {
+    const ev = item.reconciledEvidence;
+    const exText = (ev.examineStatuses || []).some(e => e === 0) ? "examineStatus=0（审核中）" : "已审核";
+    rawLines.push(`VA 核验凭证：feedbackId=${ev.feedbackIds.join("、")}${ev.submittedAt ? ` · ${ev.submittedAt}` : ""} · ${exText}`);
+  }
+  if (item?.replacedHomeworkUid) {
+    rawLines.push(`当前有效 homeworkUid=${item.replacedHomeworkUid}`);
+  } else if (rawCurrent && rawCurrent !== cleanCurrent) {
+    rawLines.push(rawCurrent);
+  }
+  return {
+    message: cleanMsg,
+    currentNote: cleanCurrent,
+    historyNote: cleanHistory,
+    rawLines,
+  };
 }
 
 // Pure read-only reconciliation of a historical batch receipt against a verified live snapshot.
@@ -240,7 +297,7 @@ export function reconcileReceipt(rawReceipt, snapshot, scanIssue = null) {
             const st = String(m.submittedAt || "").trim();
             if (st && !subTimes.includes(st)) subTimes.push(st);
           }
-          const parts = [`反馈 ${fids.join("、")}`];
+          const parts = [];
           if (subTimes.length) parts.push(subTimes[0].length >= 16 ? subTimes[0].slice(11, 16) : subTimes[0]);
           const inReview = exStatuses.some(ex => ex === 0);
           if (inReview) parts.push("审核中");
@@ -251,7 +308,8 @@ export function reconcileReceipt(rawReceipt, snapshot, scanIssue = null) {
           cur.reconciled = true;
           cur.originalState = rawState;
           cur.originalMessage = rawMsg;
-          cur.message = `已按 VA 同课次实查确证提交（${parts.join(" · ")}）`;
+          const summaryMeta = parts.length ? `（${parts.join(" · ")}）` : "";
+          cur.message = `已按 VA 同课次实查确证提交${summaryMeta}`;
           cur.historyNote = `${createdHhmm} 原批次记录：${rawLabel} · ${rawMsg}（批次外提交，未重发）`;
           cur.reconciledEvidence = {
             feedbackIds: fids,
@@ -278,7 +336,10 @@ export function reconcileReceipt(rawReceipt, snapshot, scanIssue = null) {
           if (chosenUid) {
             const chosenRow = replSets[0].find(r => String(r.homeworkUid) === chosenUid);
             const chosenName = String(chosenRow?.name || "").trim();
-            cur.currentNote = `当前课次有效作业已替换为 ${chosenUid}${chosenName ? `（${chosenName}）` : ""}`;
+            cur.currentNote = chosenName
+              ? `当前课次有效作业已更新为《${chosenName}》，作业入口已指向最新有效卷`
+              : "当前课次有效作业已更新，作业入口已指向最新有效卷";
+            cur.replacedHomeworkUid = chosenUid;
           }
         }
       }
@@ -361,7 +422,8 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
   let lastStart=-Infinity, lost=false, sending=false, noteAction=null, notice="";
   let device="", retry=null, missing=false;
   let storageKey="", ownerSession=null, grant="";
-  let pairNotice="", lastRenderedView="";
+  let pairNotice="", lastRenderedView="", sessionBatchId="";
+  const expandedBatches = new Set();
   const directActive=()=>Boolean(directGateway?.isActive());
   const pairSlot=()=>"suyue-pair-v1:"+edition+":"+account();
   if (pagesGateway) window.addEventListener("storage",e=>{
@@ -549,6 +611,31 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     if (items.length && items.every(i=>i.state==="done" || i.state==="submitted")) return "已完成";
     return v?.message==="暂无待办" && !scanIssue?.() ? "无待办" : "Run";
   }
+  const isAttentionView=(v=currentView())=>Boolean(
+    lost || missing || sending || error || notice || pairNotice ||
+    active(v) || waiting(v) ||
+    v?.items?.some(i=>i.state==="failed" || i.state==="uncertain") ||
+    /失败|未执行/.test(v?.message || "") ||
+    (sessionBatchId && v?.id===sessionBatchId)
+  );
+  function syncLiveStatus(v=currentView(), result=resultLabel(v)) {
+    const pill=stage()?.querySelector(".wb-live-status");
+    if (!pill) return;
+    let text="", tone="ok";
+    if (lost || missing) { text="状态待同步"; tone="warn"; }
+    else if (sending) { text="正在提交"; tone="active"; }
+    else if (result==="待核对") { text="本批待核对"; tone="warn"; }
+    else if (result==="运行中") { text="本批运行中"; tone="active"; }
+    else if (result==="待确认") { text="本批待确认"; tone="warn"; }
+    else if (result==="失败") { text="本批失败"; tone="error"; }
+    else if (scanIssue?.()) { text=scanIssue()==="scanning" ? "扫描中" : "扫描异常"; tone="warn"; }
+    else if (v?.remaining!=null) {
+      text="实时待办 "+v.remaining;
+      tone=v.remaining>0 ? "warn" : "ok";
+    } else return;
+    pill.textContent=text;
+    pill.dataset.tone=tone;
+  }
   function syncNote(v=currentView()) {
     const root=stage();
     const input=root?.querySelector(".wb-note-input");
@@ -563,19 +650,16 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
       active(v) || (pending && !reply) || unanswered.length>1 || (reply && (tooLong || unchanged)));
     button.textContent=reply ? "发送回复" : "附备注执行";
     button.title=reply ? "回复下方待确认任务并继续" : "附带备注并立即执行 Run";
-    const hint=lost || missing ? "状态待同步，正在核对原回执，请勿重发" :
+    // Keep note status quiet when the action bar or receipt already surfaces the state.
+    const hint=lost || missing ? "状态待同步，请勿重发" :
       sending ? "正在提交…" : notice || error ||
-      (label==="待核对" ? "接收状态待核对，未重发" :
-       active(v) ? "已受理 · 运行中，完成后将显示回执" :
-       unanswered.length>1 ? "有多项待确认，请在下方逐项回复" :
+      (unanswered.length>1 ? "有多项待确认，请在下方逐项回复" :
        reply ? (tooLong ? "回复限 180 字" : "待确认 · " + unanswered[0].message) :
        !checked ? "正在查询回执…" :
        scanIssue?.() ? "请先重新扫描，重扫不会执行任务" :
-       label==="失败" && receiptScanIssue(v) ? "已重新扫描，提交将启动新批次" :
-       label==="失败" ? "执行失败，请核对下方回执后重试" :
-       label==="已完成" && !input.value ? "已完成，详见下方回执" :
-       label==="无待办" ? "暂无待办，未执行" : "Enter 执行 · Shift + Enter 换行");
-    root.querySelector(".wb-note-status").textContent=hint;
+       label==="失败" && receiptScanIssue(v) ? "已重新扫描，提交将启动新批次" : "");
+    const statusEl=root.querySelector(".wb-note-status");
+    if (statusEl) statusEl.textContent=hint;
   }
   function offline() {
     if (!target?.isConnected) return;
@@ -592,12 +676,20 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
       const watch=(active(view) || waiting(view)) ? view.id : "";
       if (watch!==pending) remember(watch);
     }
+    const attention=isAttentionView(view);
+    const scroll=stage()?.querySelector(".wb-scroll");
+    if (scroll && target.parentElement===scroll) {
+      if (attention && scroll.firstElementChild!==target && typeof scroll.prepend==="function") scroll.prepend(target);
+      else if (!attention && scroll.lastElementChild!==target && typeof scroll.append==="function") scroll.append(target);
+    }
+    target.className="receipt" + (attention ? " is-live-batch" : " is-history");
     lastRenderedView=JSON.stringify(view||null);
     const focus=document.activeElement;
     const focused=target.contains(focus) ? focus.dataset.reply : "";
     const offset=focused ? focus.selectionStart : 0;
     const button=stage()?.querySelector(".wb-run-btn");
     const result=resultLabel(view);
+    syncLiveStatus(view, result);
     syncNote(view);
     if (button) {
       button.disabled=Boolean(busy || pending || lost || active(view) || waiting(view) || scanIssue?.()==="scanning");
@@ -617,48 +709,75 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
       }
     }
     target.replaceChildren();
-    const refresh=el("button",{type:"button",text:"查询",onClick:()=>query()});
-    const headTitle = directActive()
-      ? (directGateway.getInfo()?.siteMode === "private" ? "蟹蟹你" : "本机工作台")
-      : (mode==="private" ? "蟹蟹你" : "沙盒演练");
-    const head=el("div",{class:"receipt-title"},[
+    const refresh=el("button",{type:"button",class:"receipt-query-btn",text:"查询",onClick:e=>{
+      e.preventDefault();
+      e.stopPropagation();
+      void query();
+    }});
+    const headTitle = !attention && view
+      ? "上次批次"
+      : directActive()
+        ? (directGateway.getInfo()?.siteMode === "private" ? "本批 · 蟹蟹你" : "本批 · 工作台")
+        : (mode==="private" ? "本批 · 蟹蟹你" : "沙盒演练");
+    const summaryTone = result==="失败" ? "error"
+      : ["待核对","待确认","待同步"].includes(result) ? "warn"
+      : result==="运行中" || result==="提交中" ? "active" : "ok";
+    const batchStamp = view ? (attention ? "回执 · " : "") + view.created.slice(11,16) : "";
+    const itemCount = view?.items?.length || 0;
+    const itemSummary = !attention && itemCount ? `${itemCount} 项` : "";
+    const liveCount = view
+      ? (view.scanning ? "扫描中" : view.remaining==null || scanIssue?.() ? "实时 · VA 剩余未知" : "实时 · VA 剩余 "+view.remaining)
+      : "";
+    const headChildren = [
       el("b",{text:headTitle}),
-      result!=="Run" ? el("span",{class:"receipt-summary",role:"status",
+      result!=="Run" ? el("span",{class:"receipt-summary",role:"status","data-tone":summaryTone,
         text:result==="运行中" ? "已受理 · 运行中" : result==="待同步" ? "状态待同步" : result}) : null,
-      view ? el("span",{text:"回执 · "+view.created.slice(11,16)}) : null,
-      view ? el("span",{text:view.scanning?"扫描中":view.remaining==null || scanIssue?.()?"VA 剩余未知":"VA 剩余 "+view.remaining}) : null,
-      refresh
-    ]);
-    target.append(head);
-    if (notice) target.append(el("p",{role:"status",text:notice}));
-    if (pairNotice) target.append(el("p",{role:"status",text:pairNotice}));
-    if(view?.message && !(scanIssue?.() && view.message==="暂无待办")) {
-      target.append(el("p",{class:"receipt-error",role:"status",text:view.message}));
-    }
+      batchStamp ? el("span",{class:"receipt-stamp tabular",text:batchStamp}) : null,
+      itemSummary ? el("span",{class:"receipt-count tabular",text:itemSummary}) : null,
+      liveCount ? el("span",{class:"receipt-live-meta tabular",text:liveCount}) : null,
+      refresh,
+    ];
     if(mode==="sample" && view && !active(view) && !waiting(view)) {
-      head.append(el("button",{type:"button",text:"重置样例",disabled:busy,onClick:async()=>{
+      headChildren.push(el("button",{type:"button",text:"重置样例",disabled:busy,onClick:async e=>{
+        e.preventDefault();e.stopPropagation();
         try {
           if(await request("reset-example",{id:view.id})) location.reload();
           else await query();
-        } catch(e){error=e.message;paint();}
+        } catch(err){error=err.message;paint();}
       }}));
     }
     if (missing && pending && !busy && retry) {
-      const retryOriginal=el("button",{text:"重试原批次",onClick:()=>{
+      headChildren.push(el("button",{type:"button",text:"重试原批次",onClick:e=>{
+        e.preventDefault();e.stopPropagation();
         if (pending && retry?.id===pending && missing) void send("start",retry);
-      }});
-      head.append(retryOriginal);
+      }}));
     }
-    if (error) target.append(el("div",{class:"receipt-error",role:"status"},[
+    const hasDetails = Boolean(notice || pairNotice || error || (view?.message && !(scanIssue?.() && view.message==="暂无待办")) || itemCount);
+    const shouldOpen = attention || Boolean(view?.id && expandedBatches.has(view.id));
+    if (hasDetails) headChildren.push(el("span",{class:"receipt-chevron","aria-hidden":"true"}));
+
+    const bodyNodes = [];
+    if (notice) bodyNodes.push(el("p",{role:"status",text:notice}));
+    if (pairNotice) bodyNodes.push(el("p",{role:"status",text:pairNotice}));
+    if(view?.message && !(scanIssue?.() && view.message==="暂无待办")) {
+      bodyNodes.push(el("p",{class:"receipt-error",role:"status",text:view.message}));
+    }
+    if (error) bodyNodes.push(el("div",{class:"receipt-error",role:"status"},[
       error,(!directActive() && (mode==="private" || pagesGateway) && error.includes("授权")) ? el("button",{text:"授权",onClick:pair}) : null
     ]));
     for (const item of view?.items||[]) {
       const state=item.statusLabel || RECEIPT_STATE_LABELS[item.state];
+      const copy=formatReceiptCopy(item);
+      const rawDisclosure = copy.rawLines.length ? el("details",{class:"receipt-raw"},[
+        el("summary",{text:"原始记录"}),
+        el("div",{class:"receipt-raw-body"}, copy.rawLines.map(line => el("p",{text:line}))),
+      ]) : null;
       const row=el("div",{class:"receipt-item","data-status":item.state},[
         el("div",{class:"receipt-line"},[el("b",{text:item.student}),el("span",{text:item.title}),el("strong",{text:state})]),
-        el("p",{text:item.message}),
-        item.historyNote ? el("p",{class:"receipt-history",text:item.historyNote}) : null,
-        item.currentNote ? el("p",{class:"receipt-current",text:item.currentNote}) : null,
+        el("p",{text:copy.message}),
+        copy.currentNote ? el("p",{class:"receipt-current",text:copy.currentNote}) : null,
+        copy.historyNote ? el("p",{class:"receipt-history",text:copy.historyNote}) : null,
+        rawDisclosure,
       ]);
       if (item.state==="waiting") {
         const input=el("input",{type:"text","data-reply":item.id,"aria-label":"回复 "+item.student,
@@ -670,7 +789,25 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
           if (!busy && !lost && input.value.trim()) void send("reply",{id,item:item.id,revision:item.revision,answer:input.value});
         }},[input,el("button",{type:"submit",text:"回复并继续",disabled:busy || lost})]));
       }
-      target.append(row);
+      bodyNodes.push(row);
+    }
+
+    if (hasDetails) {
+      const details=el("details",{
+        class:"receipt-box",
+        open:shouldOpen,
+        onToggle:e=>{
+          if (!view?.id) return;
+          if (e.currentTarget.open) expandedBatches.add(view.id);
+          else expandedBatches.delete(view.id);
+        },
+      },[
+        el("summary",{class:"receipt-title"}, headChildren),
+        el("div",{class:"receipt-body"}, bodyNodes),
+      ]);
+      target.append(details);
+    } else {
+      target.append(el("div",{class:"receipt-title"}, headChildren));
     }
     if(focused) {
       const next=target.querySelector('[data-reply="'+focused+'"]');
@@ -714,6 +851,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
         const scanChanged=data && !data.sandbox && (data.id!==receipt?.id || data.scanning!==receipt?.scanning ||
           data.scanError!==receipt?.scanError || changed);
         receipt=data;checked=true;
+        if (sending && data?.id) sessionBatchId=data.id;
         // Retain just the opaque ID across reloads, including while waiting
         // for an answer. Never switch a live batch to an unrelated latest one.
         const viewNow=currentView();
@@ -793,8 +931,12 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     bindAccount();
     const mounted=el("section",{class:"receipt","aria-label":"Run 回执"});
     target=mounted;
-    root.querySelector(".wb-scroll")?.prepend(target);
     const mountedView=currentView();
+    const scrollBox=root.querySelector(".wb-scroll");
+    if (scrollBox) {
+      if (isAttentionView(mountedView) || typeof scrollBox.append !== "function") scrollBox.prepend(target);
+      else scrollBox.append(target);
+    }
     if(mountedView?.completedKeys?.length) onComplete(mountedView.completedKeys);
     // Applying completed keys may synchronously replace the entire workbench.
     if (target!==mounted) return;
@@ -802,7 +944,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     if (!busy) void query();
   }
   function reset() {
-    lastStart=-Infinity;lost=false;sending=false;noteAction=null;notice="";lastRenderedView="";
+    lastStart=-Infinity;lost=false;sending=false;noteAction=null;notice="";lastRenderedView="";sessionBatchId="";expandedBatches.clear();
     generation++;pairNotice="";clearTimeout(timer);target=null;receipt=null;busy=false;checked=false;
     error="";device="";retry=null;missing=false;drafts.clear();pending="";storageKey="";ownerSession=null;grant="";
     document.querySelector("dialog.pairing")?.remove();

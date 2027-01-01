@@ -1,5 +1,5 @@
-/* suyue-shell-v5.4.2 */
-import { sparkline, updateDial } from "../kit/dial.js?v=5.4.2";
+/* suyue-shell-v5.4.3 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.4.3";
 
 const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
 
@@ -448,7 +448,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       ]) : null,
     ].filter(Boolean);
     const footerNotes = [
-      label("settings-version", "苏悦 12F · v5.4.2"),
+      label("settings-version", "苏悦 12F · v5.4.3"),
       directInfo ? label("settings-mode-tag", "免口令直连") : null,
     ].filter(Boolean);
     const panel = el("section", { class: "studio settings" }, [

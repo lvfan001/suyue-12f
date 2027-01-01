@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.2 */
+/* suyue-shell-v5.4.3 */
 // Workbench Tasks cockpit, Obsidian Pine Run capsule, pure-graphic row actions,
 // Augustas-style editorial slide-over review drawers (Feedback & Mock Report),
 // local 127.0.0.1 bridge client, and multi-teacher onboarding importer.
@@ -7,7 +7,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=5.4.2";
+} from "./analytics.js?v=5.4.3";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-teacher-bot-v1";
@@ -1778,6 +1778,7 @@ export function renderWorkbenchView(root, {
     button.classList.toggle("is-active", open);
     panel.dataset.open = String(open);
     panel.inert = !open;
+    if (open && input === noteInput) autoSizeNote();
     (open ? input : button).focus({preventScroll:true});
   };
   const cmdLabel = el("span", {class:"wb-cmd-lbl sr-only", text:"指令", role:"status"});
@@ -1836,18 +1837,48 @@ export function renderWorkbenchView(root, {
     runTextEl,
   ]);
 
-  // Stage 1: Clean single-row bar — Run capsule on left; uniform icon-only 备注 / 指令 / 刷新 on right
+  const livePendingInitial = wb
+    ? (wb.pendingFeedbacks?.length || 0)
+      + (wb.homeworks?.toAssign?.length || 0)
+      + (wb.homeworks?.toGrade?.length || 0)
+      + (wb.mocks?.toAssign?.length || 0)
+      + (wb.mocks?.toGrade?.length || 0)
+      + (wb.mocks?.toReport?.length || 0)
+    : null;
+  const liveStatusText = scanIssue
+    ? (scanIssue === "scanning" ? "扫描中" : "状态待核实")
+    : isWorking
+      ? "本批运行中"
+      : livePendingInitial != null
+        ? `实时待办 ${livePendingInitial}`
+        : "";
+  const liveStatusTone = scanIssue
+    ? "warn"
+    : isWorking
+      ? "active"
+      : livePendingInitial > 0
+        ? "warn"
+        : "ok";
+  const liveStatusPill = el("span", {
+    class: "wb-live-status",
+    role: "status",
+    "data-tone": liveStatusTone,
+    text: liveStatusText,
+  });
+
+  // Stage 1: Clean single-row bar — Run capsule + live status on left; uniform icon-only 备注 / 指令 / 刷新 on right
+  const noteBtn = el("button", {
+    type: "button",
+    class: "wb-icon-btn wb-note-btn" + (noteOpen ? " is-active" : "") + (hasNote ? " has-dot" : ""),
+    title: "补充备注",
+    "aria-label": "补充备注",
+    "aria-expanded": String(noteOpen),
+    onClick: e => toggle(e.currentTarget,notePane,"noteOpen",noteInput),
+  }, [icon("note", 16)]);
   const actionBar = el("header", { class: "wb-action-bar", "aria-label": "工作台操作栏" }, [
-    el("div", { class: "wb-bar-primary" }, [runBtn]),
+    el("div", { class: "wb-bar-primary" }, [runBtn, liveStatusPill]),
     el("div", { class: "wb-bar-tools" }, [
-      el("button", {
-        type: "button",
-        class: "wb-icon-btn wb-note-btn" + (noteOpen ? " is-active" : "") + (hasNote ? " has-dot" : ""),
-        title: "补充备注",
-        "aria-label": "补充备注",
-        "aria-expanded": String(noteOpen),
-        onClick: e => toggle(e.currentTarget,notePane,"noteOpen",noteInput),
-      }, [icon("note", 16)]),
+      noteBtn,
       cmdBtn,
       el("button", {
         type: "button",
@@ -1861,43 +1892,71 @@ export function renderWorkbenchView(root, {
   ]);
 
   let composing = false;
+  let noteSubmitting = false;
+  const autoSizeNote = () => {
+    if (!noteInput?.style) return;
+    noteInput.style.height = "auto";
+    if (noteInput.scrollHeight > 0) {
+      noteInput.style.height = `${Math.max(38, Math.min(noteInput.scrollHeight, 136))}px`;
+    }
+  };
   const submitNote = () => {
-    if (composing || noteSubmit.disabled || !noteInput.value.trim()) return;
+    if (composing || noteSubmitting || noteSubmit.disabled || !noteInput.value.trim()) return;
+    noteSubmitting = true;
+    noteSubmit.disabled = true;
     noteInput.blur();
     scroll.scrollTop = 0;
-    void onRunOrca({preset:"daily_all",teacherNote:noteInput.value,submitNote:true});
+    Promise.resolve(onRunOrca({preset:"daily_all",teacherNote:noteInput.value,submitNote:true}))
+      .finally(() => {
+        noteSubmitting = false;
+        onNoteInput?.();
+      });
   };
   const noteSubmit = el("button", {
     type:"button", class:"wb-note-submit", text:"附备注执行", disabled:true,
     title:"提交备注并立即执行 Run", onClick:submitNote,
   });
   const noteInput = el("textarea", {
-    class:"wb-note-input", maxlength:300, rows:2, autocomplete:"off",
-    placeholder:"补充备注，提交即执行", "aria-label":"补充备注",
+    class:"wb-note-input", maxlength:300, rows:1, autocomplete:"off",
+    placeholder:"补充备注，Enter 执行 · Shift+Enter 换行", "aria-label":"补充备注",
     onCompositionStart:()=>{composing=true;},
     onCompositionEnd:()=>{composing=false;},
     onKeydown:event=>{
+      if (event.key==="Escape" && ui.noteOpen) {
+        event.preventDefault();
+        toggle(noteBtn, notePane, "noteOpen", noteInput);
+        return;
+      }
       if (event.key!=="Enter" || event.shiftKey || composing || event.isComposing || event.keyCode===229) return;
       event.preventDefault();
       if (!event.repeat) submitNote();
     },
     onInput:() => {
       ui.teacherNote = noteInput.value;
+      autoSizeNote();
       preview.value = command();
-      actionBar.querySelector('[title="补充备注"]').classList.toggle("has-dot", Boolean(ui.teacherNote.trim()));
+      noteBtn.classList.toggle("has-dot", Boolean(ui.teacherNote.trim()));
       onNoteInput?.();
     },
   });
   noteInput.value = ui.teacherNote || "";
-  const noteBar = el("div", {class:"wb-note-bar"}, [noteInput,
-    el("button", {type:"button",class:"wb-note-clear","aria-label":"清除备注",onClick:() => {
-      noteInput.value = "";
-      noteInput.dispatchEvent(new Event("input"));
-      noteInput.focus();
-    }}, [icon("close",13)]), noteSubmit,
-    el("span",{class:"wb-note-status",role:"status",text:"当前模式仅复制指令"}),
+  const noteCloseBtn = el("button", {
+    type:"button",
+    class:"wb-note-clear",
+    "aria-label":"关闭备注",
+    title:"关闭备注",
+    onClick:() => {
+      if (ui.noteOpen) toggle(noteBtn, notePane, "noteOpen", noteInput);
+    },
+  }, [icon("close",14), el("span", { class: "wb-note-close-lbl", text: "关闭" })]);
+  const noteActions = el("div", { class: "wb-note-actions" }, [noteCloseBtn, noteSubmit]);
+  const noteBar = el("div", {class:"wb-note-bar"}, [
+    noteInput,
+    noteActions,
+    el("span",{class:"wb-note-status",role:"status",text:""}),
   ]);
   const notePane = pane(noteBar, noteOpen);
+  if (noteOpen) autoSizeNote();
   const scroll = el("div", { class: "wb-scroll" });
   root.append(...[topSlot, actionBar, notePane, commandPane, scroll].filter(Boolean));
 
