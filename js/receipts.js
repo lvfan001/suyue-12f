@@ -1,4 +1,4 @@
-/* suyue-shell-v5.4.3 */
+/* suyue-shell-v5.4.4 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
 const workspace = mode === "workspace";
 export const pagesGateway = document.querySelector('meta[name="suyue-gateway"]')?.content || "";

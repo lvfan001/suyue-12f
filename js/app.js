@@ -1,8 +1,8 @@
-/* suyue-shell-v5.4.3 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.4.3";
-import { createStudio, landscape } from "./studio.js?v=5.4.3";
-import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.4.3";
-import { parseAndStripClaimHash, parseClaimLink, createDirectGateway } from "./direct-gateway.js?v=5.4.3";
+/* suyue-shell-v5.4.4 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.4.4";
+import { createStudio, landscape } from "./studio.js?v=5.4.4";
+import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.4.4";
+import { parseAndStripClaimHash, parseClaimLink, createDirectGateway } from "./direct-gateway.js?v=5.4.4";
 import {
   viewBox,
   shell,
@@ -12,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.4.3";
+} from "./floorplan-data.js?v=5.4.4";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -25,7 +25,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.4.3";
+} from "./crypto.js?v=5.4.4";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -39,7 +39,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.4.3";
+} from "./proxy-client.js?v=5.4.4";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -52,16 +52,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.4.3";
-import { createPreferences } from "./preferences.js?v=5.4.3";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.4.3";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.4.3";
+} from "./routing.js?v=5.4.4";
+import { createPreferences } from "./preferences.js?v=5.4.4";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.4.4";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.4.4";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.4.3";
+} from "./analytics.js?v=5.4.4";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -78,7 +78,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.4.3";
+} from "./workbench.js?v=5.4.4";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const lite = location.pathname.startsWith("/suyue-12f-lite/");
@@ -4015,7 +4015,7 @@ async function failedRefresh(error, gen, reqSeq = null) {
 
 let bridgeRequest;
 let latestLiveRefreshSeq = 0;
-function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null) {
+function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null, { onBeforeApply = null } = {}) {
   if (directGateway.isActive()) {
     if (!forceRefresh) return Promise.resolve(false);
     const gen = state.unlockGeneration;
@@ -4026,6 +4026,7 @@ function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null) 
       if (fresh.schedule?.workbench?.scanError) {
         return failedRefresh({ code: fresh.schedule.workbench.scanError }, gen, reqSeq);
       }
+      onBeforeApply?.();
       const applied = applyUnlockedSchedule(fresh.schedule, null, null, true, { directGateway: true, offline: false });
       return applied !== false;
     }).catch(error => failedRefresh(error, gen, reqSeq));
@@ -4044,6 +4045,7 @@ function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null) 
       if (data?.workbench?.scanError) {
         return failedRefresh({ code: data.workbench.scanError }, gen, reqSeq);
       }
+      onBeforeApply?.();
       const applied = applyUnlockedSchedule(data,env,state.aesKey,true);
       return applied !== false;
     }).catch(error => failedRefresh(error, gen, reqSeq));
@@ -4134,11 +4136,22 @@ async function handleRefreshBridge({ silentToast = false } = {}) {
   state.workbenchUi.refreshing = true;
   dom.workbenchKey = "";
   if (state.activeStage === "workbench") updateUI();
-  const ok = await probeAndSyncLocalBridge(true);
+  let renderedOnce = false;
+  const ok = await probeAndSyncLocalBridge(true, null, {
+    onBeforeApply: () => {
+      if (ui === state.workbenchUi) {
+        state.workbenchUi.refreshing = false;
+        dom.workbenchKey = "";
+        renderedOnce = true;
+      }
+    },
+  });
   if (ui !== state.workbenchUi) return false;
-  state.workbenchUi.refreshing = false;
-  dom.workbenchKey = "";
-  if (state.unlocked && dom.shellEl) updateUI();
+  if (!renderedOnce || state.workbenchUi.refreshing || !ok) {
+    state.workbenchUi.refreshing = false;
+    dom.workbenchKey = "";
+    if (state.unlocked && dom.shellEl) updateUI();
+  }
   if (!silentToast) {
     if (ok) showToast(workspace ? "已更新当前教师的工作台与学情" : "已同步本机工作台与学情状态", false, 2200);
     else showToast(scanProblem(currentScanIssue()) + "，已保留上次数据", true, 3800);
