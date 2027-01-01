@@ -1,4 +1,4 @@
-/* suyue-shell-v5.3.2 */
+/* suyue-shell-v5.4.0 */
 
     (() => {
       // Apply stored paper before the body can paint, including offline reloads.
