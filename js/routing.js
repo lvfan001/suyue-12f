@@ -1,5 +1,5 @@
-/* suyue-shell-v5.3.1 */
-import { navGraph, rooms } from "./floorplan-data.js?v=5.3.1";
+/* suyue-shell-v5.3.2 */
+import { navGraph, rooms } from "./floorplan-data.js?v=5.3.2";
 
 export const DESK_ROOM_ID = "DESK";
 

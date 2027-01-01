@@ -1,5 +1,5 @@
-/* suyue-shell-v5.3.1 */
-import { sparkline, updateDial } from "../kit/dial.js?v=5.3.1";
+/* suyue-shell-v5.3.2 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.3.2";
 
 const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
 
@@ -92,6 +92,20 @@ function status(row) {
   if (row.formal === false) return "资料";
   if (row.submitted === false || row.reportStatus === "未提交") return "未交";
   return "待批改";
+}
+
+export function rowActivity(row) {
+  if (!row || typeof row !== "object") return "";
+  const candidates = [row.gradedAt, row.submittedAt, row.assignedAt, row.date]
+    .map(v => String(v || "").trim())
+    .filter(Boolean);
+  return candidates.sort().at(-1) || "";
+}
+
+export function sortStudentRows(rows) {
+  return [...(rows || [])].sort((a, b) =>
+    rowActivity(b).localeCompare(rowActivity(a)) ||
+    String(b?.date || "").localeCompare(String(a?.date || "")));
 }
 
 export function matchesPaper(row, query) {
@@ -310,7 +324,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       ]) : null,
     ].filter(Boolean);
     const footerNotes = [
-      label("settings-version", "苏悦 12F · v5.3.1"),
+      label("settings-version", "苏悦 12F · v5.3.2"),
       directInfo ? label("settings-mode-tag", "免口令直连") : null,
     ].filter(Boolean);
     const panel = el("section", { class: "studio settings" }, [
@@ -377,14 +391,18 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
         }
       }
       const ordered = [...groups.values()].map(g => {
-        const row = g.rows[0] || {};
+        const groupRows = paper ? g.rows : sortStudentRows(g.rows);
+        const row = groupRows[0] || {};
         const student = g.student || roster.find(s => s.studentUid && s.studentUid === row.studentUid) || roster.find(s => s.name === row.student);
         const time = !paper && (times.get(row.studentUid || student?.studentUid) || times.get(row.student || student?.name));
-        const isCohort = paper && g.rows.length >= 2 && Boolean(row.mockUid || row.homeworkUid);
-        return { ...g, row, student, time, isCohort };
+        const isCohort = paper && groupRows.length >= 2 && Boolean(row.mockUid || row.homeworkUid);
+        return { ...g, rows: groupRows, row, student, time, isCohort };
       });
+      const activityKey = x => (paper
+        ? String(x.row.date || x.student?.lastLesson || "")
+        : (rowActivity(x.row) || String(x.student?.lastLesson || "")));
       ordered.sort((a, b) => (a.time || "99").localeCompare(b.time || "99") ||
-        String(b.row.date || b.student?.lastLesson || "").localeCompare(a.row.date || a.student?.lastLesson || ""));
+        activityKey(b).localeCompare(activityKey(a)));
       list.className = paper ? "exams" : "people";
       list.replaceChildren();
 
@@ -441,7 +459,13 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
           continue;
         }
 
-        const sub = paper ? [s?.system, r.mockUid ? "模考" : "作业"] : [s?.system, r.name];
+        const newerUnsub = !paper && scored(r)
+          ? g.rows.find(item => item !== r && item.formal !== false && item.submitted === false
+              && String(item.date || "") > String(r.date || ""))
+          : null;
+        const sub = paper
+          ? [s?.system, r.mockUid ? "模考" : "作业"]
+          : [s?.system, r.name, newerUnsub ? `${dateTag(newerUnsub.date)} 未交` : ""];
         const score = paper
           ? el("span", { class: "score" }, [
             String(g.rows.filter(t => t.submitted ?? scored(t)).length), el("small", { text: " / " + g.rows.length + " 已交" }),
