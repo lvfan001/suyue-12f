@@ -1,4 +1,4 @@
-/* suyue-shell-v5.5.0 */
+/* suyue-shell-v5.5.1 */
 const LITE_PREFIX = globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "";
 const DB_NAME = LITE_PREFIX + "suyue-direct-device-v1";
 export const PENDING_CLAIM_KEY = LITE_PREFIX + "suyue-pending-claim-v1";
@@ -199,6 +199,7 @@ const ERROR_MESSAGES = {
 
 export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
   let identity = null;
+  let identityLoad = null;
   let sessionToken = "";
   let sessionExpiresAt = 0;
   let online = false;
@@ -214,9 +215,22 @@ export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
     objectUrls.clear();
   }
 
+  async function ensureIdentity() {
+    if (identity) return identity;
+    const generation = sessionGeneration;
+    if (!identityLoad) {
+      identityLoad = readIdentity().finally(() => { identityLoad = null; });
+    }
+    const loaded = await identityLoad;
+    if (generation !== sessionGeneration) return null;
+    if (!identity && loaded) identity = loaded;
+    return identity;
+  }
+
   async function wipeLocal() {
     sessionGeneration += 1;
     identity = null;
+    identityLoad = null;
     sessionToken = "";
     sessionExpiresAt = 0;
     online = false;
@@ -230,6 +244,10 @@ export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
     err.code = code || "gateway_error";
     err.status = status;
     err.definite = status === 400 || status === 403;
+    err.authRejected =
+      err.code === "device_revoked" ||
+      err.code === "device_unknown" ||
+      (status === 401 && err.code === "unauthorized");
     return err;
   }
 
@@ -264,7 +282,7 @@ export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
   }
 
   async function authenticate(startupCache = null) {
-    if (!identity) identity = await readIdentity();
+    if (!identity) await ensureIdentity();
     if (!identity) throw makeError("device_unknown", "设备未绑定", 401);
     if (authInFlight) return authInFlight;
     const device = identity;
@@ -280,7 +298,7 @@ export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
       checkIdentity();
       if (!chRes.ok) {
         const code = chJson.error || "unauthorized";
-        if (code === "device_revoked" || code === "device_unknown") {
+        if (code === "device_revoked" || code === "device_unknown" || (chRes.status === 401 && code === "unauthorized")) {
           await wipeLocal();
           onRevoked?.(ERROR_MESSAGES[code] || "本机设备绑定已解除");
         }
@@ -310,9 +328,9 @@ export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
       checkIdentity();
       if (!vRes.ok || !vJson.token) {
         const code = vJson.error || "unauthorized";
-        if (code === "device_revoked" || code === "device_unknown") {
+        if (code === "device_revoked" || code === "device_unknown" || (vRes.status === 401 && code === "unauthorized")) {
           await wipeLocal();
-          onRevoked?.(ERROR_MESSAGES[code]);
+          onRevoked?.(ERROR_MESSAGES[code] || "本机设备绑定已解除");
         }
         throw makeError(code, "设备验证失败，请重试", vRes.status);
       }
@@ -333,7 +351,7 @@ export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
     const checkSession = () => {
       if (generation !== sessionGeneration) throw makeError("device_unknown", "设备未绑定", 401);
     };
-    if (!identity) identity = await readIdentity();
+    if (!identity) await ensureIdentity();
     if (!identity) throw makeError("device_unknown", "设备未绑定", 401);
     checkSession();
     if (!sessionToken || Date.now() >= sessionExpiresAt) {
@@ -378,7 +396,7 @@ export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
   }
 
   async function hasDevice() {
-    if (!identity) identity = await readIdentity();
+    if (!identity) await ensureIdentity();
     return Boolean(identity);
   }
 
@@ -468,8 +486,26 @@ export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
     return bootstrap();
   }
 
+  async function readCachedSchedule() {
+    if (!identity) await ensureIdentity();
+    if (!identity) return null;
+    const device = identity;
+    const generation = sessionGeneration;
+    const cached = await readEncryptedSnapshot(device.cacheKey).catch(() => null);
+    if (identity !== device || generation !== sessionGeneration || !cached?.schedule) return null;
+    return {
+      ok: true,
+      cached: true,
+      schedule: cached.schedule,
+      enableRun: false,
+      deviceLabel: identity.label,
+      siteMode,
+      savedAt: cached.savedAt,
+    };
+  }
+
   async function bootstrap({ allowOffline = true } = {}) {
-    if (!identity) identity = await readIdentity();
+    if (!identity) await ensureIdentity();
     if (!identity) throw makeError("device_unknown", "设备未绑定", 401);
     const device = identity;
     const generation = sessionGeneration;
@@ -509,16 +545,19 @@ export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
         siteMode,
       };
     } catch (err) {
-      if (!allowOffline || identity !== device || err?.code === "device_revoked" || err?.code === "device_unknown") throw err;
-      // A response denying authorization is never permission to read cached data.
-      // On the official shell, require a browser-declared offline state to use it.
-      if (fastStartup && navigator.onLine !== false) throw err;
+      if (!allowOffline || identity !== device || err?.authRejected ||
+          err?.code === "device_revoked" || err?.code === "device_unknown" ||
+          (err?.status === 401 && err?.code === "unauthorized") ||
+          (err?.status === 403 && err?.code === "origin_forbidden")) {
+        throw err;
+      }
       online = false;
       const cached = await (startupCache || readCache());
       if (identity === device && generation === sessionGeneration && cached?.schedule) {
         return {
           ok: true,
           offline: true,
+          delayed: navigator.onLine !== false,
           schedule: cached.schedule,
           enableRun: false,
           deviceLabel: identity.label,
@@ -553,13 +592,21 @@ export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
         });
         const result = await response.json().catch(() => null);
         if (generation !== sessionGeneration) throw makeError("device_unknown", "设备未绑定", 401);
-        if (response.ok && result) return result;
-        if (response.status === 403 && result?.error === "device_revoked") {
-          await wipeLocal();
-          onRevoked?.(ERROR_MESSAGES.device_revoked);
-          throw makeError("device_revoked", "", response.status);
+        if (response.ok && result) {
+          online = true;
+          return result;
         }
-        // The authenticated changes route handles expired sessions and revocation.
+        if ((response.status === 403 && result?.error === "device_revoked") ||
+            (response.status === 401 && result?.error === "device_unknown")) {
+          await wipeLocal();
+          onRevoked?.(ERROR_MESSAGES[result.error] || ERROR_MESSAGES.device_revoked);
+          throw makeError(result.error, "", response.status);
+        }
+        if (response.status !== 401 && response.status !== 404) {
+          online = false;
+          throw makeError(result?.error || "gateway_error", "连接延迟", response.status);
+        }
+        // 401 (expired session token) or 404 (older gateway): fall through to authenticated changes route.
       }
       return apiFetch("/pages/v1/changes", { timeoutMs: 10000 });
     }
@@ -663,6 +710,7 @@ export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
     isActive,
     getInfo,
     claim,
+    readCachedSchedule,
     bootstrap,
     cacheSnapshot,
     request,
@@ -674,6 +722,7 @@ export function createDirectGateway({ onRevoked, fastStartup = false } = {}) {
 }
 
 let preparedStartup = null;
+let preparedCache = null;
 let preparedGateway = null;
 let preparedRevoked;
 
@@ -685,7 +734,11 @@ if (globalThis.location?.pathname?.startsWith("/suyue-12f/") &&
   try {
     if (!localStorage.getItem(DIRECT_LOCK_KEY) && !sessionStorage.getItem(PENDING_CLAIM_KEY)) {
       preparedGateway = createDirectGateway({ fastStartup: true, onRevoked: reason => preparedRevoked?.(reason) });
-      preparedStartup = preparedGateway.hasDevice()
+      const foundPromise = preparedGateway.hasDevice();
+      preparedCache = foundPromise
+        .then(found => found ? preparedGateway.readCachedSchedule() : null)
+        .catch(() => null);
+      preparedStartup = foundPromise
         .then(found => found ? preparedGateway.bootstrap() : null)
         .then(value => ({ value }), error => ({ error }));
     }
@@ -695,5 +748,5 @@ if (globalThis.location?.pathname?.startsWith("/suyue-12f/") &&
 export function takePreparedStartup(onRevoked) {
   if (!preparedGateway) return null;
   preparedRevoked = onRevoked;
-  return { gateway: preparedGateway, result: preparedStartup };
+  return { gateway: preparedGateway, cache: preparedCache, result: preparedStartup };
 }

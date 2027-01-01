@@ -1,4 +1,4 @@
-const SHELL_RELEASE = "suyue-12f-shell-v5.5.0";
+const SHELL_RELEASE = "suyue-12f-shell-v5.5.1";
 const SHELL_VERSION = SHELL_RELEASE.split("-v").at(-1);
 // Older workers delete any unrecognized cache starting with "suyue-12f-".
 const lite = new URL(self.registration.scope).pathname === "/suyue-12f-lite/";
@@ -41,6 +41,10 @@ const RELEASE_STAMPED_PATHS = new Set([
   "./js/analytics.js", "./js/workbench.js",
 ]);
 const ICON_PATHS = [
+  "./icons/crystal-mark-dark.png",
+  "./icons/crystal-mark-light.png",
+];
+const RUNTIME_ASSET_PATHS = [
   "./kit/art/chem-dark/ambient.webp",
   "./kit/art/chem-dark/header.webp",
   "./kit/art/chem-light/ambient.webp",
@@ -83,8 +87,6 @@ const ICON_PATHS = [
   "./kit/motifs/green/glyph.svg",
   "./kit/motifs/green/rail.svg",
   "./icons/crystal-mark.png",
-  "./icons/crystal-mark-dark.png",
-  "./icons/crystal-mark-light.png",
   "./icons/crystal-favicon.png",
   "./icons/crystal-apple-touch.png",
   "./icons/crystal-192.png",
@@ -95,6 +97,7 @@ const ICON_PATHS = [
 const versionedUrl = (path) => scopedUrl(`${path}?v=${SHELL_VERSION}`);
 const INDEX = versionedUrl("./index.html");
 const SHELL_URLS = new Set([...VERSIONED_PATHS.map(versionedUrl), ...ICON_PATHS.map(scopedUrl)]);
+const RUNTIME_ASSET_URLS = new Set(RUNTIME_ASSET_PATHS.map(scopedUrl));
 const DATA_URL = scopedUrl("./data/schedule.enc.json");
 
 async function installShell() {
@@ -191,6 +194,22 @@ async function readInstalledShell(key, request) {
   return (await cache.match(key)) || fetch(request);
 }
 
+async function readRuntimeAsset(key, request) {
+  const cache = await caches.open(SHELL_CACHE);
+  const cached = await cache.match(key);
+  if (cached) return cached;
+  try {
+    const response = await fetch(request);
+    if (response.ok) {
+      const clone = response.clone();
+      cache.put(key, clone).catch(() => {});
+    }
+    return response;
+  } catch {
+    return new Response("", { status: 503 });
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
@@ -204,5 +223,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(readInstalledShell(INDEX, request));
   } else if (SHELL_URLS.has(url.href)) {
     event.respondWith(readInstalledShell(url.href, request));
+  } else if (RUNTIME_ASSET_URLS.has(url.href)) {
+    event.respondWith(readRuntimeAsset(url.href, request));
   }
 });

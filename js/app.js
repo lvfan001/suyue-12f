@@ -1,8 +1,8 @@
-/* suyue-shell-v5.5.0 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.5.0";
-import { createStudio, landscape } from "./studio.js?v=5.5.0";
-import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.5.0";
-import { parseAndStripClaimHash, parseClaimLink, createDirectGateway, takePreparedStartup, DIRECT_LOCK_KEY } from "./direct-gateway.js?v=5.5.0";
+/* suyue-shell-v5.5.1 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.5.1";
+import { createStudio, landscape } from "./studio.js?v=5.5.1";
+import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.5.1";
+import { parseAndStripClaimHash, parseClaimLink, createDirectGateway, takePreparedStartup, DIRECT_LOCK_KEY } from "./direct-gateway.js?v=5.5.1";
 import {
   viewBox,
   shell,
@@ -12,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.5.0";
+} from "./floorplan-data.js?v=5.5.1";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -25,7 +25,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.5.0";
+} from "./crypto.js?v=5.5.1";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -39,7 +39,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.5.0";
+} from "./proxy-client.js?v=5.5.1";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -52,16 +52,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.5.0";
-import { createPreferences } from "./preferences.js?v=5.5.0";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.5.0";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.5.0";
+} from "./routing.js?v=5.5.1";
+import { createPreferences } from "./preferences.js?v=5.5.1";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.5.1";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.5.1";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.5.0";
+} from "./analytics.js?v=5.5.1";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -78,7 +78,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.5.0";
+} from "./workbench.js?v=5.5.1";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const lite = location.pathname.startsWith("/suyue-12f-lite/");
@@ -412,10 +412,20 @@ function directLock(value) {
 
 let directForegroundCheck = null;
 let directVisibilityRevision = 0;
+let directNeedsRevalidate = false;
+function isDirectAuthRejection(err) {
+  return Boolean(
+    err?.authRejected ||
+    err?.code === "device_revoked" ||
+    err?.code === "device_unknown" ||
+    (err?.status === 401 && err?.code === "unauthorized")
+  );
+}
+
 function concealDirectView() {
   if (officialDirectStartup && state.authMode === "direct_gateway") {
     directVisibilityRevision += 1;
-    document.body.style.display = "none";
+    directNeedsRevalidate = true;
   }
 }
 
@@ -425,9 +435,15 @@ function revealDirectView() {
 }
 
 async function revalidateDirectView() {
-  if (!officialDirectStartup || document.body.style.display !== "none") return "already_visible";
+  if (!officialDirectStartup || state.authMode !== "direct_gateway" || !state.unlocked) return "already_visible";
+  if (directLock()) {
+    await lockApp(false);
+    return false;
+  }
+  if (!directNeedsRevalidate && !state.directOffline && !state.directDelayed) return "already_visible";
   const visibility = directVisibilityRevision;
   if (directForegroundCheck?.visibility === visibility) return directForegroundCheck.promise;
+  directNeedsRevalidate = false;
   const generation = state.unlockGeneration;
   const sameView = () => state.unlocked && state.unlockGeneration === generation &&
     directVisibilityRevision === visibility && document.visibilityState === "visible";
@@ -438,34 +454,59 @@ async function revalidateDirectView() {
         await lockApp(false);
         return false;
       }
+      if (!navigator.onLine) {
+        state.directSyncing = false;
+        state.directOffline = true;
+        state.directDelayed = false;
+        updateDirectFreshness();
+        return "offline";
+      }
+      state.directSyncing = true;
+      updateDirectFreshness();
       const knownVersion = state.schedule?.workbench?.syncVersion;
-      const info = navigator.onLine ? await directGateway.request("foreground", {
+      const info = await directGateway.request("foreground", {
         knownVersion: /^\d{1,20}$/.test(knownVersion || "") ? knownVersion : undefined,
-      }) : null;
+      });
       if (!current()) return false;
+      state.directSyncing = false;
+      state.directOffline = false;
+      state.directDelayed = false;
       if (info) {
         if (!/^\d{1,20}$/.test(info.version || "") || newerSnapshot(knownVersion, info.version)) {
-          throw new Error("课表版本校验失败，请重试");
+          state.directOffline = true;
+          state.directDelayed = true;
+          updateDirectFreshness();
+          return "delayed";
         }
         if (newerSnapshot(info.version, state.schedule?.workbench?.syncVersion)) {
           const payload = info.schedule ? info : await directGateway.request("snapshot");
           if (!current()) return false;
           const next = payload.schedule?.workbench?.syncVersion;
           if (!/^\d{1,20}$/.test(next || "") || newerSnapshot(info.version, next)) {
-            throw new Error("未能取得最新课表，请重试");
+            state.directOffline = true;
+            state.directDelayed = true;
+            updateDirectFreshness();
+            return "delayed";
           }
           if (newerSnapshot(next, state.schedule?.workbench?.syncVersion)) commitGradeSnapshot(payload);
         }
       }
       updateDirectFreshness();
-      revealDirectView();
       if (info) void gradeUpdates.trigger(info);
       return "revalidated";
     } catch (error) {
-      if (sameView()) {
-        await lockApp(false, error?.message || "连接失败，请重新验证设备");
+      if (!sameView()) return false;
+      state.directSyncing = false;
+      if (isDirectAuthRejection(error)) {
+        await directGateway.wipeLocal();
+        await lockApp(false, error?.message || "本机设备绑定已解除，请重新打开认领链接");
+        return false;
       }
-      return false;
+      // Transient network timeout / offline / 5xx: keep current schedule visible, never kick back.
+      state.directOffline = true;
+      state.directDelayed = navigator.onLine !== false;
+      updateDirectFreshness();
+      return "delayed";
     }
   })().finally(() => {
     if (directForegroundCheck?.promise === promise) directForegroundCheck = null;
@@ -476,8 +517,13 @@ async function revalidateDirectView() {
 
 function updateDirectFreshness() {
   if (!dom.directFreshness) return;
-  const offline = state.directOffline || !navigator.onLine;
-  const text = offline ? "离线 · 上次课表" : "";
+  const text = state.directSyncing
+    ? "正在同步…"
+    : !navigator.onLine
+      ? "离线 · 上次课表"
+      : (state.directDelayed || state.directOffline)
+        ? "连接延迟 · 上次课表"
+        : "";
   dom.directFreshness.textContent = text;
   dom.directFreshness.hidden = !text;
 }
@@ -2138,7 +2184,10 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   if (incremental && version) {
     if (!nextVersion || newerSnapshot(version, nextVersion)) return false;
     if (!newerSnapshot(nextVersion, version)) {
-      const recovering = (state.directOffline && !options.offline) || Boolean(state.workbenchUi.scanError);
+      const recovering = (state.directOffline && !options.offline) ||
+        (state.directSyncing && !options.syncing) ||
+        (state.directDelayed && !options.delayed) ||
+        Boolean(state.workbenchUi.scanError);
       if (!recovering) return true;
     }
   }
@@ -2167,6 +2216,8 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   state.guestMode = !isDirect && !envelope && !aesKey;
   state.authMode = isDirect ? "direct_gateway" : state.guestMode ? "guest_local" : "owner_offline";
   state.directOffline = isDirect ? Boolean(options.offline) : false;
+  state.directSyncing = isDirect ? Boolean(options.syncing) : false;
+  state.directDelayed = isDirect ? Boolean(options.delayed) : false;
   if (document.visibilityState !== "visible") concealDirectView();
   state.workbenchUi.scanError = schedule.workbench?.scanError || null;
   if (!options.offline && !state.workbenchUi.scanError) {
@@ -2546,6 +2597,11 @@ async function lockApp(broadcast = true, errorMessage = "") {
   state.unlockGeneration += 1;
   state.unlocked = false;
   state.unlocking = false;
+  state.directOffline = false;
+  state.directSyncing = false;
+  state.directDelayed = false;
+  directNeedsRevalidate = false;
+  revealDirectView();
   state.authMode = "owner_offline";
   state.liveSession = null;
   state.guestMode = false;
@@ -7552,8 +7608,13 @@ async function init() {
       return;
     }
     if (document.visibilityState === "visible" && state.unlocked) {
-      const resumed = await revalidateDirectView();
-      if (!resumed) return;
+      if (directLock()) {
+        await lockApp(false);
+        return;
+      }
+      const revalidating = officialDirectStartup && state.authMode === "direct_gateway" &&
+        (directNeedsRevalidate || state.directOffline || state.directDelayed);
+      if (revalidating) void revalidateDirectView();
       void runs.query();
       const nowBjt = getBjtParts().ymd;
       if (state.selectedDate !== nowBjt && !state.userSelectedDate && state.schedule.windowDays.some((d) => d.date === nowBjt)) {
@@ -7566,7 +7627,7 @@ async function init() {
       if (key === lastClockBoundaryKey) patchLiveClockNodes(focus, now, true);
       else updateUI();
       if (liveGrades()) {
-        if (resumed === "already_visible") void gradeUpdates.trigger();
+        if (!revalidating) void gradeUpdates.trigger();
       }
       else refreshCiphertextInBackground();
     }
@@ -7574,11 +7635,16 @@ async function init() {
 
   async function resumeSession() {
     if (!state.unlocked) return;
-    const resumed = await revalidateDirectView();
-    if (!resumed) return;
+    if (directLock()) {
+      await lockApp(false);
+      return;
+    }
+    const revalidating = officialDirectStartup && state.authMode === "direct_gateway" &&
+      (directNeedsRevalidate || state.directOffline || state.directDelayed);
+    if (revalidating) void revalidateDirectView();
     void runs.query();
     if (liveGrades()) {
-      if (resumed === "already_visible") void gradeUpdates.trigger();
+      if (!revalidating) void gradeUpdates.trigger();
     }
     else if (workspace && state.liveSession) void refreshLiveTeacherSession({silentToast:true});
     else refreshCiphertextInBackground();
@@ -7645,10 +7711,9 @@ async function init() {
       await runDirectClaimFlow(claim);
       return;
     }
-    // The early module may already have authorized the device while the rest
-    // of the application loaded. Do not issue a duplicate challenge.
-    const prepared = preparedDirect ? await preparedDirect.result : null;
-    const found = prepared ? Boolean(prepared.value || prepared.error) : await directGateway.hasDevice();
+    // Fast cold-start: read local encrypted snapshot first (<300ms visible)
+    // and silently revalidate/sync with the gateway in the background.
+    const found = await directGateway.hasDevice();
     if (found) {
       if (directLock()) {
         renderUnlockScreen("", "teacher");
@@ -7656,16 +7721,77 @@ async function init() {
       }
       const generation = ++state.unlockGeneration;
       state.unlocking = true;
+      const cached = officialDirectStartup
+        ? await (preparedDirect ? preparedDirect.cache : directGateway.readCachedSchedule()).catch(() => null)
+        : null;
+      if (generation !== state.unlockGeneration || directLock()) return;
+
+      const bgPromise = preparedDirect
+        ? preparedDirect.result.then((r) => {
+            if (r?.error) throw r.error;
+            return r?.value;
+          })
+        : directGateway.bootstrap();
+
+      if (cached?.schedule && directGateway.isActive()) {
+        const isOnline = navigator.onLine !== false;
+        applyUnlockedSchedule(cached.schedule, null, null, false, {
+          directGateway: true,
+          offline: !isOnline,
+          syncing: isOnline,
+        });
+        void bgPromise.then((res) => {
+          if (generation !== state.unlockGeneration || !state.unlocked || directLock()) return;
+          state.directSyncing = false;
+          if (res && !res.offline && res.schedule) {
+            state.directOffline = false;
+            state.directDelayed = false;
+            state.bridgeInfo.reachable = state.bridgeInfo.authenticated = true;
+            applyUnlockedSchedule(res.schedule, null, null, true, {
+              directGateway: true,
+              offline: false,
+              syncing: false,
+              delayed: false,
+              automatic: true,
+            });
+            updateDirectFreshness();
+          } else if (res?.offline) {
+            state.directOffline = true;
+            state.directDelayed = Boolean(res.delayed);
+            updateDirectFreshness();
+          } else {
+            updateDirectFreshness();
+          }
+        }).catch(async (err) => {
+          if (generation !== state.unlockGeneration || !state.unlocked) return;
+          state.directSyncing = false;
+          if (isDirectAuthRejection(err)) {
+            await directGateway.wipeLocal();
+            await lockApp(false, err.message || "本机设备绑定已解除，请使用新的认领链接");
+            return;
+          }
+          // Network timeout / offline / 5xx: keep cached schedule, never kick back.
+          state.directOffline = true;
+          state.directDelayed = navigator.onLine !== false;
+          updateDirectFreshness();
+        });
+        return;
+      }
+
       try {
-        if (prepared?.error) throw prepared.error;
-        const res = prepared?.value || await directGateway.bootstrap();
+        const res = await bgPromise;
         if (generation !== state.unlockGeneration || directLock()) return;
-        applyUnlockedSchedule(res.schedule, null, null, false, { directGateway: true, offline: res.offline });
+        applyUnlockedSchedule(res.schedule, null, null, false, {
+          directGateway: true,
+          offline: res.offline,
+          delayed: Boolean(res.delayed),
+        });
         return;
       } catch (err) {
         if (generation !== state.unlockGeneration) return;
         state.unlocking = false;
-        if (err?.code === "device_revoked" || err?.code === "device_unknown") {
+        if (isDirectAuthRejection(err)) {
+          await directGateway.wipeLocal();
           renderUnlockScreen(err.message || "本机设备绑定已解除，请使用新的认领链接", unclaimedMode());
           return;
         }

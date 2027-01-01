@@ -1,5 +1,5 @@
-/* suyue-shell-v5.5.0 */
-import { sparkline, updateDial } from "../kit/dial.js?v=5.5.0";
+/* suyue-shell-v5.5.1 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.5.1";
 
 const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
 
@@ -378,7 +378,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
         btn("锁定", lock),
       ]) : null,
     ].filter(Boolean);
-    const version = label("settings-version", "v5.5.0");
+    const version = label("settings-version", "v5.5.1");
     const panel = el("section", { class: "studio settings" }, [
       header("设置"),
       el("h2", { text: "外观" }),
