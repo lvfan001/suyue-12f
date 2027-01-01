@@ -1,8 +1,8 @@
-/* suyue-shell-v5.4.5 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.4.5";
-import { createStudio, landscape } from "./studio.js?v=5.4.5";
-import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.4.5";
-import { parseAndStripClaimHash, parseClaimLink, createDirectGateway } from "./direct-gateway.js?v=5.4.5";
+/* suyue-shell-v5.4.6 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.4.6";
+import { createStudio, landscape } from "./studio.js?v=5.4.6";
+import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.4.6";
+import { parseAndStripClaimHash, parseClaimLink, createDirectGateway } from "./direct-gateway.js?v=5.4.6";
 import {
   viewBox,
   shell,
@@ -12,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.4.5";
+} from "./floorplan-data.js?v=5.4.6";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -25,7 +25,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.4.5";
+} from "./crypto.js?v=5.4.6";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -39,7 +39,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.4.5";
+} from "./proxy-client.js?v=5.4.6";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -52,16 +52,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.4.5";
-import { createPreferences } from "./preferences.js?v=5.4.5";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.4.5";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.4.5";
+} from "./routing.js?v=5.4.6";
+import { createPreferences } from "./preferences.js?v=5.4.6";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.4.6";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.4.6";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.4.5";
+} from "./analytics.js?v=5.4.6";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -78,7 +78,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.4.5";
+} from "./workbench.js?v=5.4.6";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const lite = location.pathname.startsWith("/suyue-12f-lite/");
