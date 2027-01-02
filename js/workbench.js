@@ -1,4 +1,4 @@
-/* suyue-shell-v5.6.1 */
+/* suyue-shell-v5.6.2 */
 // Workbench Tasks cockpit, Obsidian Pine Run capsule, pure-graphic row actions,
 // Augustas-style editorial slide-over review drawers (Feedback & Mock Report),
 // local 127.0.0.1 bridge client, and multi-teacher onboarding importer.
@@ -7,7 +7,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=5.6.1";
+} from "./analytics.js?v=5.6.2";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-teacher-bot-v1";
@@ -1772,7 +1772,7 @@ export function renderWorkbenchView(root, {
   el, icon, wb, bridgeInfo, viewState, nowYmd, topSlot = null,
   onUpdateState, onRunOrca, onNoteInput, onRefreshBridge, onOpenSetup, onLoadDemo,
   onOpenStudentAnalytics, onViewFeedback, onDownloadPaper, onViewMockReport, onReview, homeworkResults = [],
-  scanIssue = null, snapshotAt = "",
+  scanIssue = null, snapshotAt = "", mobileRefresh = null,
 }) {
   const ui = viewState;
   root.replaceChildren();
@@ -1956,9 +1956,16 @@ export function renderWorkbenchView(root, {
     el("div", { class: "wb-bar-left" }, [topSlot]),
     el("div", { class: "wb-bar-tools" }, [
       runBtn,
-      noteBtn,
-      cmdBtn,
-      historyBtn,
+      el("div", {class:"wb-icon-group"}, [
+        mobileRefresh ? el("button", {
+          type:"button", class:"wb-icon-btn wb-refresh-btn",
+          "aria-label":"刷新工作台", "aria-busy":String(ui.refreshing), title:"刷新工作台",
+          disabled:ui.refreshing, onClick:mobileRefresh,
+        }, [icon("refresh", 16)]) : null,
+        noteBtn,
+        cmdBtn,
+        historyBtn,
+      ]),
     ]),
   ]);
 

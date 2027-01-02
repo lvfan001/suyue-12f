@@ -1,4 +1,4 @@
-/* suyue-shell-v5.6.1 */
+/* suyue-shell-v5.6.2 */
 const LITE_PREFIX = globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "";
 const DB_NAME = LITE_PREFIX + "suyue-direct-device-v1";
 export const PENDING_CLAIM_KEY = LITE_PREFIX + "suyue-pending-claim-v1";

@@ -1,8 +1,8 @@
-/* suyue-shell-v5.6.1 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.6.1";
-import { createStudio, landscape } from "./studio.js?v=5.6.1";
-import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.6.1";
-import { parseAndStripClaimHash, parseClaimLink, createDirectGateway, takePreparedStartup, DIRECT_LOCK_KEY } from "./direct-gateway.js?v=5.6.1";
+/* suyue-shell-v5.6.2 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.6.2";
+import { createStudio, landscape } from "./studio.js?v=5.6.2";
+import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.6.2";
+import { parseAndStripClaimHash, parseClaimLink, createDirectGateway, takePreparedStartup, DIRECT_LOCK_KEY } from "./direct-gateway.js?v=5.6.2";
 import {
   viewBox,
   shell,
@@ -12,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.6.1";
+} from "./floorplan-data.js?v=5.6.2";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -25,7 +25,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.6.1";
+} from "./crypto.js?v=5.6.2";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -39,7 +39,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.6.1";
+} from "./proxy-client.js?v=5.6.2";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -52,16 +52,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.6.1";
-import { createPreferences } from "./preferences.js?v=5.6.1";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.6.1";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.6.1";
+} from "./routing.js?v=5.6.2";
+import { createPreferences } from "./preferences.js?v=5.6.2";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.6.2";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.6.2";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.6.1";
+} from "./analytics.js?v=5.6.2";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -78,7 +78,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.6.1";
+} from "./workbench.js?v=5.6.2";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const lite = location.pathname.startsWith("/suyue-12f-lite/");
@@ -669,6 +669,12 @@ function commitGradeSnapshot({schedule, envelope}) {
     {directGateway: state.authMode === "direct_gateway", automatic: true});
 }
 
+let gradeNoticeTimer;
+function clearGradeNotice() {
+  clearTimeout(gradeNoticeTimer);
+  document.getElementById("grade-sync-status")?.remove();
+}
+
 const gradeUpdates = gradeWatcher({
   enabled: liveGrades,
   version: () => state.schedule?.workbench?.syncVersion,
@@ -688,12 +694,15 @@ const gradeUpdates = gradeWatcher({
       if (state.activeStage === "workbench") paintGradeChange();
     }
     updateDirectFreshness();
-    const alert = document.getElementById("grade-sync-status");
-    if (!issue) { alert?.remove(); return; }
+    clearGradeNotice();
+    if (!issue) return;
     const message = issue === "not_logged_in" ? "成绩暂未同步，请在 Mac 登录 VA" : "成绩同步延迟，保留上次数据并自动重试";
-    if (alert?.textContent === message) return;
-    if (alert) alert.textContent = message;
-    else appRoot.append(htmlEl("div", {id:"grade-sync-status", role:"status", text:message}));
+    const alert = htmlEl("div", {id:"grade-sync-status", role:"status", text:message});
+    appRoot.append(alert);
+    gradeNoticeTimer = setTimeout(() => {
+      alert.classList.add("is-dismissing");
+      gradeNoticeTimer = setTimeout(() => alert.remove(), 200);
+    }, 3600);
   },
 });
 const studioStages = {settings:"设置"};
@@ -2241,7 +2250,6 @@ function applyUnlockedSchedule(schedule, envelope, aesKey, preserveSelection = f
   state.workbenchUi.scanError = schedule.workbench?.scanError || null;
   if (!options.offline && !state.workbenchUi.scanError) {
     state.refreshError = "";
-    document.getElementById("grade-sync-status")?.remove();
   }
   state.liveSession = null;
   state.envelope = envelope;
@@ -2597,7 +2605,8 @@ function applyLiveTeacherWorkspace(session, { schedule, workbench }, { preserveS
 }
 
 async function lockApp(broadcast = true, errorMessage = "") {
-  gradeUpdates.stop();
+  gradeUpdates.stop({reset: true});
+  clearGradeNotice();
   composing = deferredPaint = false;
   if (directGateway.isActive()) {
     if (broadcast) directLock(true);
@@ -4316,7 +4325,7 @@ async function failedRefresh(error, gen, reqSeq = null) {
 
 let bridgeRequest;
 let latestLiveRefreshSeq = 0;
-function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null, { onBeforeApply = null } = {}) {
+function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null) {
   if (directGateway.isActive()) {
     if (!forceRefresh) return Promise.resolve(false);
     const gen = state.unlockGeneration;
@@ -4327,7 +4336,6 @@ function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null, 
       if (fresh.schedule?.workbench?.scanError) {
         return failedRefresh({ code: fresh.schedule.workbench.scanError }, gen, reqSeq);
       }
-      onBeforeApply?.();
       const applied = applyUnlockedSchedule(fresh.schedule, null, null, true, { directGateway: true, offline: false });
       return applied !== false;
     }).catch(error => failedRefresh(error, gen, reqSeq));
@@ -4346,7 +4354,6 @@ function probeAndSyncLocalBridge(forceRefresh = false, precheckedHealth = null, 
       if (data?.workbench?.scanError) {
         return failedRefresh({ code: data.workbench.scanError }, gen, reqSeq);
       }
-      onBeforeApply?.();
       const applied = applyUnlockedSchedule(data,env,state.aesKey,true);
       return applied !== false;
     }).catch(error => failedRefresh(error, gen, reqSeq));
@@ -4431,28 +4438,31 @@ async function readBridge(request) {
   return true;
 }
 
+async function refreshMobileWorkbench() {
+  try {
+    return await handleRefreshBridge();
+  } finally {
+    if (state.unlocked) void runs.query();
+  }
+}
+
 async function handleRefreshBridge({ silentToast = false } = {}) {
   const ui = state.workbenchUi;
   if (ui.refreshing) return false;
   state.workbenchUi.refreshing = true;
   dom.workbenchKey = "";
   if (state.activeStage === "workbench") updateUI();
-  let renderedOnce = false;
-  const ok = await probeAndSyncLocalBridge(true, null, {
-    onBeforeApply: () => {
-      if (ui === state.workbenchUi) {
-        state.workbenchUi.refreshing = false;
-        dom.workbenchKey = "";
-        renderedOnce = true;
-      }
-    },
-  });
-  if (ui !== state.workbenchUi) return false;
-  if (!renderedOnce || state.workbenchUi.refreshing || !ok) {
-    state.workbenchUi.refreshing = false;
-    dom.workbenchKey = "";
-    if (state.unlocked && dom.shellEl) updateUI();
+  let ok;
+  try {
+    ok = await probeAndSyncLocalBridge(true);
+  } finally {
+    if (ui === state.workbenchUi) {
+      ui.refreshing = false;
+      dom.workbenchKey = "";
+      if (state.unlocked && dom.shellEl) updateUI();
+    }
   }
+  if (ui !== state.workbenchUi) return false;
   if (!silentToast) {
     if (ok) showToast(workspace ? "已更新当前教师的工作台与学情" : "已同步本机工作台与学情状态", false, 2200);
     else showToast(scanProblem(currentScanIssue()) + "，已保留上次数据", true, 3800);
@@ -4836,6 +4846,7 @@ function displayWorkbench(now) {
     onRunOrca: handleRunOrca,
     onNoteInput: runs.syncNote,
     onRefreshBridge: handleRefreshBridge,
+    mobileRefresh: desktopLayout.matches ? null : refreshMobileWorkbench,
     onOpenSetup: openSetupModal,
     onLoadDemo: loadDemoDatasets,
     onOpenStudentAnalytics: (studentName) => showAnalytics(studentName),
@@ -7837,6 +7848,7 @@ async function init() {
       applyMapOrientation();
     }
     if (desktopLayout.matches) state.mobileMapOpen = false;
+    dom.workbenchKey = "";
     updateUI();
     requestAnimationFrame(() => {
       updateSvgBaseScale();

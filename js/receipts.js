@@ -1,4 +1,4 @@
-/* suyue-shell-v5.6.1 */
+/* suyue-shell-v5.6.2 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
 const workspace = mode === "workspace";
 export const pagesGateway = document.querySelector('meta[name="suyue-gateway"]')?.content || "";
@@ -283,7 +283,8 @@ export function reconcileReceipt(rawReceipt, snapshot, scanIssue = null) {
       ? target.studentIds.map(s => String(s || "").trim()).filter(Boolean)
       : [];
 
-    if (kind === "fb" && ["uncertain", "waiting", "failed"].includes(rawState) && luid && sids.length) {
+    if ((typeof rawReceipt.batchLocked !== "boolean" || rawState === "failed" || cur.reconciled) &&
+        kind === "fb" && ["uncertain", "waiting", "failed"].includes(rawState) && luid && sids.length) {
       if (!fbStillPending(luid, sids)) {
         const matched = sids.map(sid => confirmedFb.get(`${sid}\0${luid}`));
         if (matched.every(Boolean)) {
@@ -365,13 +366,19 @@ export function newerSnapshot(next, current) {
 
 export function gradeWatcher({ enabled, version, probe, download, commit, review, status }) {
   let session = 0, timer, running = null, trailing = false, failures = 0;
+  const reported = new Set();
+  const lastNotice = new Map();
   const visible = () => enabled() && document.visibilityState !== "hidden" && navigator.onLine;
-  function stop() {
+  function stop({ reset = false } = {}) {
     ++session;
     clearTimeout(timer);
     running = null;
     trailing = false;
-    failures = 0;
+    if (reset) {
+      failures = 0;
+      reported.clear();
+      lastNotice.clear();
+    }
   }
   async function sync(gen, probeResult) {
     const current = () => gen === session && visible();
@@ -386,34 +393,63 @@ export function gradeWatcher({ enabled, version, probe, download, commit, review
       if (newerSnapshot(next, version())) commit(payload);
     }
     if (!current()) return;
-    status(info.issue || null);
-    await review();
+    return info.issue || null;
+  }
+  function report(issue) {
+    if (issue) {
+      failures++;
+      const category = issue === "not_logged_in" ? issue : "delayed";
+      if (reported.has(category)) return;
+      reported.add(category);
+      const now = Date.now();
+      if (now - (lastNotice.get(category) ?? -Infinity) < 300000) return;
+      lastNotice.set(category, now);
+    } else {
+      failures = 0;
+      reported.clear();
+    }
+    status(issue);
   }
   function trigger(probeResult) {
-    clearTimeout(timer);
     if (!visible()) return;
     if (running) {
       trailing = true;
       return running;
     }
+    clearTimeout(timer);
     const gen = session;
-    running = sync(gen, probeResult).then(() => {
-      if (session === gen) failures = 0;
+    running = sync(gen, probeResult).then(async issue => {
+      if (session !== gen || !visible() || issue === undefined) return;
+      report(issue);
+      // Paper detail has its own readback and can lag the validated grade list.
+      try { await review(); } catch { /* Retain the open paper and retry on the next read. */ }
     }).catch(() => {
-      if (session === gen) {
-        failures = Math.min(failures + 1, 4);
-        status("sync_failed");
-      }
+      if (session === gen && visible()) report("sync_failed");
     }).finally(() => {
       if (gen !== session) return;
       running = null;
-      const delay = trailing ? 100 : Math.min(60000, 3000 * 2 ** failures);
+      const delay = trailing && !failures ? 100 : Math.min(60000, 3000 * 2 ** Math.min(failures, 5));
       trailing = false;
       if (visible()) timer = setTimeout(trigger, delay);
     });
     return running;
   }
   return { trigger, stop };
+}
+
+export function receiptRunState(view) {
+  const waiting = Boolean(view?.items?.some(item => item.state === "waiting"));
+  const active = Boolean(view?.scanning || view?.items?.some(item =>
+    ["queued", "checking", "running", "verifying", "uncertain"].includes(item.state)));
+  return { active, waiting, locked: view?.batchLocked ?? (active || waiting) };
+}
+
+export function receiptConflict(receipt, pending, route, requestedId) {
+  if (!receipt || !pending || receipt.id === pending || requestedId !== pending ||
+      (route !== "start" && route !== "receipt")) return "";
+  return receiptRunState(receipt).locked
+    ? "已有其他批次在执行，本次未提交"
+    : "本次未提交，其他批次已结束";
 }
 
 export function receipts({el, token, onComplete, onNoteComplete, refreshSession, account, onExpired, ownerAccess, directGateway,
@@ -594,8 +630,9 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     modal.showModal();
   }
   const currentView=(src=receipt)=>reconcileReceipt(src, snapshot?.(), lost ? "offline" : scanIssue?.());
-  const active=(v=currentView())=>v?.scanning || v?.items.some(i=>["queued","checking","running","verifying","uncertain"].includes(i.state));
-  const waiting=(v=currentView())=>v?.items.some(i=>i.state==="waiting");
+  const active=(v=currentView())=>receiptRunState(v).active;
+  const waiting=(v=currentView())=>receiptRunState(v).waiting;
+  const locked=(v=currentView())=>receiptRunState(v).locked;
   const stage=()=>target?.closest(".workbench-stage");
   function resultLabel(v=currentView()) {
     // A request can time out while the server is still working. Only the
@@ -647,7 +684,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     const label=resultLabel(v);
     const unchanged=noteAction?.text===input.value && noteAction.id===v?.id;
     button.disabled=Boolean(!input.value.trim() || !checked || sending || lost || missing || (scanIssue?.() && !reply) ||
-      active(v) || (pending && !reply) || unanswered.length>1 || (reply && (tooLong || unchanged)));
+      (locked(v) && !reply) || active(v) || (pending && !reply) || unanswered.length>1 || (reply && (tooLong || unchanged)));
     button.textContent=reply ? "发送回复" : "附备注执行";
     button.title=reply ? "回复下方待确认任务并继续" : "附带备注并立即执行 Run";
     // Keep note status quiet when the action bar or receipt already surfaces the state.
@@ -673,7 +710,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     if (!target?.isConnected) return;
     const view=currentView();
     if (checked && view && !lost && !missing) {
-      const watch=(active(view) || waiting(view)) ? view.id : "";
+      const watch=locked(view) ? view.id : "";
       if (watch!==pending) remember(watch);
     }
     const attention=isAttentionView(view);
@@ -695,7 +732,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     if (cmdBtn) cmdBtn.classList?.toggle?.("is-pulsing", Boolean(active(view) || sending));
     if (button) {
       const isWorkingNow = Boolean(active(view) || sending || scanIssue?.()==="scanning");
-      button.disabled=Boolean(busy || pending || lost || active(view) || waiting(view) || scanIssue?.()==="scanning");
+      button.disabled=Boolean(busy || pending || lost || locked(view) || scanIssue?.()==="scanning");
       const runTitle = directActive()
         ? (directGateway.getInfo()?.siteMode === "private" ? "蟹蟹你 · 运行" : "本机工作台 · 运行")
         : (mode==="private" ? "蟹蟹你 · 运行" : "沙盒演练");
@@ -871,7 +908,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
       const next=target.querySelector('[data-reply="'+focused+'"]');
       next?.focus({preventScroll:true});next?.setSelectionRange(offset,offset);
     }
-    if (active(view) || pending || lost || waiting(view))
+    if (locked(view) || pending || lost)
       timer=setTimeout(query,lost?5000:active(view)?1400:5000);
   }
   async function send(route,body) {
@@ -895,25 +932,28 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
          && JSON.stringify(nextView||null)===lastRenderedView
          && !target.querySelector(".receipt-error, form button:disabled")) {
         busy=false;
-        if (active(nextView) || waiting(nextView)) timer=setTimeout(query,active(nextView)?1400:5000);
+        if (locked(nextView)) timer=setTimeout(query,active(nextView)?1400:5000);
         return;
       }
       if (data || !pending) {
         lost=false;missing=false;
-        if (data && pending && data.id!==pending) {
-          notice="已有其他批次在执行，本次未提交";
+        const conflict=receiptConflict(data, pending, route, body.id);
+        if (conflict) {
+          notice=conflict;
           noteAction=null;
         }
         const prevView=currentView();
         const changed=(nextView?.completedKeys||[]).some(key=>!prevView?.completedKeys?.includes(key));
         const scanChanged=data && !data.sandbox && (data.id!==receipt?.id || data.scanning!==receipt?.scanning ||
           data.scanError!==receipt?.scanError || changed);
+        if (notice === "已有其他批次在执行，本次未提交" && data && !locked(nextView))
+          notice="本次未提交，其他批次已结束";
         receipt=data;checked=true;
         if (sending && data?.id) sessionBatchId=data.id;
         // Retain just the opaque ID across reloads, including while waiting
         // for an answer. Never switch a live batch to an unrelated latest one.
         const viewNow=currentView();
-        const watch=(active(viewNow) || waiting(viewNow)) ? viewNow.id : "";
+        const watch=locked(viewNow) ? viewNow.id : "";
         if (watch!==pending) remember(watch);
         if (data) retry=null;
         if (viewNow && noteAction?.id===viewNow.id && !watch) {
@@ -970,7 +1010,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
       if(pending || lost || !checked || error) return;
     }
     const latestView=currentView();
-    if(active(latestView) || waiting(latestView)) {paint();return;}
+    if(locked(latestView)) {paint();return;}
     if (scanIssue?.()) {
       if (!submitNote && scanIssue() !== "scanning") await retryScan?.();
       return;

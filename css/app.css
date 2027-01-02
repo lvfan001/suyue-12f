@@ -1,19 +1,23 @@
-/* suyue-shell-v5.6.1 */
+/* suyue-shell-v5.6.2 */
 
 #grade-sync-status {
   position: fixed;
   z-index: 500;
-  bottom: calc(72px + env(safe-area-inset-bottom));
+  bottom: calc(72px + var(--safe-bottom, env(safe-area-inset-bottom)));
   left: 50%;
   transform: translateX(-50%);
   max-width: 92vw;
   padding: 8px 14px;
   border-radius: 12px;
-  background: #253029;
-  color: #fff;
+  background: var(--surface-elevated, #253029);
+  color: var(--text-primary, #fff);
+  border: 1px solid var(--border-subtle, transparent);
+  transition: opacity 180ms ease;
   pointer-events: none;
   font-size: 13px;
 }
+
+#grade-sync-status.is-dismissing { opacity: 0; }
 
 *,
 *::before,
