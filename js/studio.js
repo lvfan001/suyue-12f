@@ -1,5 +1,5 @@
-/* suyue-shell-v5.6.0 */
-import { sparkline, updateDial } from "../kit/dial.js?v=5.6.0";
+/* suyue-shell-v5.6.1 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.6.1";
 
 const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
 
@@ -281,9 +281,11 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
     if (!picker) return;
     const top = picker.scrollTop;
     picker.replaceChildren(
-      el("header", {}, [el("h2", {text:"新批作业"}), btn("×", () => picker.close(), { class: "studio-icon-control", "aria-label": "关闭", title: "关闭" })]),
-      ...[...fresh.values()].reverse().map(row => btn("", () => void review(row), {class:"grade-choice"})),
-      fresh.size ? null : label("no-record", "已浏览本批作业")
+      ...[
+        el("header", {}, [el("h2", {text:"新批作业"}), btn("×", () => picker.close(), { class: "studio-icon-control", "aria-label": "关闭", title: "关闭" })]),
+        ...[...fresh.values()].reverse().map(row => btn("", () => void review(row), {class:"grade-choice"})),
+        fresh.size ? null : label("no-record", "已浏览本批作业"),
+      ].filter(Boolean),
     );
     [...fresh.values()].reverse().forEach((row,i) => {
       picker.children[i+1].append(
@@ -394,7 +396,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
         btn("锁定", lock),
       ]) : null,
     ].filter(Boolean);
-    const version = label("settings-version", "v5.6.0");
+    const version = label("settings-version", "v5.6.1");
     const panel = el("section", { class: "studio settings" }, [
       header("设置"),
       el("h2", { text: "外观" }),

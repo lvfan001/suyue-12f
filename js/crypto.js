@@ -1,4 +1,4 @@
-/* suyue-shell-v5.6.0 */
+/* suyue-shell-v5.6.1 */
 const DB_NAME = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-auth";
 const DB_VERSION = 1;
 const STORE_NAME = "keys";

@@ -1,8 +1,8 @@
-/* suyue-shell-v5.6.0 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.6.0";
-import { createStudio, landscape } from "./studio.js?v=5.6.0";
-import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.6.0";
-import { parseAndStripClaimHash, parseClaimLink, createDirectGateway, takePreparedStartup, DIRECT_LOCK_KEY } from "./direct-gateway.js?v=5.6.0";
+/* suyue-shell-v5.6.1 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.6.1";
+import { createStudio, landscape } from "./studio.js?v=5.6.1";
+import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.6.1";
+import { parseAndStripClaimHash, parseClaimLink, createDirectGateway, takePreparedStartup, DIRECT_LOCK_KEY } from "./direct-gateway.js?v=5.6.1";
 import {
   viewBox,
   shell,
@@ -12,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.6.0";
+} from "./floorplan-data.js?v=5.6.1";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -25,7 +25,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.6.0";
+} from "./crypto.js?v=5.6.1";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -39,7 +39,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.6.0";
+} from "./proxy-client.js?v=5.6.1";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -52,16 +52,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.6.0";
-import { createPreferences } from "./preferences.js?v=5.6.0";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.6.0";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.6.0";
+} from "./routing.js?v=5.6.1";
+import { createPreferences } from "./preferences.js?v=5.6.1";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.6.1";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.6.1";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.6.0";
+} from "./analytics.js?v=5.6.1";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -78,7 +78,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.6.0";
+} from "./workbench.js?v=5.6.1";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const lite = location.pathname.startsWith("/suyue-12f-lite/");
@@ -898,7 +898,7 @@ function svgEl(tag, attrs = {}, text = null) {
 function htmlEl(tag, attrs = {}, children = []) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
-    if (v === null || v === undefined || v === false) continue;
+    if (v === null || v === undefined || v === false || (typeof v === "number" && Number.isNaN(v))) continue;
     if (k === "class") el.className = v;
     else if (k === "text") el.textContent = v;
     else if (k.startsWith("on") && typeof v === "function") {
@@ -5576,11 +5576,13 @@ function renderCalendarChrome(nowMs = Date.now()) {
   const weekday = formatDateShort(state.selectedDate).split(" ")[1].slice(1);
   dom.monthTitle.textContent = formatMonthTitle(state.selectedDate.slice(0, 7));
   dom.monthLabel.replaceChildren(
-    String(month),
-    htmlEl("small", { text: "月" }),
-    String(day),
-    htmlEl("small", { text: "日" }),
-    !desktopLayout.matches ? htmlEl("span", { class: "sy-wd-inline", text: "周" + weekday }) : null,
+    ...[
+      Number.isFinite(month) ? String(month) : "",
+      htmlEl("small", { text: "月" }),
+      Number.isFinite(day) ? String(day) : "",
+      htmlEl("small", { text: "日" }),
+      !desktopLayout.matches && weekday ? htmlEl("span", { class: "sy-wd-inline", text: "周" + weekday }) : null,
+    ].filter(Boolean),
   );
   dom.dayHeading.textContent = "星期" + weekday;
   if (state.selectedDate === todayYmd) {
@@ -7145,34 +7147,37 @@ function renderMapOptionsPopover() {
   }
 
   dom.mapOptionsPopover.replaceChildren(
-    tabs,
-    !desktopLayout.matches ? htmlEl("div", { class: "map-popover-legend" }, [
-      htmlEl("span", { class: "map-popover-legend-title", text: "图例" }),
-      buildMapLegend(),
-    ]) : null,
-    ...layerOptions.map(([key, label]) =>
-    htmlEl("button", {
-      type: "button", class: "map-layer-switch", role: "switch",
-      "aria-checked": String(state[key]),
-      onClick: event => {
-        state[key] = !state[key];
-        if (state.authMode === "owner_offline") preferences.set(key, state[key]);
-        event.currentTarget.setAttribute("aria-checked", String(state[key]));
-        applyMapDisplay();
-      },
-    }, [label, htmlEl("span", { "aria-hidden": "true" })])
-  ), htmlEl("div", { class: "map-opt-row" }, [
-    htmlEl("div", { class: "map-opt-group", role: "group", "aria-label": "视图方向" }, [
+    ...[
+      tabs,
+      !desktopLayout.matches ? htmlEl("div", { class: "map-popover-legend" }, [
+        htmlEl("span", { class: "map-popover-legend-title", text: "图例" }),
+        buildMapLegend(),
+      ]) : null,
+      ...layerOptions.map(([key, label]) =>
       htmlEl("button", {
-        type: "button", class: "map-opt-btn", "aria-pressed": String(land), text: "横版",
-        onClick: () => setMapOrientation("landscape"),
-      }),
-      htmlEl("button", {
-        type: "button", class: "map-opt-btn", "aria-pressed": String(!land), text: "竖版",
-        onClick: () => setMapOrientation("portrait"),
-      }),
-    ]),
-  ]), preferenceStatus());
+        type: "button", class: "map-layer-switch", role: "switch",
+        "aria-checked": String(state[key]),
+        onClick: event => {
+          state[key] = !state[key];
+          if (state.authMode === "owner_offline") preferences.set(key, state[key]);
+          event.currentTarget.setAttribute("aria-checked", String(state[key]));
+          applyMapDisplay();
+        },
+      }, [label, htmlEl("span", { "aria-hidden": "true" })])
+    ), htmlEl("div", { class: "map-opt-row" }, [
+      htmlEl("div", { class: "map-opt-group", role: "group", "aria-label": "视图方向" }, [
+        htmlEl("button", {
+          type: "button", class: "map-opt-btn", "aria-pressed": String(land), text: "横版",
+          onClick: () => setMapOrientation("landscape"),
+        }),
+        htmlEl("button", {
+          type: "button", class: "map-opt-btn", "aria-pressed": String(!land), text: "竖版",
+          onClick: () => setMapOrientation("portrait"),
+        }),
+      ]),
+    ]), preferenceStatus(),
+    ].filter(Boolean),
+  );
 }
 
 function setMapOrientation(orient) {

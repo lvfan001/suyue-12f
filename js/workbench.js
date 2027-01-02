@@ -1,4 +1,4 @@
-/* suyue-shell-v5.6.0 */
+/* suyue-shell-v5.6.1 */
 // Workbench Tasks cockpit, Obsidian Pine Run capsule, pure-graphic row actions,
 // Augustas-style editorial slide-over review drawers (Feedback & Mock Report),
 // local 127.0.0.1 bridge client, and multi-teacher onboarding importer.
@@ -7,7 +7,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=5.6.0";
+} from "./analytics.js?v=5.6.1";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-teacher-bot-v1";
@@ -1760,6 +1760,14 @@ export function formatWorkbenchItemTitle(studentRaw, courseRaw) {
   return { student, course, rawFull };
 }
 
+export function formatTasksTabBadgeCount(pendingCount, scanIssue = null) {
+  if (scanIssue) return "";
+  if (pendingCount === null || pendingCount === undefined || pendingCount === "") return "";
+  const n = typeof pendingCount === "number" ? pendingCount : Number(pendingCount);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  return String(Math.floor(n));
+}
+
 export function renderWorkbenchView(root, {
   el, icon, wb, bridgeInfo, viewState, nowYmd, topSlot = null,
   onUpdateState, onRunOrca, onNoteInput, onRefreshBridge, onOpenSetup, onLoadDemo,
@@ -1935,12 +1943,12 @@ export function renderWorkbenchView(root, {
   if (topSlot) {
     const tasksTabBtn = topSlot.querySelector('[data-mobile-wb-tab="tasks"]');
     if (tasksTabBtn) {
-      tasksTabBtn.replaceChildren(
-        el("span", { text: "待办" }),
-        !scanIssue && allPendingPre > 0
-          ? el("span", { class: "wb-seg-count tabular", text: String(allPendingPre) })
-          : null,
-      );
+      const badgeText = formatTasksTabBadgeCount(wb ? allPendingPre : null, scanIssue);
+      const tabChildren = [el("span", { class: "wb-seg-label", text: "待办" })];
+      if (badgeText) {
+        tabChildren.push(el("span", { class: "wb-seg-count tabular", text: badgeText }));
+      }
+      tasksTabBtn.replaceChildren(...tabChildren);
     }
   }
 

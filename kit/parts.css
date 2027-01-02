@@ -727,10 +727,10 @@ html,body { background:var(--paper) }
 /* Interaction layers stay behind controls. Zero hover wobble or high-frequency animations. */
 .sy-schedule .week-strip-wrap { background:transparent }
 .app-shell .wb-mobile-seg,.app-shell .studio.library .seg { position:relative; isolation:isolate; background:var(--surface); padding:3px; gap:0; border-radius:10px; height:auto; border:1px solid var(--rule-strong) }
-.app-shell .wb-mobile-seg { max-width:228px }
-.app-shell .wb-mobile-seg.is-two-tab { max-width:156px; grid-template-columns:repeat(2,1fr) }
+.app-shell .wb-mobile-seg { max-width:248px }
+.app-shell .wb-mobile-seg.is-two-tab { max-width:196px; min-width:160px; grid-template-columns:repeat(2,minmax(0,1fr)) }
 .app-shell .studio.library .seg { display:grid; grid-template-columns:1fr 1fr }
-.app-shell .studio.library .seg button { padding:4px 14px; height:28px; border-radius:7px }
+.app-shell .studio.library .seg button { padding:4px 14px; height:28px; border-radius:7px; white-space:nowrap; flex-shrink:0 }
 .wb-mobile-seg .segment-indicator,.studio.library .seg::before {
   content:""; pointer-events:none; position:absolute; top:3px; bottom:3px; left:3px; width:calc((100% - 6px)/var(--seg-count,3));
   border-radius:7px; background:var(--key); z-index:-1; transform:translateX(calc(var(--index,0)*100%));
@@ -738,7 +738,7 @@ html,body { background:var(--paper) }
 }
 .studio.library .seg::before { width:calc((100% - 6px)/2); transition:transform 180ms var(--ease-out) }
 .app-shell .wb-mobile-seg .is-active,.app-shell .studio.library .seg button[aria-pressed=true] { background:transparent; color:var(--on); box-shadow:none; transition:none }
-.app-shell .wb-mobile-seg button,.app-shell .studio.library .seg button { transition:color 120ms var(--ease-out); height:28px; border-radius:7px; font-size:13px }
+.app-shell .wb-mobile-seg button,.app-shell .studio.library .seg button { transition:color 120ms var(--ease-out); height:28px; border-radius:7px; font-size:13px; white-space:nowrap; flex-shrink:0 }
 /* ===== Item 4: Workbench 3-Layer Clean Architecture (100% Semantic Tokens) ===== */
 .workbench-stage .wb-action-bar {
   min-height: 44px;
@@ -766,12 +766,22 @@ html,body { background:var(--paper) }
   justify-content: center;
   gap: 5px;
   padding-inline: 12px;
+  min-width: 68px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.workbench-stage .wb-mobile-seg button > span,
+.workbench-stage .wb-seg-label {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .workbench-stage .wb-seg-count {
   font-size: 12px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   opacity: 0.9;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .workbench-stage .wb-action-bar .wb-bar-tools {
   display: flex;
@@ -1001,6 +1011,7 @@ html,body { background:var(--paper) }
 @media(max-width:360px) {
   .workbench-stage .wb-action-bar, .wb-clip { padding-inline:10px }
   .app-shell .wb-run-btn { min-width:84px; padding:0 10px }
+  .workbench-stage .wb-mobile-seg button { padding-inline:8px; min-width:0 }
   .studio.library .seg button { padding-inline:10px }
 }
 @media(prefers-reduced-motion:reduce) {
