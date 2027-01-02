@@ -1,7 +1,23 @@
-/* suyue-shell-v5.5.1 */
-import { sparkline, updateDial } from "../kit/dial.js?v=5.5.1";
+/* suyue-shell-v5.6.0 */
+import { sparkline, updateDial } from "../kit/dial.js?v=5.6.0";
 
 const SCENERY = '<div class="subject-stage" aria-hidden="true"></div><div class="subject-footer" aria-hidden="true"></div>';
+
+export function answerMapMatches(result, paper) {
+  if (!result || result.submission !== paper.submission ||
+      (paper.answerMapVersion != null && result.revision !== paper.answerMapVersion)) return null;
+  const hits = Array.isArray(result.matches) ? result.matches : [];
+  return hits.filter(hit => Number.isInteger(hit?.question) && typeof hit.label === "string" &&
+    paper.questions[hit.question]?.label === hit.label && Number.isInteger(hit.page) && paper.pages[hit.page]);
+}
+
+export function reviewPageSelection({manual, links, hit, lastPage, hasImage, whole, pages}) {
+  if (pages[manual]) return { page: manual, origin: "manual" };
+  if (whole || (links.length && !hasImage)) return { page: links[0]?.page ?? 0, origin: "source" };
+  if (!hasImage && hit) return { page: hit.page, origin: "recognized" };
+  if (!hasImage && pages[lastPage]) return { page: lastPage, origin: "fallback" };
+  return null;
+}
 
 export const THEMES = [
   { id: "green", label: "绿矾", sub: "晶簇深炭", themeColor: "#091110", dark: true },
@@ -378,7 +394,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
         btn("锁定", lock),
       ]) : null,
     ].filter(Boolean);
-    const version = label("settings-version", "v5.5.1");
+    const version = label("settings-version", "v5.6.0");
     const panel = el("section", { class: "studio settings" }, [
       header("设置"),
       el("h2", { text: "外观" }),
@@ -807,17 +823,24 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
     const scope = JSON.stringify([kind, row.studentUid, paper]);
     const saved = reviewMemory.get(scope) || {};
     reviewMemory.set(scope, saved);
-    let manual, recognized, mapping, mappingStatus;
+    let manual, recognized, mapping, mappingStatus, mappingDone, attempts, retryTimer, refreshLocation;
     function resetLocation() {
+      clearTimeout(retryTimer);
+      retryTimer = null;
       if (!data.submission || saved.version !== data.submission) {
         saved.version = data.submission;
+        delete saved.answerMap;
         saved.manual = new Map();
         saved.lastPage = null;
       }
       manual = saved.manual;
-      recognized = new Map();
+      const prior = saved.answerMap && answerMapMatches(saved.answerMap, data);
+      recognized = new Map((prior || []).map(hit => [hit.question, hit]));
       mapping = null;
       mappingStatus = "";
+      mappingDone = Boolean(prior?.length);
+      attempts = 0;
+      refreshLocation = null;
     }
     resetLocation();
     let whole, questions, pages, visible, current, page = null, zoom = 1;
@@ -943,13 +966,16 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       centerBox();
     }
 
-    function centerBox() {
+    function centerBox(behavior = "instant") {
       const box = bodies.querySelector(".answer-box:not([hidden])");
       const work = bodies.querySelector(".review-work");
       if (!box || !work) return;
       const rect = box.getBoundingClientRect(), frame = work.getBoundingClientRect();
-      work.scrollBy(rect.left + rect.width / 2 - frame.left - frame.width / 2,
-        rect.top + rect.height / 2 - frame.top - frame.height / 2);
+      work.scrollBy({
+        left: rect.left + rect.width / 2 - frame.left - frame.width / 2,
+        top: rect.top + rect.height / 2 - frame.top - frame.height / 2,
+        behavior,
+      });
     }
 
     function toggleKey() {
@@ -968,32 +994,41 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
     }
 
     function scanPaper() {
-      if (whole || mapping || kind !== "homework" || !data.submission || !pages.length ||
+      if (whole || mapping || retryTimer || mappingDone || kind !== "homework" || !data.submission || !pages.length ||
           !questions.some(q => !q.student.some(b => b.image) &&
             !(q.locations?.length || resolveQuestionPage(q, pages) != null))) return;
       const version = data.submission;
       mappingStatus = "识别中";
       const task = request("answer-map", { kind, student: row.studentUid, paper, submission: version });
       mapping = task;
-      const active = () => dialog === modal && mapping === task && data.submission === version;
-      const refresh = () => {
-        if (current && !bodies.hidden && !solo && !showKey &&
-            !manual.has(questions.indexOf(current))) drawBodies();
+      const active = () => dialog === modal && data.submission === version;
+      const retry = () => {
+        if (attempts >= 4) { mappingDone = true; return; }
+        const delay = 2500 * (2 ** attempts++);
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          if (active()) scanPaper();
+        }, delay);
       };
       task.then(result => {
-        if (!active() || result.submission !== version) return;
-        for (const hit of result.matches || []) {
-          const q = questions[hit.question];
-          if (q?.label === hit.label && Number.isInteger(hit.page) && pages[hit.page]) {
-            recognized.set(hit.question, hit);
-          }
+        if (!active() || mapping !== task) return;
+        mapping = null;
+        const hits = answerMapMatches(result, data);
+        if (hits) {
+          for (const hit of hits) recognized.set(hit.question, hit);
+          if (result.complete && hits.length && data.answerMapVersion != null) saved.answerMap = result;
         }
+        mappingDone = !result?.retryable;
+        if (!mappingDone) retry();
         mappingStatus = "";
-        refresh();
+        if (!bodies.hidden) refreshLocation?.();
       }).catch(error => {
-        if (!active()) return;
-        mappingStatus = error?.code === "stale_submission" ? "答卷已更新，请返回后重新打开" : "";
-        refresh();
+        if (!active() || mapping !== task) return;
+        mapping = null;
+        mappingDone = error?.code === "stale_submission";
+        mappingStatus = mappingDone ? "答卷已更新，请返回后重新打开" : "";
+        if (!mappingDone) retry();
+        if (!bodies.hidden) refreshLocation?.();
       });
     }
 
@@ -1001,6 +1036,7 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
       const q = current;
       const qIndex = questions.indexOf(q);
       resetZoom = null;
+      refreshLocation = null;
       const mappedPage = resolveQuestionPage(q, pages);
       const links = Array.isArray(q.locations) ? q.locations.filter(l => pages[l.page]) :
         (mappedPage != null ? [{page:mappedPage,proof:"sample"}] : []);
@@ -1041,7 +1077,8 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
         const tools = el("div", { class: "page-tools" });
         const viewer = el("div", { class: "page-window" });
         const image = el("img", { alt: "手写答卷", referrerpolicy: "no-referrer" });
-        const overlay = el("div", { class: "answer-box", hidden: true });
+        const overlay = el("div", { class: "answer-box", hidden: true, "aria-hidden": "true" });
+        let smoothLocation = false;
         const prev = btn("‹", () => flip(page - 1, "manual"), { "aria-label": "上一页" });
         const next = btn("›", () => flip(page + 1, "manual"), { "aria-label": "下一页" });
         const select = el("select", { class: "answer-select", "aria-label": "选择原卷页",
@@ -1051,7 +1088,11 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
         const fit = btn("整页", () => { resize(1); overlay.hidden = true; }, {class:"fit-page"});
         const view = scanView(image, rotations, () => page, {overlay, onZoom: n => { zoom = n; }, onLayout(aspect) {
           if (!image.isConnected || whole) return;
-          if (!overlay.hidden) { centerBox(); return; }
+          if (!overlay.hidden) {
+            centerBox(smoothLocation && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant");
+            smoothLocation = false;
+            return;
+          }
           // Fit unboxed pages in the split view. Zoom still uses the full width.
           viewer.style.setProperty("--scan-aspect", aspect);
           const stem = bodies.querySelector(".review-stem");
@@ -1093,17 +1134,24 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
           tools.hidden = false;
           image.dataset.page = String(page);
           viewer.dataset.page = String(page + 1);
-          applyResolvedSrc(image, pages[page]);
-          view.layout();
           prev.disabled = page === 0; next.disabled = page === pages.length - 1;
           const link = links.find(l => l.page === page);
-          const box = origin === "source" || origin === "manual" ? link?.box : null;
+          const box = origin === "recognized" ? recognized.get(qIndex)?.box :
+            origin === "source" || origin === "manual" ? link?.box : null;
           const valid = Array.isArray(box) && box.length===4 && box.every(x=>Number.isFinite(x) && x>=0 && x<=1)
             && box[0]+box[2]<=1 && box[1]+box[3]<=1 && box[2]>0 && box[3]>0;
           overlay.hidden = !valid;
+          overlay.classList.toggle("recognized", origin === "recognized");
+          smoothLocation = valid && origin === "recognized";
           if (valid) {
             ["left","top","width","height"].forEach((k,i)=>overlay.style[k]=100*box[i]+"%");
           }
+          if (image.dataset.rawSrc !== pages[page] || image.alt === "图片加载失败") {
+            image.alt = "手写答卷";
+            response.classList.remove("image-failed");
+            applyResolvedSrc(image, pages[page]);
+          }
+          view.layout();
           note.textContent = origin === "recognized" ? "已定位" :
             origin === "fallback" ? "待核对" : "";
           note.hidden = !note.textContent;
@@ -1121,10 +1169,21 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
         tools.append(prev, next, ...view.controls);
         locator.append(shortcuts, tools);
         work.append(viewer);
-        const hand = manual.get(qIndex);
-        const hit = recognized.get(qIndex);
-        if (pages[hand]) flip(hand, "manual");
-        else if (whole || (links.length && !hasImage)) flip(links[0]?.page ?? 0);
+        const selection = reviewPageSelection({
+          manual: manual.get(qIndex), links, hit: recognized.get(qIndex),
+          lastPage: saved.lastPage, hasImage, whole, pages,
+        });
+        refreshLocation = () => {
+          if (current !== q || manual.has(qIndex) || hasImage || links.length) return;
+          const hit = recognized.get(qIndex);
+          if (hit && (viewer.hidden || page !== hit.page || note.textContent !== "已定位")) {
+            flip(hit.page, "recognized");
+          } else if (viewer.hidden) {
+            note.textContent = mappingStatus;
+            note.hidden = !mappingStatus;
+          }
+        };
+        if (selection) flip(selection.page, selection.origin);
         else if (links.length) {
           for (const img of sheet.querySelectorAll("img")) {
             img.addEventListener("error", () => {
@@ -1138,8 +1197,6 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
           tools.hidden = true;
           note.hidden = true;
         }
-        else if (!hasImage && hit) flip(hit.page, "recognized");
-        else if (!hasImage && pages[saved.lastPage]) flip(saved.lastPage, "fallback");
         else {
           page = null;
           viewer.hidden = true;
@@ -1258,9 +1315,10 @@ export function createStudio({ el, request, download, setup, localFiles, openPri
     }
     observe(modal, [row], false, (fresh, rows) => {
       const replaced = fresh.submission !== data.submission || whole !== !fresh.questions.length;
+      const remap = replaced || fresh.answerMapVersion !== data.answerMapVersion;
       if (replaced) rotations.clear();
       data = fresh;
-      if (replaced) resetLocation();
+      if (remap) resetLocation();
       row = rows[0];
       describe();
       scanPaper();

@@ -1,4 +1,4 @@
-/* suyue-shell-v5.5.1 */
+/* suyue-shell-v5.6.0 */
 // Workbench Tasks cockpit, Obsidian Pine Run capsule, pure-graphic row actions,
 // Augustas-style editorial slide-over review drawers (Feedback & Mock Report),
 // local 127.0.0.1 bridge client, and multi-teacher onboarding importer.
@@ -7,7 +7,7 @@ import {
   extractDashboardJsonFromHtml,
   normalizeAnalyticsDataset,
   createDemoAnalyticsDataset,
-} from "./analytics.js?v=5.5.1";
+} from "./analytics.js?v=5.6.0";
 
 export const DEFAULT_BRIDGE_PORT = 18765;
 const TEACHER_BOT_KEY = (globalThis.location?.pathname?.startsWith("/suyue-12f-lite/") ? "lite:" : "") + "suyue-12f-teacher-bot-v1";
@@ -1741,6 +1741,25 @@ export function downloadTeacherBridgeScript(customBotName = "") {
  * Workbench View Renderer (Obsidian Pine Run Capsule + Pending/30d Stream)
  * ========================================================================== */
 
+export function formatWorkbenchItemTitle(studentRaw, courseRaw) {
+  const student = String(studentRaw || "").trim();
+  const rawCourse = String(courseRaw || "").trim();
+  const rawFull = [student, rawCourse].filter(Boolean).join(" · ");
+  let course = rawCourse;
+  if (student && course) {
+    const esc = student.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    course = course.replace(new RegExp(`^${esc}(?:\\s*[-·—:：]+\\s*|\\s+)`), "").trim();
+  }
+  course = course
+    .replace(/^英联邦学科[-·\s]*ALEVEL[-·\s]*/i, "A-Level ")
+    .replace(/^英联邦学科[-·\s]*IGCSE[-·\s]*/i, "IGCSE ")
+    .replace(/^英联邦学科[-·\s]*/i, "")
+    .replace(/^ALEVEL[-·\s]+/i, "A-Level ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return { student, course, rawFull };
+}
+
 export function renderWorkbenchView(root, {
   el, icon, wb, bridgeInfo, viewState, nowYmd, topSlot = null,
   onUpdateState, onRunOrca, onNoteInput, onRefreshBridge, onOpenSetup, onLoadDemo,
@@ -1762,7 +1781,7 @@ export function renderWorkbenchView(root, {
     ? `${orcaBotLabel} 运行中`
     : bridgeConnected
       ? `在 Orca「${orcaBotLabel}」执行日常全量 Run`
-      : `点击复制完整 Run 指令（连接本机桥接后可直发 Orca）`;
+      : `点击执行或复制完整 Run 指令`;
 
   const command = () => buildOrcaRunPrompt({
     preset:"daily_all", wb, selectedKeys:ui.selectedKeys, teacherNote:ui.teacherNote, nowYmd,
@@ -1781,12 +1800,12 @@ export function renderWorkbenchView(root, {
     if (open && input === noteInput) autoSizeNote();
     (open ? input : button).focus({preventScroll:true});
   };
-  const cmdLabel = el("span", {class:"wb-cmd-lbl sr-only", text:"指令", role:"status"});
+  const cmdLabel = el("span", {class:"wb-cmd-lbl sr-only", text:"终端日志与指令", role:"status"});
   const cmdBtn = el("button", {
-    type:"button", class:"wb-icon-btn wb-cmd-btn" + (ui.commandOpen ? " is-active" : ""),
+    type:"button", class:"wb-icon-btn wb-cmd-btn" + (ui.commandOpen ? " is-active" : "") + (isWorking ? " is-pulsing" : ""),
     "aria-expanded":String(Boolean(ui.commandOpen)),
-    "aria-label":"展开并复制完整 Run 指令",
-    title:"展开并复制完整 Run 指令，再次点击收起",
+    "aria-label":"终端日志与 Run 指令",
+    title:"终端日志与 Run 指令",
     onClick:async () => {
       toggle(cmdBtn,commandPane,"commandOpen",preview);
       if (!ui.commandOpen) return;
@@ -1803,70 +1822,81 @@ export function renderWorkbenchView(root, {
     cmdBtn.dataset.copied = String(Boolean(result?.ok));
     if (!result?.ok && ui.commandOpen) preview.select();
     copyTimer = setTimeout(() => {
-      cmdLabel.textContent = "指令";
+      cmdLabel.textContent = "终端日志与指令";
       cmdBtn.dataset.copied = "false";
     }, 1100);
   }
   const retry = el("button", {type:"button",class:"wb-tool-btn",text:"复制",onClick:copyCommand});
   commandPane.firstChild.append(retry);
 
-  // Obsidian Pine Run capsule — always active in rich mineral finish; copies command in-place when bridge is offline
-  let runCopyTimer = null;
-  const runTextEl = el("span", { class: "wb-run-text", role:"status", text: isWorking ? "Run · 运行中" : "Run" });
+  // In-place morphing Run primary button (idle ▶ 运行 -> working spinner -> done ✓ 1.8s -> idle; failed red dot retryable)
+  let runResetTimer = null;
+  let runBusyLocal = false;
+  const runGlyphEl = el("span", { class: "wb-run-glyph", "aria-hidden": "true" }, [
+    createPureActionIconSvg(isWorking ? "spinner" : "play"),
+  ]);
+  const runTextEl = el("span", { class: "wb-run-text", role: "status", text: isWorking ? "" : "运行" });
+  const setRunPhase = (phase, label = "运行") => {
+    runBtn.dataset.phase = phase;
+    runBtn.classList.toggle("is-working", phase === "working");
+    runBtn.classList.toggle("is-done", phase === "done");
+    runBtn.classList.toggle("is-error", phase === "error");
+    if (phase === "working") {
+      runGlyphEl.replaceChildren(createPureActionIconSvg("spinner"));
+      runTextEl.textContent = "";
+    } else if (phase === "done") {
+      runGlyphEl.replaceChildren(createPureActionIconSvg("done"));
+      runTextEl.textContent = "";
+    } else {
+      runGlyphEl.replaceChildren(createPureActionIconSvg("play"));
+      runTextEl.textContent = label;
+    }
+  };
   const runBtn = el("button", {
     type: "button",
     class: "wb-run-btn" + (isWorking ? " is-working" : "") + (bridgeConnected ? " is-live" : ""),
     disabled: Boolean(ui.running),
+    "data-phase": isWorking ? "working" : "idle",
     "data-copied": "false",
     title: runTooltip,
-    "aria-label": isWorking ? "Run 运行中" : "Run",
+    "aria-label": isWorking ? "运行中" : "运行工作台任务",
     onClick: async () => {
-      const res = await onRunOrca({ preset: "daily_all", teacherNote: ui.teacherNote || "", copyOnly: false });
-      if (["copied","copy_failed"].includes(res?.mode)) {
-        if (runCopyTimer) clearTimeout(runCopyTimer);
-        runBtn.dataset.copied = String(res.ok);
-        runTextEl.textContent = res.ok ? "已复制" : "失败";
-        runCopyTimer = setTimeout(() => {
-          runBtn.dataset.copied = "false";
-          runTextEl.textContent = isWorking ? "Run · 运行中" : "Run";
-        }, 1100);
+      if (runBusyLocal || runBtn.disabled) return;
+      runBusyLocal = true;
+      if (runResetTimer) { clearTimeout(runResetTimer); runResetTimer = null; }
+      setRunPhase("working");
+      try {
+        const res = await onRunOrca({ preset: "daily_all", teacherNote: ui.teacherNote || "", copyOnly: false });
+        if (["copied", "copy_failed"].includes(res?.mode)) {
+          runBtn.dataset.copied = String(res.ok);
+          setRunPhase(res.ok ? "done" : "error", res.ok ? "" : "重试");
+          runResetTimer = setTimeout(() => {
+            runBtn.dataset.copied = "false";
+            setRunPhase("idle", "运行");
+            runBusyLocal = false;
+          }, 1800);
+          return;
+        }
+        if (res?.ok === false) {
+          setRunPhase("error", "重试");
+        } else if (res?.mode !== "receipt") {
+          setRunPhase("done");
+          runResetTimer = setTimeout(() => {
+            setRunPhase("idle", "运行");
+          }, 1800);
+        }
+      } catch {
+        setRunPhase("error", "重试");
+      } finally {
+        if (!runResetTimer) runBusyLocal = false;
       }
     },
   }, [
-    createPureActionIconSvg("play"),
+    runGlyphEl,
     runTextEl,
   ]);
 
-  const livePendingInitial = wb
-    ? (wb.pendingFeedbacks?.length || 0)
-      + (wb.homeworks?.toAssign?.length || 0)
-      + (wb.homeworks?.toGrade?.length || 0)
-      + (wb.mocks?.toAssign?.length || 0)
-      + (wb.mocks?.toGrade?.length || 0)
-      + (wb.mocks?.toReport?.length || 0)
-    : null;
-  const liveStatusText = scanIssue
-    ? (scanIssue === "scanning" ? "扫描中" : "状态待核实")
-    : isWorking
-      ? "本批运行中"
-      : livePendingInitial != null
-        ? `实时待办 ${livePendingInitial}`
-        : "";
-  const liveStatusTone = scanIssue
-    ? "warn"
-    : isWorking
-      ? "active"
-      : livePendingInitial > 0
-        ? "warn"
-        : "ok";
-  const liveStatusPill = el("span", {
-    class: "wb-live-status",
-    role: "status",
-    "data-tone": liveStatusTone,
-    text: liveStatusText,
-  });
-
-  // Stage 1: Clean single-row bar — Run capsule + live status on left; uniform icon-only 备注 / 指令 / 刷新 on right
+  // Layer 1: Single-row 44px primary topbar — Left [待办 3 | 作业], Right [▶ 运行] [✎] [>_] [◷]
   const noteBtn = el("button", {
     type: "button",
     class: "wb-icon-btn wb-note-btn" + (noteOpen ? " is-active" : "") + (hasNote ? " has-dot" : ""),
@@ -1875,19 +1905,52 @@ export function renderWorkbenchView(root, {
     "aria-expanded": String(noteOpen),
     onClick: e => toggle(e.currentTarget,notePane,"noteOpen",noteInput),
   }, [icon("note", 16)]);
+
+  const historyBtn = el("button", {
+    type: "button",
+    class: "wb-icon-btn wb-history-btn",
+    title: "批次历史与查询",
+    "aria-label": "批次历史与查询",
+    "aria-expanded": "false",
+    onClick: () => {
+      const details = root.querySelector(".receipt-box");
+      if (details) {
+        details.open = !details.open;
+        historyBtn.setAttribute("aria-expanded", String(details.open));
+        historyBtn.classList.toggle("is-active", details.open);
+        if (details.open) details.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } else {
+        const queryBtn = root.querySelector(".receipt-query-btn");
+        queryBtn?.click();
+      }
+    },
+  }, [icon("history", 16)]);
+
+  const fbPendingPre = wb?.pendingFeedbacks?.length || 0;
+  const hwPendingPre = (wb?.homeworks?.toAssign?.length || 0) + (wb?.homeworks?.toGrade?.length || 0);
+  const mkPendingPre = (wb?.mocks?.toAssign?.length || 0) + (wb?.mocks?.toGrade?.length || 0) + (wb?.mocks?.toReport?.length || 0);
+  const allPendingPre = fbPendingPre + hwPendingPre + mkPendingPre;
+
+  // Inject single total pending count inside the "待办" tab in topSlot
+  if (topSlot) {
+    const tasksTabBtn = topSlot.querySelector('[data-mobile-wb-tab="tasks"]');
+    if (tasksTabBtn) {
+      tasksTabBtn.replaceChildren(
+        el("span", { text: "待办" }),
+        !scanIssue && allPendingPre > 0
+          ? el("span", { class: "wb-seg-count tabular", text: String(allPendingPre) })
+          : null,
+      );
+    }
+  }
+
   const actionBar = el("header", { class: "wb-action-bar", "aria-label": "工作台操作栏" }, [
-    el("div", { class: "wb-bar-primary" }, [runBtn, liveStatusPill]),
+    el("div", { class: "wb-bar-left" }, [topSlot]),
     el("div", { class: "wb-bar-tools" }, [
+      runBtn,
       noteBtn,
       cmdBtn,
-      el("button", {
-        type: "button",
-        class: "wb-icon-btn wb-refresh-btn" + (ui.refreshing ? " is-spinning" : ""),
-        disabled: Boolean(ui.refreshing),
-        title: ui.refreshing ? "扫描中…" : "实时扫描",
-        "aria-label": "实时扫描",
-        onClick: onRefreshBridge,
-      }, [icon("refresh", 16)]),
+      historyBtn,
     ]),
   ]);
 
@@ -1958,7 +2021,7 @@ export function renderWorkbenchView(root, {
   const notePane = pane(noteBar, noteOpen);
   if (noteOpen) autoSizeNote();
   const scroll = el("div", { class: "wb-scroll" });
-  root.append(...[topSlot, actionBar, notePane, commandPane, scroll].filter(Boolean));
+  root.append(...[actionBar, notePane, commandPane, scroll].filter(Boolean));
 
   // Optional demo tag or latest run receipt (peach agent strip removed; running state lives in Run capsule)
   if (wb?.isDemo || ui.lastRunReceipt) {
@@ -2017,30 +2080,33 @@ export function renderWorkbenchView(root, {
   const stuCount = wb.studentMatrix?.length || 0;
   const allPending = fbPending + hwPending + mkTotalPending;
 
-  // Stage 2: Compact 5-item metric strip (badges ALWAYS show pending count only!)
+  // Stage 2: Compact numeric filter bar (36px, no heavy white card wrapper; left filters, right 学生 24)
   const sectionTab = ui.sectionTab || "all";
-  const metricItems = [
+  const filterTabs = [
     { id: "all", label: "全部", count: allPending, pending: allPending > 0 },
     { id: "feedback", label: "反馈", count: fbPending, pending: fbPending > 0 },
     { id: "homework", label: "作业", count: hwPending, pending: hwPending > 0 },
     { id: "mock", label: "模考", count: mkTotalPending, pending: mkTotalPending > 0 },
-    { id: "students", label: "学生", count: stuCount, pending: false },
   ];
+  const makeFilterBtn = (item) => el("button", {
+    type: "button",
+    role: "tab",
+    class: "wb-metric-btn" + (sectionTab === item.id ? " is-active" : "") + (item.pending ? " has-pending" : ""),
+    "aria-selected": String(sectionTab === item.id),
+    "data-wb-filter": item.id,
+    onClick: () => onUpdateState({ sectionTab: item.id }),
+  }, [
+    el("span", { class: "wb-metric-lbl", text: item.label }),
+    el("strong", { class: "wb-metric-num tabular", text: item.id === "students" ? String(item.count) : countText(item.count) }),
+  ]);
 
   scroll.append(
-    el("div", { class: "wb-metric-strip", role: "tablist", "aria-label": "任务筛选" },
-      metricItems.map(item => el("button", {
-        type: "button",
-        role: "tab",
-        class: "wb-metric-btn" + (sectionTab === item.id ? " is-active" : "") + (item.pending ? " has-pending" : ""),
-        "aria-selected": String(sectionTab === item.id),
-        "data-wb-filter": item.id,
-        onClick: () => onUpdateState({ sectionTab: item.id }),
-      }, [
-        el("span", { class: "wb-metric-lbl", text: item.label }),
-        el("strong", { class: "wb-metric-num tabular", text: item.id === "students" ? String(item.count) : countText(item.count) }),
-      ]))
-    )
+    el("div", { class: "wb-metric-strip is-flat-bar", role: "tablist", "aria-label": "任务筛选" }, [
+      el("div", { class: "wb-filter-left" }, filterTabs.map(makeFilterBtn)),
+      el("div", { class: "wb-filter-right" }, [
+        makeFilterBtn({ id: "students", label: "学生", count: stuCount, pending: false }),
+      ]),
+    ])
   );
 
   // 30-day cutoff with per-tab "加载更早" expansion
@@ -2058,8 +2124,23 @@ export function renderWorkbenchView(root, {
     return { visible: within, hasMore: hiddenCount > 0, hiddenCount };
   };
 
-  // Row renderer: zero checkboxes, zero 学情 link, keyboard-accessible clickable rows, pure-graphic action buttons on right
-  const renderTaskRow = ({ badgeText, badgeTone, title, meta, extra, actions = [], onRowClick = null, active = false }) => {
+  // Layer 3 Row renderer: fixed 44px category tag (in unified view), cleaned student + course + time, monochrome 14px board icon, single low-sat status badge
+  const renderTaskRow = ({
+    category = "",
+    badgeText,
+    badgeTone,
+    student = "",
+    course = "",
+    title = "",
+    meta = "",
+    hasWhiteboard = false,
+    actions = [],
+    onRowClick = null,
+    active = false,
+  }) => {
+    const formatted = student
+      ? formatWorkbenchItemTitle(student, course)
+      : { student: title, course: "", rawFull: title };
     return el("div", {
       class: "wb-task-row" + (onRowClick ? " is-clickable" : "") + (active ? " is-reviewing" : ""),
       tabIndex: onRowClick ? 0 : null,
@@ -2076,13 +2157,19 @@ export function renderWorkbenchView(root, {
         }
       } : null,
     }, [
-      el("div", { class: "wb-task-main" }, [
-        el("strong", { text: title }),
+      category ? el("span", { class: "wb-row-cat", text: category }) : null,
+      el("div", { class: "wb-task-main", title: formatted.rawFull || undefined }, [
+        el("strong", { class: "wb-row-student", text: formatted.student }),
+        formatted.course ? el("span", { class: "wb-row-course", text: formatted.course }) : null,
         meta ? el("span", { class: "wb-task-meta tabular", text: meta }) : null,
       ]),
       el("div", { class: "wb-task-tags" }, [
-        extra ? el("span", { class: "wb-kw-chip is-wb", text: extra }) : null,
-        badgeText ? el("span", { class: `ana-badge ${badgeTone}`, text: badgeText }) : null,
+        hasWhiteboard ? el("span", {
+          class: "wb-board-ready",
+          title: "已有板书",
+          "aria-label": "已有板书",
+        }, [icon("board", 14)]) : null,
+        badgeText ? el("span", { class: `ana-badge wb-status-badge ${badgeTone}`, text: badgeText }) : null,
         actions.length ? el("div", { class: "wb-act-cluster" }, actions) : null,
       ]),
     ]);
@@ -2101,51 +2188,66 @@ export function renderWorkbenchView(root, {
   ]);
 
   const groups = [];
+  const unifiedRows = [];
 
   // 1. FEEDBACKS
   if (sectionTab === "all" || sectionTab === "feedback") {
     const pendingRows = (wb.pendingFeedbacks || []).map(f => renderTaskRow({
+      category: sectionTab === "all" ? "反馈" : "",
       badgeText: "待交",
       badgeTone: "is-warn",
-      title: `${f.student} · ${f.course || "课程"}`,
+      student: f.student,
+      course: f.course || "课程",
       meta: [f.date?.slice(5), f.time].filter(Boolean).join(" "),
-      extra: f.hasWhiteboard ? "板书✓" : "",
+      hasWhiteboard: Boolean(f.hasWhiteboard),
     }));
 
-    const completedSrc = Array.isArray(wb.completedFeedbacks) && wb.completedFeedbacks.length
-      ? wb.completedFeedbacks
-      : (wb.recentFeedbacks || []);
-    const { visible: visCompleted, hasMore, hiddenCount } = sectionTab === "feedback"
-      ? sliceByWindow(completedSrc, "feedback")
-      : { visible: [], hasMore: false, hiddenCount: 0 };
+    if (sectionTab === "all") {
+      unifiedRows.push(...pendingRows);
+    } else {
+      const completedSrc = Array.isArray(wb.completedFeedbacks) && wb.completedFeedbacks.length
+        ? wb.completedFeedbacks
+        : (wb.recentFeedbacks || []);
+      const { visible: visCompleted, hasMore, hiddenCount } = sliceByWindow(completedSrc, "feedback");
 
-    const historyRows = visCompleted.map(f => {
-      const canView = Boolean(f.feedbackId && onViewFeedback);
-      const openFb = canView ? () => onViewFeedback(f, visCompleted) : null;
-      return renderTaskRow({
-        badgeText: "已交",
-        badgeTone: "is-good",
-        title: `${f.student} · ${f.course || "课程"}`,
-        meta: [f.date?.slice(5), f.time, f.classType].filter(Boolean).join(" · "),
-        onRowClick: openFb,
-        actions: canView ? [
-          createPureActionButton(el, { kind: "feedback", onTrigger: openFb }),
-        ] : [],
+      const historyRows = visCompleted.map(f => {
+        const canView = Boolean(f.feedbackId && onViewFeedback);
+        const openFb = canView ? () => onViewFeedback(f, visCompleted) : null;
+        return renderTaskRow({
+          badgeText: "已交",
+          badgeTone: "is-good",
+          student: f.student,
+          course: f.course || "课程",
+          meta: [f.date?.slice(5), f.time, f.classType].filter(Boolean).join(" · "),
+          onRowClick: openFb,
+          actions: canView ? [
+            createPureActionButton(el, { kind: "feedback", onTrigger: openFb }),
+          ] : [],
+        });
       });
-    });
 
-    const rows = [...pendingRows, ...historyRows];
-    if (rows.length || sectionTab === "feedback") {
-      groups.push(el("section", { class: "wb-group" }, [
-        el("div", { class: "wb-group-head" }, [
-          el("span", { text: "反馈" }),
-          el("small", { class: "tabular", text: countText(fbPending) }),
-        ]),
-        rows.length
-          ? el("div", { class: "wb-task-list" }, rows)
-          : el("p", { class: "wb-empty-line", text: "暂无反馈记录" }),
-        hasMore ? renderLoadMore("feedback", hiddenCount) : null,
-      ]));
+      if (pendingRows.length) {
+        groups.push(el("section", { class: "wb-group" }, [
+          el("div", { class: "wb-group-head" }, [
+            el("span", { text: "待办" }),
+            el("small", { class: "tabular", text: countText(fbPending) }),
+          ]),
+          el("div", { class: "wb-task-list" }, pendingRows),
+        ]));
+      }
+      if (historyRows.length) {
+        groups.push(el("section", { class: "wb-group" }, [
+          el("div", { class: "wb-group-head" }, [
+            el("span", { text: "历史" }),
+            el("small", { class: "tabular", text: String(historyRows.length) }),
+          ]),
+          el("div", { class: "wb-task-list" }, historyRows),
+          hasMore ? renderLoadMore("feedback", hiddenCount) : null,
+        ]));
+      }
+      if (!pendingRows.length && !historyRows.length) {
+        groups.push(el("p", { class: "wb-empty-line", text: "暂无反馈记录" }));
+      }
     }
   }
 
@@ -2169,63 +2271,78 @@ export function renderWorkbenchView(root, {
 
     const pendingRows = [
       ...(wb.homeworks?.toGrade || []).map(h => renderTaskRow({
+        category: sectionTab === "all" ? "作业" : "",
         badgeText: "待批",
         badgeTone: "is-warn",
-        title: `${h.student} · ${h.name}`,
+        student: h.student,
+        course: h.name,
         meta: h.date?.slice(5) || "",
         actions: hwActionBtns(h),
       })),
       ...(wb.homeworks?.toAssign || []).map(h => renderTaskRow({
+        category: sectionTab === "all" ? "作业" : "",
         badgeText: "待发",
         badgeTone: "is-mid",
-        title: `${h.student} · ${h.course}`,
+        student: h.student,
+        course: h.course,
         meta: [h.date?.slice(5), h.time].filter(Boolean).join(" "),
-        extra: h.hasWhiteboard ? "板书✓" : "",
+        hasWhiteboard: Boolean(h.hasWhiteboard),
       })),
     ];
 
-    const pubSrc = Array.isArray(wb.homeworks?.published) ? wb.homeworks.published : [];
-    const gradeUids = new Set((wb.homeworks?.toGrade || []).map(x => x.homeworkUid || x.paperId).filter(Boolean));
-    const pubDeduped = homeworkHistory(pubSrc, homeworkResults).filter(h => h.result || !gradeUids.has(h.homeworkUid));
-    const { visible: visPub, hasMore, hiddenCount } = sectionTab === "homework"
-      ? sliceByWindow(pubDeduped, "homework")
-      : { visible: [], hasMore: false, hiddenCount: 0 };
+    if (sectionTab === "all") {
+      unifiedRows.push(...pendingRows);
+    } else {
+      const pubSrc = Array.isArray(wb.homeworks?.published) ? wb.homeworks.published : [];
+      const gradeUids = new Set((wb.homeworks?.toGrade || []).map(x => x.homeworkUid || x.paperId).filter(Boolean));
+      const pubDeduped = homeworkHistory(pubSrc, homeworkResults).filter(h => h.result || !gradeUids.has(h.homeworkUid));
+      const { visible: visPub, hasMore, hiddenCount } = sliceByWindow(pubDeduped, "homework");
 
-    const historyRows = sectionTab === "homework"
-      ? [
-          ...visPub.map(h => renderTaskRow({
-            badgeText: h.result ? `已批 ${h.score ?? "—"} / ${h.total ?? "—"}`
-              : h.totalScore ? `${h.totalScore}分` : (Number(h.bizType) === 3 ? "资料" : "已发"),
-            badgeTone: h.result ? "is-good" : "is-muted",
-            title: `${h.student} · ${h.name}`,
-            meta: [h.assignedAt ? h.assignedAt.slice(5, 10) + " 布置" : h.date?.slice(5),
-              h.submittedAt && h.submittedAt.slice(5, 10) + " 交", h.gradedAt && h.gradedAt.slice(5, 10) + " 批",
-              !h.result && h.quizCount ? `${h.quizCount}题` : ""].filter(Boolean).join(" · "),
-            actions: h.result && onReview ? [el("button", { type: "button", class: "wb-inline-link",
-              text: "讲评", onClick: () => onReview(h.result) }), ...hwActionBtns(h)] : hwActionBtns(h),
-          })),
-          ...(!pubDeduped.length ? (wb.homeworks?.unsubmitted || []).map(h => renderTaskRow({
-            badgeText: "未交",
-            badgeTone: "is-muted",
-            title: `${h.student} · ${h.name}`,
-            meta: h.date?.slice(5) || "",
-            actions: hwActionBtns(h),
-          })) : []),
-        ]
-      : [];
+      const historyRows = [
+        ...visPub.map(h => renderTaskRow({
+          badgeText: h.result ? `已批 ${h.score ?? "—"} / ${h.total ?? "—"}`
+            : h.totalScore ? `${h.totalScore}分` : (Number(h.bizType) === 3 ? "资料" : "已发"),
+          badgeTone: h.result ? "is-good" : "is-muted",
+          student: h.student,
+          course: h.name,
+          meta: [h.assignedAt ? h.assignedAt.slice(5, 10) + " 布置" : h.date?.slice(5),
+            h.submittedAt && h.submittedAt.slice(5, 10) + " 交", h.gradedAt && h.gradedAt.slice(5, 10) + " 批",
+            !h.result && h.quizCount ? `${h.quizCount}题` : ""].filter(Boolean).join(" · "),
+          actions: h.result && onReview ? [el("button", { type: "button", class: "wb-inline-link",
+            text: "讲评", onClick: () => onReview(h.result) }), ...hwActionBtns(h)] : hwActionBtns(h),
+        })),
+        ...(!pubDeduped.length ? (wb.homeworks?.unsubmitted || []).map(h => renderTaskRow({
+          badgeText: "未交",
+          badgeTone: "is-muted",
+          student: h.student,
+          course: h.name,
+          meta: h.date?.slice(5) || "",
+          actions: hwActionBtns(h),
+        })) : []),
+      ];
 
-    const rows = [...pendingRows, ...historyRows];
-    if (rows.length || sectionTab === "homework") {
-      groups.push(el("section", { class: "wb-group" }, [
-        el("div", { class: "wb-group-head" }, [
-          el("span", { text: "作业" }),
-          el("small", { class: "tabular", text: countText(hwPending) }),
-        ]),
-        rows.length
-          ? el("div", { class: "wb-task-list" }, rows)
-          : el("p", { class: "wb-empty-line", text: "暂无作业记录" }),
-        hasMore ? renderLoadMore("homework", hiddenCount) : null,
-      ]));
+      if (pendingRows.length) {
+        groups.push(el("section", { class: "wb-group" }, [
+          el("div", { class: "wb-group-head" }, [
+            el("span", { text: "待办" }),
+            el("small", { class: "tabular", text: countText(hwPending) }),
+          ]),
+          el("div", { class: "wb-task-list" }, pendingRows),
+        ]));
+      }
+      if (historyRows.length) {
+        groups.push(el("section", { class: "wb-group" }, [
+          el("div", { class: "wb-group-head" }, [
+            el("span", { text: "历史" }),
+            el("small", { class: "tabular", text: String(historyRows.length) }),
+          ]),
+          el("div", { class: "wb-task-list" }, historyRows),
+          hasMore ? renderLoadMore("homework", hiddenCount) : null,
+        ]));
+      }
+      if (!pendingRows.length && !historyRows.length) {
+        groups.push(el("p", { class: "wb-empty-line", text: "暂无作业记录" }));
+      }
     }
   }
 
@@ -2258,80 +2375,102 @@ export function renderWorkbenchView(root, {
 
     const pendingRows = [
       ...(wb.mocks?.toAssign || []).map(m => renderTaskRow({
+        category: sectionTab === "all" ? "模考" : "",
         badgeText: "待发",
         badgeTone: "is-warn",
-        title: `${m.student} · ${m.className}`,
+        student: m.student,
+        course: m.className,
         meta: m.due ? `截止 ${m.due.slice(5)}` : "",
       })),
       ...(wb.mocks?.toGrade || []).map(m => renderTaskRow({
+        category: sectionTab === "all" ? "模考" : "",
         badgeText: "待批",
         badgeTone: "is-warn",
-        title: `${m.student} · ${m.name}`,
+        student: m.student,
+        course: m.name,
         meta: m.date?.slice(5) || "",
         actions: mockActionBtns(m),
       })),
       ...(wb.mocks?.toReport || []).map(m => renderTaskRow({
+        category: sectionTab === "all" ? "模考" : "",
         badgeText: "待填",
         badgeTone: "is-mid",
-        title: `${m.student} · ${m.name}`,
+        student: m.student,
+        course: m.name,
         meta: [m.date?.slice(5), m.scoreText].filter(Boolean).join(" · "),
         actions: mockActionBtns(m),
       })),
     ];
 
-    const pubSrc = Array.isArray(wb.mocks?.published) ? wb.mocks.published : [];
-    const pendingMockKeys = new Set([
-      ...(wb.mocks?.toGrade || []).map(x => `${x.mockUid}:${x.student}`),
-      ...(wb.mocks?.toReport || []).map(x => `${x.mockUid}:${x.student}`),
-    ]);
-    const pubFiltered = pubSrc.filter(m => !pendingMockKeys.has(`${m.mockUid}:${m.student}`) || m.reportUid);
-    const { visible: visPub, hasMore, hiddenCount } = sectionTab === "mock"
-      ? sliceByWindow(pubFiltered, "mock")
-      : { visible: [], hasMore: false, hiddenCount: 0 };
+    if (sectionTab === "all") {
+      unifiedRows.push(...pendingRows);
+    } else {
+      const pubSrc = Array.isArray(wb.mocks?.published) ? wb.mocks.published : [];
+      const pendingMockKeys = new Set([
+        ...(wb.mocks?.toGrade || []).map(x => `${x.mockUid}:${x.student}`),
+        ...(wb.mocks?.toReport || []).map(x => `${x.mockUid}:${x.student}`),
+      ]);
+      const pubFiltered = pubSrc.filter(m => !pendingMockKeys.has(`${m.mockUid}:${m.student}`) || m.reportUid);
+      const { visible: visPub, hasMore, hiddenCount } = sliceByWindow(pubFiltered, "mock");
 
-    const reportSiblings = visPub.filter(m => m.reportUid && m.studentUid && m.mockUid);
-    const historyRows = sectionTab === "mock"
-      ? visPub.map(m => {
-          const canReport = Boolean(m.reportUid && m.studentUid && m.mockUid && onViewMockReport);
-          return renderTaskRow({
-            badgeText: m.reportUid ? "已报" : (m.totalScore ? `${m.totalScore}分` : "已发"),
-            badgeTone: m.reportUid ? "is-good" : "is-muted",
-            title: `${m.student} · ${m.name}`,
-            meta: [m.date?.slice(5), m.scoreText, m.examHour ? `${m.examHour}分` : ""].filter(Boolean).join(" · "),
-            onRowClick: canReport ? () => onViewMockReport(m, reportSiblings) : null,
-            actions: mockActionBtns(m, reportSiblings),
-          });
-        })
-      : [];
+      const reportSiblings = visPub.filter(m => m.reportUid && m.studentUid && m.mockUid);
+      const historyRows = visPub.map(m => {
+        const canReport = Boolean(m.reportUid && m.studentUid && m.mockUid && onViewMockReport);
+        return renderTaskRow({
+          badgeText: m.reportUid ? "已报" : (m.totalScore ? `${m.totalScore}分` : "已发"),
+          badgeTone: m.reportUid ? "is-good" : "is-muted",
+          student: m.student,
+          course: m.name,
+          meta: [m.date?.slice(5), m.scoreText, m.examHour ? `${m.examHour}分` : ""].filter(Boolean).join(" · "),
+          onRowClick: canReport ? () => onViewMockReport(m, reportSiblings) : null,
+          actions: mockActionBtns(m, reportSiblings),
+        });
+      });
 
-    const rows = [...pendingRows, ...historyRows];
-    if (rows.length || sectionTab === "mock") {
-      groups.push(el("section", { class: "wb-group" }, [
-        el("div", { class: "wb-group-head" }, [
-          el("span", { text: "模考" }),
-          el("small", { class: "tabular", text: countText(mkTotalPending) }),
-        ]),
-        rows.length
-          ? el("div", { class: "wb-task-list" }, rows)
-          : el("p", { class: "wb-empty-line", text: "暂无模考记录" }),
-        hasMore ? renderLoadMore("mock", hiddenCount) : null,
-      ]));
+      if (pendingRows.length) {
+        groups.push(el("section", { class: "wb-group" }, [
+          el("div", { class: "wb-group-head" }, [
+            el("span", { text: "待办" }),
+            el("small", { class: "tabular", text: countText(mkTotalPending) }),
+          ]),
+          el("div", { class: "wb-task-list" }, pendingRows),
+        ]));
+      }
+      if (historyRows.length) {
+        groups.push(el("section", { class: "wb-group" }, [
+          el("div", { class: "wb-group-head" }, [
+            el("span", { text: "历史" }),
+            el("small", { class: "tabular", text: String(historyRows.length) }),
+          ]),
+          el("div", { class: "wb-task-list" }, historyRows),
+          hasMore ? renderLoadMore("mock", hiddenCount) : null,
+        ]));
+      }
+      if (!pendingRows.length && !historyRows.length) {
+        groups.push(el("p", { class: "wb-empty-line", text: "暂无模考记录" }));
+      }
     }
   }
 
-  if (sectionTab === "all" && !groups.length && !unknown) {
-    groups.push(el("div", { class: "wb-all-clear" }, [
-      el("span", { text: "暂无待办" }),
-      el("button", {
-        type: "button",
-        class: "wb-inline-link",
-        onClick: () => onUpdateState({ sectionTab: "students" }),
-        text: `查看 ${stuCount} 位学生 →`,
-      }),
-    ]));
-  }
-
-  if (groups.length) {
+  if (sectionTab === "all") {
+    if (unifiedRows.length) {
+      scroll.append(el("div", { class: "wb-list-panel is-unified" }, [
+        el("div", { class: "wb-task-list" }, unifiedRows),
+      ]));
+    } else if (!unknown) {
+      scroll.append(el("div", { class: "wb-list-panel is-unified" }, [
+        el("div", { class: "wb-all-clear" }, [
+          el("span", { text: "暂无待办" }),
+          el("button", {
+            type: "button",
+            class: "wb-inline-link",
+            onClick: () => onUpdateState({ sectionTab: "students" }),
+            text: `查看 ${stuCount} 位学生 →`,
+          }),
+        ]),
+      ]));
+    }
+  } else if (groups.length) {
     scroll.append(el("div", { class: "wb-list-panel" }, groups));
   }
 

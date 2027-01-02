@@ -1,4 +1,4 @@
-/* suyue-shell-v5.5.1 */
+/* suyue-shell-v5.6.0 */
 export const mode = document.querySelector('meta[name="suyue-mode"]')?.content || "";
 const workspace = mode === "workspace";
 export const pagesGateway = document.querySelector('meta[name="suyue-gateway"]')?.content || "";
@@ -422,7 +422,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
   let lastStart=-Infinity, lost=false, sending=false, noteAction=null, notice="";
   let device="", retry=null, missing=false;
   let storageKey="", ownerSession=null, grant="";
-  let pairNotice="", lastRenderedView="", sessionBatchId="";
+  let pairNotice="", lastRenderedView="", sessionBatchId="", wasWorking=false, doneResetTimer=null;
   const expandedBatches = new Set();
   const directActive=()=>Boolean(directGateway?.isActive());
   const pairSlot=()=>"suyue-pair-v1:"+edition+":"+account();
@@ -691,21 +691,60 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
     const result=resultLabel(view);
     syncLiveStatus(view, result);
     syncNote(view);
+    const cmdBtn = stage()?.querySelector(".wb-cmd-btn");
+    if (cmdBtn) cmdBtn.classList?.toggle?.("is-pulsing", Boolean(active(view) || sending));
     if (button) {
+      const isWorkingNow = Boolean(active(view) || sending || scanIssue?.()==="scanning");
       button.disabled=Boolean(busy || pending || lost || active(view) || waiting(view) || scanIssue?.()==="scanning");
       const runTitle = directActive()
-        ? (directGateway.getInfo()?.siteMode === "private" ? "蟹蟹你 · Run" : "本机工作台 · Run")
-        : (mode==="private" ? "蟹蟹你 · Run" : "沙盒演练");
+        ? (directGateway.getInfo()?.siteMode === "private" ? "蟹蟹你 · 运行" : "本机工作台 · 运行")
+        : (mode==="private" ? "蟹蟹你 · 运行" : "沙盒演练");
       const retryOnly = scanIssue?.() && !active(view) && !waiting(view) && !lost && !pending;
       const action = retryOnly ? "重扫" : result==="失败" && receiptScanIssue(view) ? "Run" : result;
+      const settled = action==="已完成" || action==="无待办" || action==="Run";
+      const justFinished = wasWorking && !isWorkingNow && action==="已完成";
+      wasWorking = isWorkingNow;
+
+      const phase = isWorkingNow ? "working"
+        : justFinished ? "done"
+        : ["待同步","待核对","待确认"].includes(action) ? "warn"
+        : (action==="失败" || Boolean(error)) ? "error"
+        : "idle";
+      const displayLabel = retryOnly ? "重扫"
+        : phase==="working" ? ""
+        : phase==="done" ? ""
+        : phase==="error" ? "重试"
+        : settled ? "运行"
+        : action;
+
       button.title=retryOnly ? "只读扫描，不执行 Run" : lost ? "状态待同步，未自动重发" : error || runTitle;
-      button.setAttribute("aria-label",retryOnly ? button.title : "Run · " + action);
-      if (button.dataset.result !== action) {
-        button.dataset.result = action;
+      button.setAttribute("aria-label", retryOnly ? button.title : "运行 · " + (settled ? "就绪" : action));
+      button.dataset.result = action;
+      if (button.dataset.phase !== phase) {
+        button.dataset.phase = phase;
+        button.classList?.toggle?.("is-working", phase==="working");
+        button.classList?.toggle?.("is-done", phase==="done");
+        button.classList?.toggle?.("is-error", phase==="error");
         const label = button.querySelector(".wb-run-text");
-        label.textContent = action;
-        if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
-          label.animate([{opacity:.25},{opacity:1}], {duration:180,easing:"cubic-bezier(.23,1,.32,1)"});
+        if (label) {
+          label.textContent = displayLabel;
+          if (!matchMedia?.("(prefers-reduced-motion: reduce)")?.matches && typeof label.animate === "function")
+            label.animate([{opacity:.25},{opacity:1}], {duration:180,easing:"cubic-bezier(.23,1,.32,1)"});
+        }
+        if (phase === "done") {
+          clearTimeout(doneResetTimer);
+          doneResetTimer = setTimeout(() => {
+            if (button.dataset.phase === "done") {
+              button.dataset.phase = "idle";
+              button.classList?.remove?.("is-done");
+              const lbl = button.querySelector(".wb-run-text");
+              if (lbl) lbl.textContent = "运行";
+            }
+          }, 1800);
+        }
+      } else {
+        const label = button.querySelector(".wb-run-text");
+        if (label && label.textContent !== displayLabel) label.textContent = displayLabel;
       }
     }
     target.replaceChildren();
@@ -715,7 +754,7 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
       void query();
     }});
     const headTitle = !attention && view
-      ? "上次批次"
+      ? "上次"
       : directActive()
         ? (directGateway.getInfo()?.siteMode === "private" ? "本批 · 蟹蟹你" : "本批 · 工作台")
         : (mode==="private" ? "本批 · 蟹蟹你" : "沙盒演练");
@@ -724,19 +763,36 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
       : result==="运行中" || result==="提交中" ? "active" : "ok";
     const batchStamp = view ? (attention ? "回执 · " : "") + view.created.slice(11,16) : "";
     const itemCount = view?.items?.length || 0;
-    const itemSummary = !attention && itemCount ? `${itemCount} 项` : "";
-    const liveCount = view
-      ? (view.scanning ? "扫描中" : view.remaining==null || scanIssue?.() ? "实时 · VA 剩余未知" : "实时 · VA 剩余 "+view.remaining)
-      : "";
-    const headChildren = [
-      el("b",{text:headTitle}),
-      result!=="Run" ? el("span",{class:"receipt-summary",role:"status","data-tone":summaryTone,
-        text:result==="运行中" ? "已受理 · 运行中" : result==="待同步" ? "状态待同步" : result}) : null,
-      batchStamp ? el("span",{class:"receipt-stamp tabular",text:batchStamp}) : null,
-      itemSummary ? el("span",{class:"receipt-count tabular",text:itemSummary}) : null,
-      liveCount ? el("span",{class:"receipt-live-meta tabular",text:liveCount}) : null,
-      refresh,
-    ];
+    const hasDetails = Boolean(notice || pairNotice || error || (view?.message && !(scanIssue?.() && view.message==="暂无待办")) || itemCount);
+    const shouldOpen = attention || Boolean(view?.id && expandedBatches.has(view.id));
+
+    const historyBtn = stage()?.querySelector(".wb-history-btn");
+    if (historyBtn) {
+      historyBtn.setAttribute("aria-expanded", String(shouldOpen));
+      historyBtn.classList?.toggle?.("is-active", shouldOpen);
+    }
+
+    const headChildren = !attention && view
+      ? [
+          el("span", { class: "receipt-foot-left tabular", text: [
+            batchStamp ? `上次 ${batchStamp}` : "上次批次",
+            itemCount ? `${itemCount}项` : "",
+          ].filter(Boolean).join(" · ") }),
+          el("span", { class: "receipt-foot-right" }, [
+            refresh,
+            hasDetails ? el("span", { class: "receipt-foot-sep", text: "·", "aria-hidden": "true" }) : null,
+            hasDetails ? el("span", { class: "receipt-foot-hist", text: "历史" }) : null,
+            hasDetails ? el("span", { class: "receipt-chevron", "aria-hidden": "true" }) : null,
+          ]),
+        ]
+      : [
+          el("b",{text:headTitle}),
+          result!=="Run" ? el("span",{class:"receipt-summary",role:"status","data-tone":summaryTone,
+            text:result==="运行中" ? "已受理 · 运行中" : result==="待同步" ? "状态待同步" : result}) : null,
+          batchStamp ? el("span",{class:"receipt-stamp tabular",text:batchStamp}) : null,
+          refresh,
+          hasDetails ? el("span",{class:"receipt-chevron","aria-hidden":"true"}) : null,
+        ];
     if(mode==="sample" && view && !active(view) && !waiting(view)) {
       headChildren.push(el("button",{type:"button",text:"重置样例",disabled:busy,onClick:async e=>{
         e.preventDefault();e.stopPropagation();
@@ -752,9 +808,6 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
         if (pending && retry?.id===pending && missing) void send("start",retry);
       }}));
     }
-    const hasDetails = Boolean(notice || pairNotice || error || (view?.message && !(scanIssue?.() && view.message==="暂无待办")) || itemCount);
-    const shouldOpen = attention || Boolean(view?.id && expandedBatches.has(view.id));
-    if (hasDetails) headChildren.push(el("span",{class:"receipt-chevron","aria-hidden":"true"}));
 
     const bodyNodes = [];
     if (notice) bodyNodes.push(el("p",{role:"status",text:notice}));
@@ -797,6 +850,11 @@ export function receipts({el, token, onComplete, onNoteComplete, refreshSession,
         class:"receipt-box",
         open:shouldOpen,
         onToggle:e=>{
+          const hBtn = stage()?.querySelector(".wb-history-btn");
+          if (hBtn) {
+            hBtn.setAttribute("aria-expanded", String(e.currentTarget.open));
+            hBtn.classList?.toggle?.("is-active", e.currentTarget.open);
+          }
           if (!view?.id) return;
           if (e.currentTarget.open) expandedBatches.add(view.id);
           else expandedBatches.delete(view.id);

@@ -1,4 +1,4 @@
-/* suyue-shell-v5.5.1 */
+/* suyue-shell-v5.6.0 */
 // Use the device's CJK fonts offline. No third-party fonts, services or student
 // records enter the schedule export. Also includes a high-resolution (200 DPI)
 // A4 Portrait QP & MS PDF composer for VisionESchool homeworks and mock exams.

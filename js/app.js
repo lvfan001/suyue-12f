@@ -1,8 +1,8 @@
-/* suyue-shell-v5.5.1 */
-import { createDial, updateDial } from "../kit/dial.js?v=5.5.1";
-import { createStudio, landscape } from "./studio.js?v=5.5.1";
-import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.5.1";
-import { parseAndStripClaimHash, parseClaimLink, createDirectGateway, takePreparedStartup, DIRECT_LOCK_KEY } from "./direct-gateway.js?v=5.5.1";
+/* suyue-shell-v5.6.0 */
+import { createDial, updateDial } from "../kit/dial.js?v=5.6.0";
+import { createStudio, landscape } from "./studio.js?v=5.6.0";
+import { receipts, gradeWatcher, newerSnapshot, mode as siteMode, pagesGateway } from "./receipts.js?v=5.6.0";
+import { parseAndStripClaimHash, parseClaimLink, createDirectGateway, takePreparedStartup, DIRECT_LOCK_KEY } from "./direct-gateway.js?v=5.6.0";
 import {
   viewBox,
   shell,
@@ -12,7 +12,7 @@ import {
   core,
   rooms,
   navGraph,
-} from "./floorplan-data.js?v=5.5.1";
+} from "./floorplan-data.js?v=5.6.0";
 import {
   validateEnvelope,
   computeCtSha256Prefix,
@@ -25,7 +25,7 @@ import {
   saveRememberedKey,
   clearRememberedKey,
   createLockSync,
-} from "./crypto.js?v=5.5.1";
+} from "./crypto.js?v=5.6.0";
 import {
   resolveProxyUrl,
   loadProxySession,
@@ -39,7 +39,7 @@ import {
   fetchMockVolDetail,
   fetchMockReportDetail,
   clearWorkbenchDetailCache,
-} from "./proxy-client.js?v=5.5.1";
+} from "./proxy-client.js?v=5.6.0";
 import {
   DESK_ROOM_ID,
   getRoomById,
@@ -52,16 +52,16 @@ import {
   computeRouteArrows,
   computeSingleRoute,
   computeRoomStayPlans,
-} from "./routing.js?v=5.5.1";
-import { createPreferences } from "./preferences.js?v=5.5.1";
-import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.5.1";
-import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.5.1";
+} from "./routing.js?v=5.6.0";
+import { createPreferences } from "./preferences.js?v=5.6.0";
+import { exportMonthPdf, downloadPaperPdf, revokeAllExportUrls } from "./pdf.js?v=5.6.0";
+import { renderTimeline, updateTimelineClock, clampTimelineZoom } from "./timeline.js?v=5.6.0";
 import {
   normalizeAnalyticsDataset,
   buildScheduleFallbackAnalytics,
   createDemoAnalyticsDataset,
   renderAnalyticsView,
-} from "./analytics.js?v=5.5.1";
+} from "./analytics.js?v=5.6.0";
 import {
   DEFAULT_BRIDGE_PORT,
   defaultBridgeConfig,
@@ -78,7 +78,7 @@ import {
   closeEditorialReviewDrawer,
   renderWorkbenchView,
   openTeacherSetupDialog,
-} from "./workbench.js?v=5.5.1";
+} from "./workbench.js?v=5.6.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const lite = location.pathname.startsWith("/suyue-12f-lite/");
@@ -1027,6 +1027,15 @@ function createIconSvg(name, size = 18) {
   } else if (name === "command") {
     svg.appendChild(svgEl("polyline", { points: "5 8 10 12 5 16" }));
     svg.appendChild(svgEl("line", { x1: 12, y1: 16, x2: 19, y2: 16 }));
+  } else if (name === "fit") {
+    svg.appendChild(svgEl("path", { d: "M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" }));
+  } else if (name === "history") {
+    svg.appendChild(svgEl("path", { d: "M3.5 12a8.5 8.5 0 1 0 2.5-6l-2.5 2.5" }));
+    svg.appendChild(svgEl("path", { d: "M3.5 4.5v4h4" }));
+    svg.appendChild(svgEl("path", { d: "M12 7.5V12l3 2" }));
+  } else if (name === "board") {
+    svg.appendChild(svgEl("rect", { x: 3, y: 4, width: 18, height: 12, rx: 2 }));
+    svg.appendChild(svgEl("path", { d: "M8 20h8M12 16v4M8.5 10l2.2 2.2 4.8-4.8" }));
   }
   return svg;
 }
@@ -1908,7 +1917,7 @@ function syncRefreshButtons() {
           ? "发现新版本 · 点击刷新更新"
           : `点击刷新数据 · 上次同步 ${formatUpdatedClock()}`;
 
-  const buttons = [dom.railRefreshBtn, dom.mobileRefreshBtn].filter(Boolean);
+  const buttons = [dom.railRefreshBtn, dom.mobileRefreshBtn, dom.mobileMapRefreshBtn].filter(Boolean);
   for (const btn of buttons) {
     btn.dataset.refreshState = uiState;
     btn.setAttribute("aria-busy", String(uiState === "loading"));
@@ -1955,6 +1964,8 @@ async function manualRefresh() {
   }
   if (state.refreshing) return;
   state.refreshing = true;
+  const syncingWorkbench = state.activeStage === "workbench";
+  if (syncingWorkbench) state.workbenchUi.refreshing = true;
   setRefreshUiState("loading");
 
   if (state.authMode === "teacher_live" && state.liveSession) {
@@ -2010,7 +2021,15 @@ async function manualRefresh() {
     }
   } finally {
     state.refreshing = false;
+    if (syncingWorkbench) {
+      state.workbenchUi.refreshing = false;
+      dom.workbenchKey = "";
+    }
     if (!state.unlocked) return;
+    if (syncingWorkbench && (result === "updated" || result === "unchanged")) {
+      void runs.query();
+      updateUI();
+    }
     const changes = state.stayNotice !== previousNotice &&
       state.stayNotice?.date === state.selectedDate && state.stayNotice.messages;
     if (result === "updated" || result === "unchanged") {
@@ -2378,6 +2397,7 @@ function patchLiveClockNodes(focus, nowMs, instant=false) {
   }
   const progress = getLessonProgressRatio(focus, nowMs);
   appRoot.querySelectorAll("[data-sy-live]").forEach(node => updateDial(node, focus.kind, progress, instant));
+  if (!desktopLayout.matches && state.mobileMapOpen) renderMobileSheet(null, nowMs);
   const queryMin = getOccupancyMinute(nowMs);
   appRoot.querySelectorAll("[data-live-timeline-pin]").forEach((pin) => {
     if (queryMin >= AXIS_START_MIN && queryMin <= AXIS_END_MIN) {
@@ -3598,9 +3618,17 @@ function syncRailActivePill() {
   }
   const items = [...dom.railNavGroup.querySelectorAll(".rail-btn")];
   const idx = items.indexOf(activeBtn);
-  const offset = activeBtn.offsetTop > 0 ? activeBtn.offsetTop - 2 : Math.max(0, idx) * 50;
+  const step = (activeBtn.offsetHeight || 64) + 9;
+  const offset = activeBtn.offsetTop > 0 ? activeBtn.offsetTop - 2 : Math.max(0, idx) * step;
   dom.railActivePill.style.setProperty("--pill-opacity", "1");
   dom.railActivePill.style.setProperty("--pill-y", `${offset}px`);
+  if (activeBtn.offsetTop === 0 && idx > 0) {
+    requestAnimationFrame(() => {
+      if (activeBtn.isConnected && activeBtn.classList.contains("is-active") && activeBtn.offsetTop > 0) {
+        dom.railActivePill.style.setProperty("--pill-y", `${activeBtn.offsetTop - 2}px`);
+      }
+    });
+  }
 }
 
 function syncDesktopOnlyDom() {
@@ -3641,13 +3669,11 @@ function updateNavigation() {
   for (const name of Object.keys(studioStages)) {
     dom.mobileNav.querySelector('[data-nav-id="'+name+'"]').setAttribute("aria-pressed",String(stage===name));
   }
-  if (showMap && dom.weekStripWrap.parentElement !== dom.workspaceStage) dom.workspaceStage.prepend(dom.weekStripWrap);
-  else if (!showMap && dom.weekStripWrap.parentElement !== dom.sidePanel) dom.monthPopover.after(dom.weekStripWrap);
   if (!showMap) { sheetSpring.dragging = false; stopSheetSpring(); }
   if (!scheduleActive && state.moreMenuOpen) closeMoreMenu();
   dom.workspaceStage.inert = Boolean(stage) || timeline || (!desktopLayout.matches && !showMap);
   dom.sidePanel.inert = Boolean(stage) || timeline || showMap;
-  dom.mapResetBtn.textContent = desktopLayout.matches ? "复位" : "全图";
+  if (dom.mapResetLabel) dom.mapResetLabel.textContent = desktopLayout.matches ? "复位" : "全图";
 
   dom.mobileMapBtn.setAttribute("aria-pressed", String(showMap));
   dom.mobileScheduleBtn.setAttribute("aria-pressed", String(scheduleActive || timeline));
@@ -3737,17 +3763,28 @@ function renderApp() {
     type: "button",
     class: "month-step-btn",
     "aria-label": "上个月",
+    title: "上个月",
     text: "‹",
     onClick: () => {
       state.calendarMonth = shiftMonthYm(state.calendarMonth, -1);
       renderCalendarChrome();
     },
   });
-  const monthPopoverLabel = htmlEl("span", { class: "month-popover-label" });
+  const monthPopoverLabel = htmlEl("span", { class: "month-popover-label tabular" });
+  const monthTodayBtn = htmlEl("button", {
+    type: "button",
+    class: "month-today-btn",
+    "aria-label": "回到今天",
+    title: "回到今天",
+    text: "今",
+    hidden: true,
+    onClick: () => jumpToToday(),
+  });
   const monthNextBtn = htmlEl("button", {
     type: "button",
     class: "month-step-btn",
     "aria-label": "下个月",
+    title: "下个月",
     text: "›",
     onClick: () => {
       state.calendarMonth = shiftMonthYm(state.calendarMonth, 1);
@@ -3755,15 +3792,40 @@ function renderApp() {
     },
   });
   const monthGrid = htmlEl("div", { class: "month-grid" });
-  const monthChoices = htmlEl("div", { class: "month-choices", role: "group", "aria-label": "可选月份" });
+  const monthChoices = htmlEl("div", { class: "month-choices", role: "group", "aria-label": "可选月份", hidden: true });
   const monthPopover = htmlEl("div", { id: "schedule-months", class: "month-popover", hidden: true }, [
-    monthChoices,
-    htmlEl("div", { class: "month-popover-head" }, [monthPrevBtn, monthPopoverLabel, monthNextBtn]),
+    htmlEl("div", { class: "month-popover-head" }, [
+      monthPopoverLabel,
+      htmlEl("div", { class: "month-popover-nav" }, [monthTodayBtn, monthPrevBtn, monthNextBtn]),
+    ]),
     htmlEl("div", { class: "cal-weekdays", "aria-hidden": "true" },
       ["一", "二", "三", "四", "五", "六", "日"].map((d) => htmlEl("span", { class: "cal-weekday-label", text: d }))
     ),
     monthGrid,
   ]);
+  let monthSwipeStart = null;
+  monthPopover.addEventListener("pointerdown", (ev) => {
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    monthSwipeStart = { x: ev.clientX, y: ev.clientY };
+  });
+  monthPopover.addEventListener("pointerup", (ev) => {
+    if (!monthSwipeStart) return;
+    const dx = ev.clientX - monthSwipeStart.x;
+    const dy = ev.clientY - monthSwipeStart.y;
+    monthSwipeStart = null;
+    if (Math.abs(dx) >= 44 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      const dir = dx < 0 ? 1 : -1;
+      const targetBtn = dir > 0 ? monthNextBtn : monthPrevBtn;
+      if (!targetBtn.disabled) {
+        state.calendarMonth = shiftMonthYm(state.calendarMonth, dir);
+        renderCalendarChrome();
+      }
+    } else if (dy <= -44 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+      state.monthOpen = false;
+      updateUI();
+    }
+  });
+  monthPopover.addEventListener("pointercancel", () => { monthSwipeStart = null; });
 
   // 3. Compact 7-Day Week Strip
   const weekStrip = htmlEl("div", { class: "week-strip", role: "group", "aria-label": "本周日期" });
@@ -3775,6 +3837,11 @@ function renderApp() {
 
   // 6. Scrollable Content Stage
   const panelStage = htmlEl("div", { class: "panel-stage" });
+  const syncHeaderScroll = () => {
+    const y = Math.max(panelStage.scrollTop || 0, sidePanel.scrollTop || 0);
+    topbar.dataset.scrolled = String(y > 8);
+  };
+  panelStage.addEventListener("scroll", syncHeaderScroll, { passive: true });
 
   const sidePanel = htmlEl("aside", { class: "side-panel sy-schedule", "aria-label": "课表与教室导航" }, [
     landscape(), topbar,
@@ -3784,6 +3851,7 @@ function renderApp() {
     panelToastWrap,
     panelStage,
   ]);
+  sidePanel.addEventListener("scroll", syncHeaderScroll, { passive: true });
 
   const mobileScheduleBtn = htmlEl("button", {
     type: "button", "data-nav-id": "schedule", onClick: showSchedule,
@@ -3817,9 +3885,39 @@ function renderApp() {
   const mobileMapBack = htmlEl("button", {
     type: "button",
     class: "mobile-map-back",
-    "aria-label": "返回列表",
+    "aria-label": "返回课表",
+    title: "返回课表",
     onClick: () => closeMobileMap(),
-  }, [createIconSvg("chevron-left", 17), htmlEl("span", { text: "返回" })]);
+  }, [createIconSvg("chevron-left", 16), htmlEl("span", { text: "返回" })]);
+
+  const mobileMapRefreshBtn = bindPress(htmlEl("button", {
+    type: "button",
+    class: "mobile-map-refresh-btn",
+    "data-refresh-state": state.refreshUiState || "idle",
+    "aria-label": `点击刷新 · 上次同步 ${formatUpdatedClock()}`,
+    title: "刷新数据",
+    onClick: () => manualRefresh(),
+  }, [createRefreshButtonInner(16)]));
+
+  const mobileMapDatePopover = htmlEl("div", { class: "mobile-map-date-popover", hidden: true });
+  const mobileMapCapsule = htmlEl("button", {
+    type: "button",
+    class: "mobile-map-capsule tabular",
+    "aria-label": "切换日期与动线",
+    "aria-expanded": "false",
+    "data-action": "mobile-map-date-toggle",
+    onClick: (ev) => {
+      ev.stopPropagation();
+      const open = mobileMapDatePopover.hidden;
+      mobileMapDatePopover.hidden = !open;
+      mobileMapCapsule.setAttribute("aria-expanded", String(open));
+      if (open) renderMobileMapDatePopover();
+    },
+  });
+  const mobileMapTopbar = htmlEl("header", { class: "mobile-map-topbar", "aria-label": "地图顶栏" }, [
+    htmlEl("div", { class: "mobile-map-topbar-left" }, [mobileMapBack, mobileMapRefreshBtn]),
+    htmlEl("div", { class: "mobile-map-topbar-right" }, [mobileMapCapsule, mobileMapDatePopover]),
+  ]);
 
   const routePill = htmlEl("div", { class: "route-pill", hidden: true, role: "status", "aria-live": "polite" });
   const onlineLeaderSvg = svgEl("svg", { class: "online-leader-svg", "aria-hidden": "true" });
@@ -3830,23 +3928,27 @@ function renderApp() {
     onClick: () => openOnlineDetail(),
   });
 
-  // Bottom-right lightweight map floating island: ONLY "复位" and "选项"
+  // Bottom-right lightweight map floating island: desktop text + mobile pure-icon micro controls
   const mapOptionsPopover = htmlEl("div", { class: "map-options-popover", hidden: true, "data-map-popover": "true" });
+  const mapResetLabel = htmlEl("span", { class: "map-btn-lbl", text: "复位" });
   const mapResetBtn = htmlEl("button", {
     type: "button",
-    class: "map-island-btn",
-    text: "复位",
-    "aria-label": "复位地图视图",
+    class: "map-island-btn map-reset-btn",
+    "aria-label": "全图复位",
+    title: "全图复位",
     onClick: () => {
       if (desktopLayout.matches) setMapTransform(1, 0, 0, true);
-      else openMobileMap();
+      else {
+        setMapTransform(1, 0, 0, true);
+        updateSvgBaseScale();
+      }
     },
-  });
+  }, [createIconSvg("fit", 15), mapResetLabel]);
   const mapOptionsBtn = htmlEl("button", {
     type: "button",
-    class: "map-island-btn",
-    text: "显示",
-    "aria-label": "地图显示选项",
+    class: "map-island-btn map-options-btn",
+    "aria-label": "图层与图例选项",
+    title: "图层与图例选项",
     "aria-expanded": "false",
     "data-action": "map-options-toggle",
     onClick: (ev) => {
@@ -3854,9 +3956,9 @@ function renderApp() {
       state.mapOptionsOpen = !state.mapOptionsOpen;
       renderMapOptionsPopover();
     },
-  });
+  }, [createIconSvg("eye", 15), htmlEl("span", { class: "map-btn-lbl", text: "显示" })]);
   const zoomButton = (label, text, factor) => htmlEl("button", {
-    type: "button", class: "map-island-btn map-zoom-btn", "aria-label": label, text,
+    type: "button", class: "map-island-btn map-zoom-btn", "aria-label": label, title: label, text,
     onClick: () => { interruptMapMotion(); setMapTransform(state.scale * factor, state.tx, state.ty); },
   });
   const mapIslandWrap = htmlEl("div", { class: "map-island-wrap" }, [
@@ -3868,6 +3970,13 @@ function renderApp() {
       htmlEl("div", { class: "map-island" }, [mapOptionsBtn]),
     ]),
   ]);
+
+  const mobileMapStatusStrip = htmlEl("button", {
+    type: "button",
+    class: "mobile-map-status-strip tabular",
+    hidden: true,
+    "aria-label": "当前课程状态",
+  });
 
   // Mobile high-damping bottom sheet inside full-screen map
   const sheetGrabberBtn = htmlEl("button", {
@@ -3895,7 +4004,6 @@ function renderApp() {
     "data-orientation": state.mapOrientation,
   }, [
     mapViewport,
-    mobileMapBack,
     routePill,
     onlineLeaderSvg,
     onlineIsland,
@@ -3908,7 +4016,7 @@ function renderApp() {
   const mapHeader = htmlEl("header", { class: "sy-map-header" }, [
     htmlEl("h2", {}, ["教室地图", htmlEl("small", {text:"12F"})]),
   ]);
-  const workspaceStage = htmlEl("div", { class: "workspace-stage" }, [mapHeader, mapStage, occupancy?.card]);
+  const workspaceStage = htmlEl("div", { class: "workspace-stage" }, [mobileMapTopbar, mapHeader, mapStage, occupancy?.card, mobileMapStatusStrip]);
 
   // Popover Menu (⋯)
   const moreMenu = htmlEl("div", { class: "more-menu", role: "menu", hidden: true });
@@ -3928,7 +4036,7 @@ function renderApp() {
   appRoot.appendChild(shellEl);
 
   dom = {
-    shellEl, mapHeader, directFreshness,
+    shellEl, mapHeader, directFreshness, topbar,
     appRail: null,
     railNavGroup: null,
     railActivePill: null,
@@ -3936,7 +4044,12 @@ function renderApp() {
     railButtons: null,
     sidePanel,
     mobileRefreshBtn,
-    monthTrigger, mobileMonthTrigger, monthChoices,
+    mobileMapTopbar,
+    mobileMapRefreshBtn,
+    mobileMapCapsule,
+    mobileMapDatePopover,
+    mobileMapStatusStrip,
+    monthTrigger, mobileMonthTrigger, monthChoices, monthTodayBtn,
     dayHeading,
     monthLabel, monthTitle,
     todayPill,
@@ -3972,6 +4085,7 @@ function renderApp() {
     onlineLeaderSvg,
     onlineIsland,
     mapResetBtn,
+    mapResetLabel,
     mapOptionsBtn,
     mapOptionsPopover,
     mobileSheet,
@@ -4021,6 +4135,12 @@ function handleGlobalPointerDown(ev) {
     state.mapOptionsOpen = false;
     renderMapOptionsPopover();
   }
+  if (dom.mobileMapDatePopover && !dom.mobileMapDatePopover.hidden &&
+      !dom.mobileMapDatePopover.contains(ev.target) &&
+      !ev.target.closest?.('[data-action="mobile-map-date-toggle"]')) {
+    dom.mobileMapDatePopover.hidden = true;
+    dom.mobileMapCapsule?.setAttribute("aria-expanded", "false");
+  }
   if (hoursPopoverEl && !hoursPopoverEl.hidden &&
       !hoursPopoverEl.contains(ev.target) &&
       !ev.target.closest?.(".hours-ring-trigger")) {
@@ -4034,9 +4154,12 @@ function popoverVisibility(node, open) {
   node.inert = !open;
   if (prefersReducedMotion() || (node.hidden && !open)) { node.hidden = !open; return; }
   node.hidden = false;
-  const frames = [{opacity:0, transform:"translateY(-4px)"}, {opacity:1, transform:"none"}];
+  const isMonth = node.classList.contains("month-popover");
+  const frames = isMonth
+    ? [{opacity:0, clipPath:"inset(0 0 100% 0 round 14px)"}, {opacity:1, clipPath:"inset(0 0 0% 0 round 14px)"}]
+    : [{opacity:0, transform:"translateY(-4px)"}, {opacity:1, transform:"none"}];
   const motion = node.motion = node.animate(open ? frames : frames.reverse(),
-    {duration:open ? 180 : 140, easing:"cubic-bezier(.23,1,.32,1)"});
+    {duration:open ? (isMonth ? 220 : 180) : (isMonth ? 180 : 140), easing:"cubic-bezier(.23,1,.32,1)"});
   motion.onfinish = () => {
     if (node.motion !== motion) return;
     node.hidden = !open;
@@ -5452,12 +5575,23 @@ function renderCalendarChrome(nowMs = Date.now()) {
   const [, month, day] = state.selectedDate.split("-").map(Number);
   const weekday = formatDateShort(state.selectedDate).split(" ")[1].slice(1);
   dom.monthTitle.textContent = formatMonthTitle(state.selectedDate.slice(0, 7));
-  dom.monthLabel.replaceChildren(String(month), htmlEl("small",{text:"月"}), String(day), htmlEl("small",{text:"日"}));
+  dom.monthLabel.replaceChildren(
+    String(month),
+    htmlEl("small", { text: "月" }),
+    String(day),
+    htmlEl("small", { text: "日" }),
+    !desktopLayout.matches ? htmlEl("span", { class: "sy-wd-inline", text: "周" + weekday }) : null,
+  );
   dom.dayHeading.textContent = "星期" + weekday;
-  if (state.selectedDate === todayYmd) dom.monthLabel.append(htmlEl("b", {text:"今天"}));
+  if (state.selectedDate === todayYmd) {
+    dom.monthLabel.append(htmlEl("b", { class: "sy-today-tag", text: desktopLayout.matches ? "今天" : "今" }));
+  }
   dom.monthTrigger.setAttribute("aria-expanded", String(state.monthOpen));
   dom.mobileMonthTrigger.setAttribute("aria-expanded", String(state.monthOpen));
   dom.todayPill.hidden = state.selectedDate === todayYmd;
+  if (dom.monthTodayBtn) {
+    dom.monthTodayBtn.hidden = state.selectedDate === todayYmd && activeMonth === todayYmd.slice(0, 7);
+  }
 
   popoverVisibility(dom.monthPopover, state.monthOpen);
   dom.weekStripWrap.hidden = state.monthOpen;
@@ -5473,16 +5607,25 @@ function renderCalendarChrome(nowMs = Date.now()) {
     const counts = getDayModeCounts(dateYmd, true);
     const isSelected = dateYmd === state.selectedDate;
     const isToday = dateYmd === todayYmd;
+    const isPastDay = dateYmd < todayYmd;
     const [, mm, dd] = dateYmd.split("-").map(Number);
     const wdIdx = new Date(`${dateYmd}T00:00:00Z`).getUTCDay();
 
     const loadDots = [];
-    const totalDots = Math.min(5, counts.offline + counts.online);
+    const totalCount = counts.offline + counts.online;
+    const overflow = totalCount > 4;
+    const visibleCount = overflow ? 3 : Math.min(4, totalCount);
     let remOffline = counts.offline;
-    for (let i = 0; i < totalDots; i++) {
+    for (let i = 0; i < visibleCount; i++) {
       const isOff = remOffline > 0;
       if (isOff) remOffline -= 1;
-      loadDots.push(htmlEl("span", { class: isOff ? "day-load-dot" : "day-load-dot is-online" }));
+      const dotCls = ["day-load-dot"];
+      if (!isOff) dotCls.push("is-online");
+      if (isPastDay) dotCls.push("is-past");
+      loadDots.push(htmlEl("span", { class: dotCls.join(" ") }));
+    }
+    if (overflow) {
+      loadDots.push(htmlEl("span", { class: isPastDay ? "day-load-dot is-overflow is-past" : "day-load-dot is-overflow" }));
     }
 
     const btn = bindPress(htmlEl("button", {
@@ -5491,6 +5634,7 @@ function renderCalendarChrome(nowMs = Date.now()) {
       "data-date": dateYmd,
       disabled: unavailable,
       "data-today": String(isToday),
+      "data-past": String(isPastDay),
       "data-empty": String(counts.total === 0),
       "data-outside-month": String(isOutside),
       "aria-pressed": String(isSelected),
@@ -5513,26 +5657,7 @@ function renderCalendarChrome(nowMs = Date.now()) {
     return btn;
   };
 
-  if (state.monthOpen && !desktopLayout.matches) {
-    const months = new Map();
-    for (const { date } of state.schedule.windowDays) {
-      const ym = date.slice(0, 7);
-      if (!months.has(ym)) months.set(ym, date);
-    }
-    dom.monthChoices.replaceChildren(...Array.from(months, ([ym, firstDate]) => {
-      const selected = state.selectedDate.startsWith(ym);
-      return htmlEl("button", {
-        type: "button", text: formatMonthTitle(ym), "aria-pressed": String(selected),
-        onClick: () => {
-          if (selected) {
-            state.monthOpen = false;
-            updateUI();
-          } else selectDate(firstDate);
-          dom.mobileMonthTrigger.focus({ preventScroll: true });
-        },
-      });
-    }));
-  } else if (state.monthOpen) {
+  if (state.monthOpen) {
     dom.monthPopoverLabel.textContent = formatMonthTitle(activeMonth);
     const monthDates = getMonthGridDates(activeMonth);
     dom.monthGrid.replaceChildren(
@@ -5573,16 +5698,18 @@ function renderTopbarStudentSlot() {
     ]);
     dom.studentFilterSlot.replaceChildren(chip);
   } else {
+    const isMobile = !desktopLayout.matches;
     const btn = htmlEl("button", {
       type: "button",
-      class: state.subView === "students" ? "topbar-student-btn is-open" : "topbar-student-btn",
+      class: (state.subView === "students" ? "topbar-student-btn is-open" : "topbar-student-btn") + (isMobile ? " is-icon-only" : ""),
       "aria-label": "按学生筛选",
+      title: "按学生筛选",
       "aria-pressed": String(state.subView === "students"),
       onClick: () => {
         state.subView = state.subView === "students" ? null : "students";
         updateUI();
       },
-    }, [
+    }, isMobile ? [createIconSvg("user", 16)] : [
       createIconSvg("user", 13),
       htmlEl("span", { text: "学生" }),
     ]);
@@ -5590,8 +5717,13 @@ function renderTopbarStudentSlot() {
   }
   if (!desktopLayout.matches) {
     dom.studentFilterSlot.prepend(htmlEl("button", {
-      type:"button", class:"topbar-student-btn", "data-nav-id":"timeline", "aria-label":"时间轴", onClick: showTimeline,
-    }, [createIconSvg("timeline", 14), "时间轴"]));
+      type: "button",
+      class: "topbar-student-btn is-icon-only",
+      "data-nav-id": "timeline",
+      "aria-label": "时间轴",
+      title: "时间轴",
+      onClick: showTimeline,
+    }, [createIconSvg("timeline", 16)]));
   }
 }
 
@@ -5674,12 +5806,19 @@ function buildScheduleView(itinerary, visibleDayLessons, focusInfo, nowMs) {
   const routeChainCard = buildRouteChainCard(itinerary, visibleDayLessons, focusInfo);
   if (routeChainCard) wrap.appendChild(routeChainCard);
 
-  const heading = htmlEl("div", { class: "sy-section" }, [
-    state.selectedDate === getBjtParts(nowMs).ymd ? "今日课程" : "当日课程",
-    htmlEl("small", { text: visibleDayLessons.length + " 节" }),
-  ]);
+  const isMobile = !desktopLayout.matches;
+  const isToday = state.selectedDate === getBjtParts(nowMs).ymd;
+  const heading = isMobile
+    ? htmlEl("div", {
+        class: "sy-section is-mobile-section tabular",
+        text: `${isToday ? "今日" : "当日"} · ${visibleDayLessons.length}`,
+      })
+    : htmlEl("div", { class: "sy-section" }, [
+        isToday ? "今日课程" : "当日课程",
+        htmlEl("small", { class: "tabular", text: visibleDayLessons.length + " 节" }),
+      ]);
   if (visibleDayLessons.length > 0) {
-    wrap.appendChild(htmlEl("div", { class: "lesson-card-group" }, [
+    wrap.appendChild(htmlEl("div", { class: isMobile ? "lesson-card-group is-frameless" : "lesson-card-group" }, [
       heading, buildLessonList(itinerary, visibleDayLessons, focusInfo),
     ]));
   }
@@ -5754,6 +5893,7 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
 
   return bindPress(htmlEl("div", {
     class: "sy-focus", role:"button", tabIndex:0,
+    "data-mode": online ? "online" : "offline",
     "aria-label": [statusText, lesson.startTime, lesson.endTime, name, course, place].filter(Boolean).join("，"),
     "data-long": lesson.isGroup || name.length + course.length > 9,
     onClick: openFocus,
@@ -5766,15 +5906,17 @@ function buildScheduleHeroCard(itinerary, focusInfo, nowMs) {
   }, [
     htmlEl("div", {class:"sy-focus-body"}, [
       htmlEl("div", {class:"sy-focus-note"}, [
-        htmlEl("span", {class:"sy-focus-key", text:lesson.mode === "omo" ? statusText + " · " + displayModeLabel(lesson.mode) : statusText}),
-        htmlEl("span", {text:lesson.startTime + " - " + lesson.endTime}),
+        desktopLayout.matches
+          ? htmlEl("span", {class:"sy-focus-key", text:lesson.mode === "omo" ? statusText + " · " + displayModeLabel(lesson.mode) : statusText})
+          : htmlEl("span", {class: online ? "sy-focus-dot is-online" : "sy-focus-dot", "aria-hidden": "true"}),
+        htmlEl("span", {class:"sy-focus-time tabular", text:lesson.startTime + "–" + lesson.endTime}),
       ]),
       htmlEl("div", {class:"sy-name"}, [htmlEl("strong",{text:name}), course ? " · " + course : ""]),
       members && !name.includes(members) ? htmlEl("small",{text:members}) : null,
       htmlEl(effRoomId ? "button" : "span", {
         class:"sy-location", onClick:effRoomId ? locateFocus : null,
         "aria-label":effRoomId ? "定位 " + place + " 到平面图" : null,
-      }, [createIconSvg(online ? "video" : "pin",16), htmlEl("b",{text:place}), room?.name || "", effRoomId ? "↗" : ""]),
+      }, [createIconSvg(online ? "video" : "pin",15), htmlEl("b",{text:place}), room?.name || "", effRoomId ? "↗" : ""]),
       transfer ? htmlEl("small", {class:"sy-transfer", text:`紧转场 ${transfer.fromRoomId} → ${transfer.toRoomId}（${transfer.gapMinutes}分）`}) : null,
     ]),
     createDial(focusInfo.kind,progress),
@@ -5809,6 +5951,39 @@ function buildRouteChainCard(itinerary, visibleDayLessons, focusInfo) {
     selected ||
     state.stayExpanded
   );
+
+  const isMobile = !desktopLayout.matches;
+  if (isMobile) {
+    if (!switches && !hasOnlineConflicts && !selected) return null;
+    const stripNodes = [];
+    items.forEach((it, idx) => {
+      if (idx > 0) {
+        stripNodes.push(htmlEl("span", {
+          class: "sy-link" + (it.lesson.mode === "online" ? " is-online" : it.effectivePhysicalRoomId !== items[idx - 1].effectivePhysicalRoomId ? " is-change" : ""),
+          "aria-hidden": "true",
+        }));
+      }
+      const isLive = focusInfo.lesson?.lessonUid === it.lesson.lessonUid && ["current", "upcoming"].includes(focusInfo.kind);
+      const isOnline = it.lesson.mode === "online";
+      const effRoom = it.effectivePhysicalRoomId;
+      const cls = ["route-chain-pill", "tabular"];
+      if (isLive) cls.push("is-live", "sy-route-current");
+      else if (it.lesson.endMs <= Date.now()) cls.push("sy-past");
+      else if (isOnline) cls.push("is-online");
+      stripNodes.push(htmlEl("span", { class: cls.join(" ") }, [
+        htmlEl("span", { class: "sy-route-label" }, [effRoom || (isOnline ? "工位" : "待定")]),
+      ]));
+    });
+    return bindPress(htmlEl("button", {
+      type: "button",
+      class: "route-chain-card is-mobile-strip",
+      "aria-label": `当日换房 ${switches} 次，打开 12F 平面图`,
+      onClick: openMobileMap,
+    }, [
+      htmlEl("div", { class: "route-chain-row" }, stripNodes),
+      htmlEl("span", { class: "route-strip-meta tabular", text: `${switches}次 ↗` }),
+    ]));
+  }
 
   const headRight = [];
   if (!desktopLayout.matches) {
@@ -6019,7 +6194,13 @@ function buildLessonList(itinerary, visibleDayLessons, focusInfo) {
         ]),
       ]),
       htmlEl("div", { class: "lesson-right" }, [
-        isCurrent || isPast ? htmlEl("span", {class:"sy-indicator", "aria-hidden":"true", text:isPast ? "✓" : ""}) : null,
+        isCurrent
+          ? htmlEl("span", { class: "sy-indicator is-live-eq", "aria-hidden": "true" }, [
+              htmlEl("span", { class: "sy-eq" }, [htmlEl("i"), htmlEl("i"), htmlEl("i")]),
+            ])
+          : isPast
+            ? htmlEl("span", { class: "sy-indicator", "aria-hidden": "true", text: "✓" })
+            : null,
         ringEl,
         htmlEl("span", {class:"sy-chevron", "aria-hidden":"true", text:"›"}),
       ]),
@@ -6858,9 +7039,13 @@ function renderOccupancyChart(nowMs) {
   chart.scrubber.disabled = !available;
   const today = state.selectedDate === getBjtParts(nowMs).ymd;
   const dateLabel = today ? "" : `${state.selectedDate.slice(5).replace("-", "/")} · `;
-  chart.stats.textContent = dateLabel + (activeRooms
-    ? `大教室 · 占用 ${counts.busy}/${activeRooms} · 空 ${counts.free}`
-    : "大教室暂无数据");
+  chart.stats.textContent = desktopLayout.matches
+    ? dateLabel + (activeRooms
+        ? `大教室 · 占用 ${counts.busy}/${activeRooms} · 空 ${counts.free}`
+        : "大教室暂无数据")
+    : activeRooms
+      ? `分时 · 占 ${counts.busy} 空 ${counts.free}`
+      : "分时 · 暂无数据";
   chart.stats.title = available ? `启用大教室 ${activeRooms} 间，停用 ${counts.disabled} 间` : "";
   chart.nowBtn.setAttribute("aria-pressed", String(state.occupancyMinute === null && today));
   chart.scrubber.value = chartMin;
@@ -6959,7 +7144,13 @@ function renderMapOptionsPopover() {
     return;
   }
 
-  dom.mapOptionsPopover.replaceChildren(tabs, ...layerOptions.map(([key, label]) =>
+  dom.mapOptionsPopover.replaceChildren(
+    tabs,
+    !desktopLayout.matches ? htmlEl("div", { class: "map-popover-legend" }, [
+      htmlEl("span", { class: "map-popover-legend-title", text: "图例" }),
+      buildMapLegend(),
+    ]) : null,
+    ...layerOptions.map(([key, label]) =>
     htmlEl("button", {
       type: "button", class: "map-layer-switch", role: "switch",
       "aria-checked": String(state[key]),
@@ -7476,14 +7667,93 @@ function bindMobileSheetGestures() {
   }
 }
 
+function renderMobileMapDatePopover() {
+  if (!dom.mobileMapDatePopover || !state.schedule) return;
+  const todayYmd = getBjtParts().ymd;
+  const weekDates = getWeekDates(state.selectedDate || todayYmd);
+  const wdNames = ["日", "一", "二", "三", "四", "五", "六"];
+  const items = weekDates.map((d) => {
+    const [, m, day] = d.split("-").map(Number);
+    const wd = wdNames[new Date(`${d}T00:00:00Z`).getUTCDay()];
+    const active = d === state.selectedDate;
+    return htmlEl("button", {
+      type: "button",
+      class: "mobile-map-date-opt tabular" + (active ? " is-active" : ""),
+      "aria-pressed": String(active),
+      text: `${m}/${day} 周${wd}${d === todayYmd ? " · 今" : ""}`,
+      onClick: () => {
+        dom.mobileMapDatePopover.hidden = true;
+        dom.mobileMapCapsule?.setAttribute("aria-expanded", "false");
+        selectDate(d);
+      },
+    });
+  });
+  dom.mobileMapDatePopover.replaceChildren(...items);
+}
+
 function renderMobileSheet(fullItinerary = null, nowMs = Date.now()) {
   if (!dom.mobileSheet || !state.schedule) return;
   const focus = getFocusLessonInfo(state.selectedDate, getDayLessons(state.selectedDate, true), nowMs);
+  const stayData = getStayPlans();
+  const selectedPlan = getSelectedStayPlan(stayData);
+  const itin = fullItinerary || buildDayItinerary(
+    getDayLessons(state.selectedDate, false),
+    state.selectedLessonUid,
+    getEffectiveRoomsMap(stayData, selectedPlan)
+  );
+
+  // Update mobile map topbar compact date/route capsule (e.g. "1/2 · D9→D7")
+  if (dom.mobileMapCapsule) {
+    const [, mm, dd] = state.selectedDate.split("-").map(Number);
+    const roomsSeq = itin.lessons
+      .map((it) => it.effectivePhysicalRoomId)
+      .filter(Boolean)
+      .filter((r, i, arr) => i === 0 || arr[i - 1] !== r);
+    const routeTag = roomsSeq.length >= 2 ? `${roomsSeq[0]}→${roomsSeq[1]}` : (roomsSeq[0] || "平面图");
+    dom.mobileMapCapsule.replaceChildren(
+      htmlEl("span", { class: "mobile-map-capsule-dot", "aria-hidden": "true" }),
+      htmlEl("span", { text: `${mm}/${dd} · ${routeTag}` }),
+    );
+  }
+
   const showClock = !state.selectedRoomId && !state.selectedLessonUid && ["current","upcoming"].includes(focus.kind);
-  dom.mobileSheet.hidden = !showClock && !state.selectedLessonUid && !state.selectedRoomId;
-  dom.workspaceStage.toggleAttribute("data-clock", showClock);
-  dom.sheetPeekBar.classList.toggle("is-clock", showClock);
-  dom.sheetHeader.hidden = showClock;
+  // On mobile map: NEVER render the giant duplicate hero card! Show a slim 34px single-line status strip instead.
+  if (dom.mobileMapStatusStrip) {
+    if (showClock && focus.lesson) {
+      const lesson = focus.lesson;
+      const curItem = itin.byUid.get(lesson.lessonUid);
+      const effRoomId = curItem?.effectivePhysicalRoomId || lesson.roomId || "线上";
+      const roomObj = getRoomById(effRoomId);
+      const roomShort = roomObj?.name ? roomObj.name.replace(/大学$/, "") : "";
+      const prog = getLessonProgressRatio(focus, nowMs);
+      const mins = prog && Number.isFinite(prog.minutes) ? `${Math.max(0, Math.ceil(prog.minutes))}分` : "";
+      const nextRoomId = focus.nextLesson ? itin.byUid.get(focus.nextLesson.lessonUid)?.effectivePhysicalRoomId : null;
+      const parts = [
+        roomShort ? `${effRoomId} ${roomShort}` : effRoomId,
+        mins,
+      ].filter(Boolean).join(" · ") + (nextRoomId && nextRoomId !== effRoomId ? ` → ${nextRoomId}` : "");
+      dom.mobileMapStatusStrip.hidden = false;
+      dom.mobileMapStatusStrip.replaceChildren(
+        htmlEl("span", { class: "mobile-map-status-dot", "aria-hidden": "true" }),
+        htmlEl("span", { class: "mobile-map-status-text", text: parts }),
+      );
+      dom.mobileMapStatusStrip.onclick = () => {
+        if (effRoomId && effRoomId !== "线上") {
+          focusRoomGentlyOnMap(effRoomId);
+        } else {
+          closeMobileMap();
+        }
+      };
+    } else {
+      dom.mobileMapStatusStrip.hidden = true;
+      dom.mobileMapStatusStrip.replaceChildren();
+    }
+  }
+
+  dom.mobileSheet.hidden = !state.selectedLessonUid && !state.selectedRoomId;
+  dom.workspaceStage.toggleAttribute("data-clock", false);
+  dom.sheetPeekBar.classList.toggle("is-clock", false);
+  dom.sheetHeader.hidden = false;
   dom.sheetPeekBar.inert = false;
   dom.mobileSheet.dataset.state = state.mobileSheetState;
   dom.workspaceStage.dataset.sheet = dom.mobileSheet.hidden ? "none" : state.mobileSheetState;
@@ -7493,23 +7763,7 @@ function renderMobileSheet(fullItinerary = null, nowMs = Date.now()) {
     dom.sheetPeekBar.replaceChildren();
     return;
   }
-  const stayData = getStayPlans();
-  const itin = fullItinerary || buildDayItinerary(
-    getDayLessons(state.selectedDate, false),
-    state.selectedLessonUid,
-    getEffectiveRoomsMap(stayData, getSelectedStayPlan(stayData))
-  );
   const queryMin = getOccupancyMinute(nowMs);
-
-  if (showClock) {
-    dom.sheetPeekBar.replaceChildren(buildScheduleHeroCard(itin, focus, nowMs));
-    dom.sheetBody.replaceChildren();
-    state.mobileSheetState = "peek";
-    dom.workspaceStage.dataset.sheet = dom.mobileSheet.dataset.state = "peek";
-    dom.sheetBody.inert = true;
-    syncMobileSheetPosition();
-    return;
-  }
   let title = "苏悦 12F 平面图";
   let sub = formatDateShort(state.selectedDate);
   let bodyContent = null;

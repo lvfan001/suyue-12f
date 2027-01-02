@@ -23,7 +23,7 @@ const hex = (cx, cy, r, rot = -Math.PI / 2) =>
 
 function center(min, ink, sub, serif) {
   const ff = serif ? `font-family:'Songti SC',Georgia,serif;` : "";
-  return `<div class="dial-num" style="color:${ink};${ff}"><b>${min}</b><span style="color:${sub}">分钟后下课</span></div>`;
+  return `<div class="dial-num" style="color:${ink};${ff}"><b>${min}</b><span class="dial-unit-full" style="color:${sub}">分钟后下课</span><span class="dial-unit-short" aria-hidden="true" style="color:${sub}">分</span></div>`;
 }
 
 export function buildDial(theme, frac, min, size = 96) {
@@ -223,7 +223,8 @@ export function updateDial(node, kind, progress, instant = false) {
   if (rebuild) {
     node.innerHTML = buildDial(theme, state.fraction, "", 96);
     node.querySelector("svg").setAttribute("aria-hidden","true");
-    node.querySelector(".dial-num span").textContent = state.caption;
+    const fullUnit = node.querySelector(".dial-num .dial-unit-full") || node.querySelector(".dial-num span");
+    if (fullUnit) fullUnit.textContent = state.caption;
   }
   node.setAttribute("aria-label", state.text + " " + state.caption);
   const digits = node.querySelector("b");
